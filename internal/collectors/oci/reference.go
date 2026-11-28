@@ -25,6 +25,12 @@ import (
 // CollectReference downloads one platform's image from a registry and then
 // scans it through the same verified OCI layout path as a local archive.
 func CollectReference(reference, requestedPlatform string) (model.Document, error) {
+	return CollectReferenceWithCache(reference, requestedPlatform, nil)
+}
+
+// CollectReferenceWithCache resolves the registry reference on every call,
+// including authentication, before looking up its immutable selected manifest.
+func CollectReferenceWithCache(reference, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
 	platform, err := referencePlatform(requestedPlatform)
 	if err != nil {
 		return model.Document{}, err
@@ -67,6 +73,21 @@ func CollectReference(reference, requestedPlatform string) (model.Document, erro
 		}
 		total += layer.Size
 	}
+	digest, err := img.Digest()
+	if err != nil {
+		return model.Document{}, err
+	}
+	selectedPlatform := platform.OS + "/" + platform.Architecture
+	if platform.Variant != "" {
+		selectedPlatform += "/" + platform.Variant
+	}
+	project := path.Base(ref.Context().RepositoryStr())
+	source := ref.Context().Name() + "@" + digest.String()
+	entry := cache.entry("registry", digest.String(), project, selectedPlatform, source)
+	if doc, ok := entry.load(); ok {
+		entry.hit()
+		return doc, nil
+	}
 	temp, err := os.MkdirTemp("", "ravel-registry-image-")
 	if err != nil {
 		return model.Document{}, err
@@ -79,27 +100,25 @@ func CollectReference(reference, requestedPlatform string) (model.Document, erro
 	if err := imageLayout.AppendImage(img, layout.WithPlatform(platform)); err != nil {
 		return model.Document{}, fmt.Errorf("download image %s: %w", ref.Name(), err)
 	}
-	digest, err := img.Digest()
+	doc, err := Collect(temp, project, selectedPlatform)
 	if err != nil {
 		return model.Document{}, err
 	}
-	selectedPlatform := platform.OS + "/" + platform.Architecture
-	if platform.Variant != "" {
-		selectedPlatform += "/" + platform.Variant
-	}
-	doc, err := Collect(temp, path.Base(ref.Context().RepositoryStr()), selectedPlatform)
-	if err != nil {
-		return model.Document{}, err
-	}
-	source := ref.Context().Name() + "@" + digest.String()
 	doc.Source = source
 	doc.Sources = []string{source}
+	entry.store(doc)
 	return doc, nil
 }
 
 // CollectDockerReference scans exactly the image stored in the local Docker
 // daemon. It never pulls a registry image as a fallback.
 func CollectDockerReference(reference, requestedPlatform string) (model.Document, error) {
+	return CollectDockerReferenceWithCache(reference, requestedPlatform, nil)
+}
+
+// CollectDockerReferenceWithCache still asks Docker to save the current image;
+// a mutable daemon tag is never used as a content identity.
+func CollectDockerReferenceWithCache(reference, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
 	if _, err := referencePlatform(requestedPlatform); err != nil {
 		return model.Document{}, err
 	}
@@ -127,7 +146,7 @@ func CollectDockerReference(reference, requestedPlatform string) (model.Document
 	if closeErr != nil {
 		return model.Document{}, closeErr
 	}
-	doc, err := CollectArchive(temp.Name(), path.Base(ref.Context().RepositoryStr()), requestedPlatform)
+	doc, err := collectCachedArchive(temp.Name(), path.Base(ref.Context().RepositoryStr()), requestedPlatform, "docker:"+reference, cache)
 	if err != nil {
 		return model.Document{}, err
 	}

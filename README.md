@@ -155,6 +155,8 @@ The image is pulled for the selected platform. Ravel uses your Docker credential
 ravel scan image:tag --image-source docker --output image.cdx.json
 ```
 
+Image analyses are cached automatically for repeat scans. Registry tags are resolved on each scan, and local image inputs are checked by content. Use `--no-cache` to force a fresh analysis, or `--cache-dir PATH` to choose where cached metadata is stored. See the [CLI guide](docs/cli.md#image-analysis-cache) for cache behavior and CI reuse.
+
 For CI, the same CLI is available as a Linux container. Mount a project directory and select your user ID so output files remain writable:
 
 ```sh

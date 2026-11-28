@@ -165,6 +165,12 @@ type dotnetDepsState struct {
 // Collect reads an OCI image layout directory. It reconstructs the final
 // installed package databases across layers without extracting image files.
 func Collect(layout, project, requestedPlatform string) (model.Document, error) {
+	return CollectWithCache(layout, project, requestedPlatform, nil)
+}
+
+// CollectWithCache retains local blob verification on a cache hit, while
+// avoiding layer decompression and package analysis for unchanged content.
+func CollectWithCache(layout, project, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
 	if requestedPlatform != "" && !platformName.MatchString(requestedPlatform) {
 		return model.Document{}, errors.New("invalid OCI platform; use os/architecture[/variant]")
 	}
@@ -240,6 +246,28 @@ func Collect(layout, project, requestedPlatform string) (model.Document, error) 
 		return model.Document{}, errors.New("OCI platform selects multiple images; choose a single-image layout")
 	}
 	choice := choices[0]
+	h := sha256.New()
+	_, _ = h.Write(layoutData)
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(indexData)
+	_, _ = h.Write([]byte(choice.configDigest))
+	entry := cache.entry("layout", hex.EncodeToString(h.Sum(nil)), project, requestedPlatform, layout)
+	if doc, ok := entry.load(); ok {
+		if err := verifyCachedLayers(layout, choice.layers); err != nil {
+			return model.Document{}, err
+		}
+		entry.hit()
+		return doc, nil
+	}
+	doc, err := collectImageChoice(layout, project, sources, choice)
+	if err == nil {
+		entry.store(doc)
+	}
+	return doc, err
+}
+
+func collectImageChoice(layout, project string, sources []string, choice imageChoice) (model.Document, error) {
+	var err error
 	var rLibraryRoots []rLibraryRoot
 	var rLibraryIssues []model.Issue
 	var startupPaths map[string]string

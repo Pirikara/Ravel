@@ -83,7 +83,7 @@ func buildVersion() string {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: ravel version")
-	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
+	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
 	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
@@ -329,6 +329,8 @@ func runScanWithProgress(args []string, progress bool) int {
 	configuration := fs.String("configuration", "runtimeClasspath", "Gradle configuration to resolve")
 	platform := fs.String("platform", "", "OCI image platform: os/architecture[/variant]")
 	imageSource := fs.String("image-source", "registry", "image reference source: registry or docker")
+	cacheDir := fs.String("cache-dir", "", "image analysis cache directory (default: user cache directory/ravel)")
+	noCache := fs.Bool("no-cache", false, "disable image analysis cache reads and writes")
 	gitRef := fs.String("git-ref", "", "Git branch, tag, qualified ref, or full commit for a remote URL")
 	gitSubmodules := fs.Bool("git-submodules", false, "fetch pinned submodules up to three levels in a remote Git scan")
 	if err := fs.Parse(args); err != nil {
@@ -350,6 +352,10 @@ func runScanWithProgress(args []string, progress bool) int {
 		return 2
 	}
 	if *gitRef != "" || *gitSubmodules || strings.HasPrefix(strings.ToLower(path), "https://") || strings.HasPrefix(strings.ToLower(path), "file://") || strings.HasPrefix(strings.ToLower(path), "ssh://") {
+		if *cacheDir != "" || *noCache {
+			fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
+			return 2
+		}
 		return runScanRemoteGit(path, remoteGitOptions{
 			Ref: *gitRef, Network: *network, Manager: *manager, All: *all, Recursive: *recursive,
 			Submodules:        *gitSubmodules,
@@ -370,6 +376,10 @@ func runScanWithProgress(args []string, progress bool) int {
 		return 2
 	}
 	if *all {
+		if *cacheDir != "" || *noCache {
+			fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
+			return 2
+		}
 		if *includeTestVendor && !*recursive {
 			fmt.Fprintln(os.Stderr, "ravel: --include-test-and-vendor requires --all --recursive")
 			return 2
@@ -421,9 +431,9 @@ func runScanWithProgress(args []string, progress bool) int {
 			return 2
 		}
 		if *imageSource == "registry" {
-			return runScanImage(path, *platform, *format, *output, *report, *strict, false)
+			return runScanImage(path, *platform, *format, *output, *report, *strict, false, imageAnalysisCache(*cacheDir, *noCache))
 		}
-		return runScanImage(path, *platform, *format, *output, *report, *strict, true)
+		return runScanImage(path, *platform, *format, *output, *report, *strict, true, imageAnalysisCache(*cacheDir, *noCache))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
@@ -550,6 +560,10 @@ func runScanWithProgress(args []string, progress bool) int {
 		return 2
 	}
 	var doc model.Document
+	if selected != "oci" && (*cacheDir != "" || *noCache) {
+		fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
+		return 2
+	}
 	switch {
 	case *resolve && selected == "go":
 		doc, err = gomod.CollectResolved(lock, project, *network == "allow")
@@ -587,10 +601,11 @@ func runScanWithProgress(args []string, progress bool) int {
 	case selected == "npm-archive":
 		doc, err = npm.CollectArchive(lock, project)
 	case selected == "oci":
+		cache := imageAnalysisCache(*cacheDir, *noCache)
 		if info.IsDir() {
-			doc, err = oci.Collect(filepath.Dir(lock), project, *platform)
+			doc, err = oci.CollectWithCache(filepath.Dir(lock), project, *platform, cache)
 		} else {
-			doc, err = oci.CollectArchive(lock, project, *platform)
+			doc, err = oci.CollectArchiveWithCache(lock, project, *platform, cache)
 		}
 	default:
 		doc, err = collectStatic(selected, lock, project)
