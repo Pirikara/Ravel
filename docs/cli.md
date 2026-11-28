@@ -158,6 +158,22 @@ An image reference uses the registry by default, with Docker credential configur
 
 Final-layer lockfiles are correlated automatically with detected installed packages. This can supplement PURLs, declared source URLs and conditional dependency information; lock-only dependencies are excluded. Correlations remain labeled as unverified installation provenance in all output formats. See [matching rules and supported lockfiles](supported-inputs.md#image-lockfile-correlation).
 
+### Image analysis cache
+
+Image scans cache the native analysis automatically, so repeat scans can skip layer decompression and package analysis while preserving evidence, origins, licenses, dependency information, and coverage. Output formatting and strict-mode checks still run on every invocation.
+
+```sh
+ravel scan image:tag --cache-dir .ravel-cache --output image.cdx.json
+ravel scan image:tag --no-cache --output fresh-image.cdx.json
+ravel scan image.docker.tar --cache-dir .ravel-cache --format spdx-json
+```
+
+`--cache-dir` takes precedence over `RAVEL_CACHE_DIR`. Otherwise Ravel uses its `ravel` directory under the operating system's user cache directory (for example, `$XDG_CACHE_HOME/ravel` or `$HOME/.cache/ravel` on Linux, and `$HOME/Library/Caches/ravel` on macOS). Persist that directory between CI jobs to reuse analyses with the same binary. These options apply to OCI images, including saved archives and layout directories.
+
+Registry references are resolved and authenticated each time; a cache hit avoids downloading layers, but still requires access to the registry. Local Docker references still run `docker image save` to obtain the daemon's current image. Saved archives are hashed in full, and local layouts still verify their selected blobs. Reusing a tag, filename, size, or modification time alone does not reuse an analysis. The selected content, platform, source, project, cache format, and running binary identify an entry, so a new build invalidates previous analyses even when its version string is unchanged.
+
+The cache stores compressed package metadata in `images-v1`, using private file permissions. Entries larger than 64 MiB before compression are skipped. Older entries are removed as new entries are saved to keep a best-effort 512 MiB disk budget across binary versions; concurrent writes can temporarily exceed that budget. Missing, incomplete, or incompatible entries are reanalyzed. An unavailable cache directory does not prevent scanning. `--no-cache` disables both reads and writes. To clear cached analyses, remove only the `images-v1` subdirectory of your chosen Ravel cache directory. Cache metadata can include information from private images; choose CI cache sharing accordingly.
+
 ### Inspect, compare, and combine
 
 ```sh

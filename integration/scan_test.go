@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	executable = filepath.Join(dir, "ravel")
+	if err := os.Setenv("RAVEL_CACHE_DIR", filepath.Join(dir, "cache")); err != nil {
+		panic(err)
+	}
 	cmd := exec.Command("go", "build", "-o", executable, "./cmd/ravel")
 	cmd.Dir = root
 	if out, err := cmd.CombinedOutput(); err != nil {
