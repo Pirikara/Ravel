@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -46,7 +47,7 @@ func TestImageCacheRoundTripAndIsolation(t *testing.T) {
 		t.Fatal("different binary reused old analysis")
 	}
 	info, err := os.Stat(filepath.Join(cache.directory, entry.key+".json.gz"))
-	if err != nil || info.Mode().Perm()&0o077 != 0 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		t.Fatalf("cache file permissions: %v %v", info, err)
 	}
 }
