@@ -159,6 +159,7 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("empty pnpm lockfile")
 	}
 	doc := common.NewDocument(file, project, "pnpm", data)
+	lockEvidence := common.NewEvidenceSource(file, "pnpm-lock", data)
 	var manifest struct {
 		Name                 string            `json:"name"`
 		Version              string            `json:"version"`
@@ -176,9 +177,10 @@ func Collect(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_freshness_unverified"})
 		}
 		if manifestLoaded && manifest.Name != "" {
+			manifestEvidence := common.NewEvidenceSource(manifestPath, "pnpm-manifest", manifestData)
 			doc.Root = &model.ProjectIdentity{Name: manifest.Name, Version: manifest.Version,
-				Evidence: common.Evidence(manifestPath, "pnpm-manifest", "/name", manifestData), Licenses: licensing.JSONFields(manifestData, common.Evidence(manifestPath, "pnpm-manifest", "", manifestData))}
-			common.CollectNodeDevelopment(&doc, "root", manifestData, common.Evidence(manifestPath, "pnpm-manifest", "", manifestData))
+				Evidence: manifestEvidence.At("/name"), Licenses: licensing.JSONFields(manifestData, manifestEvidence.At(""))}
+			common.CollectNodeDevelopment(&doc, "root", manifestData, manifestEvidence.At(""))
 		}
 	}
 	if len(documents) > 1 {
@@ -203,7 +205,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				base := strings.SplitN(normalized, "(", 2)[0]
 				snap := snapshot{Dependencies: pkg.Dependencies, OptionalDependencies: pkg.OptionalDependencies}
-				byKey[normalized] = addPackage(&doc, file, data, documentIndex, key, base, pkg, snap)
+				byKey[normalized] = addPackage(&doc, file, lockEvidence, documentIndex, key, base, pkg, snap)
 			}
 		} else {
 			for key, snap := range lock.Snapshots {
@@ -213,7 +215,7 @@ func Collect(file, project string) (model.Document, error) {
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "snapshot without package metadata"})
 					continue
 				}
-				occ := addPackage(&doc, file, data, documentIndex, key, base, pkg, snap)
+				occ := addPackage(&doc, file, lockEvidence, documentIndex, key, base, pkg, snap)
 				byKey[key] = occ
 			}
 			for key, pkg := range lock.Packages {
@@ -225,7 +227,7 @@ func Collect(file, project string) (model.Document, error) {
 					}
 				}
 				if !found {
-					byKey[key] = addPackage(&doc, file, data, documentIndex, key, key, pkg, snapshot{})
+					byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, key, key, pkg, snapshot{})
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unreachable_graph", Name: "package without snapshot"})
 				}
 			}
@@ -274,12 +276,12 @@ func Collect(file, project string) (model.Document, error) {
 		for _, occ := range byKey {
 			for name, version := range occ.snapshot.Dependencies {
 				if to := resolve(name, version); to.ref != "" {
-					appendEdge(&doc, file, data, occ.ref, to.ref, "depends_on", join(occ.condition, to.condition))
+					appendEdge(&doc, lockEvidence, occ.ref, to.ref, "depends_on", join(occ.condition, to.condition))
 				}
 			}
 			for name, version := range occ.snapshot.OptionalDependencies {
 				if to := resolve(name, version); to.ref != "" {
-					appendEdge(&doc, file, data, occ.ref, to.ref, "depends_on", join(occ.condition, to.condition, "optional"))
+					appendEdge(&doc, lockEvidence, occ.ref, to.ref, "depends_on", join(occ.condition, to.condition, "optional"))
 				}
 			}
 		}
@@ -294,13 +296,13 @@ func Collect(file, project string) (model.Document, error) {
 			for _, group := range []map[string]imported{importer.Dependencies, importer.DevDependencies, importer.ConfigDependencies, importer.PackageManagerDependencies} {
 				for name, item := range group {
 					if to := resolve(name, item.Version); to.ref != "" {
-						appendEdge(&doc, file, data, "root", to.ref, "direct", join(condition, to.condition))
+						appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition))
 					}
 				}
 			}
 			for name, item := range importer.OptionalDependencies {
 				if to := resolve(name, item.Version); to.ref != "" {
-					appendEdge(&doc, file, data, "root", to.ref, "direct", join(condition, to.condition, "optional"))
+					appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition, "optional"))
 				}
 			}
 			if condition != "" {
@@ -312,7 +314,7 @@ func Collect(file, project string) (model.Document, error) {
 	return doc, nil
 }
 
-func addPackage(doc *model.Document, file string, data []byte, documentIndex int, key, base string, pkg packageEntry, snap snapshot) occurrence {
+func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSource, documentIndex int, key, base string, pkg packageEntry, snap snapshot) occurrence {
 	identity, ok := identifyPackage(base, pkg)
 	if !ok {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "invalid package key"})
@@ -320,7 +322,7 @@ func addPackage(doc *model.Document, file string, data []byte, documentIndex int
 	}
 	name, version := identity.name, identity.version
 	ref := "pnpm:" + common.ID(fmt.Sprintf("%d|%s", documentIndex, key))
-	ev := common.Evidence(file, "pnpm-lock", fmt.Sprintf("/documents/%d/packages/%s", documentIndex, key), data)
+	ev := lockEvidence.At(fmt.Sprintf("/documents/%d/packages/%s", documentIndex, key))
 	platform := strings.Join(append(append(append([]string{}, pkg.OS...), pkg.CPU...), pkg.Libc...), "/")
 	component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Platform: platform, Hashes: common.Integrity(pkg.Resolution.Integrity), Evidence: []model.Evidence{ev}}
 	if identity.directory {
@@ -504,8 +506,8 @@ func splitNamedHTTP(key string) (string, string, bool) {
 	return name, location, true
 }
 
-func appendEdge(doc *model.Document, file string, data []byte, from, to, kind, condition string) {
-	doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: kind, Condition: condition, Evidence: common.Evidence(file, "pnpm-lock", "/snapshots", data)})
+func appendEdge(doc *model.Document, lockEvidence common.EvidenceSource, from, to, kind, condition string) {
+	doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: kind, Condition: condition, Evidence: lockEvidence.At("/snapshots")})
 	if condition != "" {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: to})
 	}
