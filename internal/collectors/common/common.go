@@ -22,9 +22,26 @@ func NewDocument(path, project, manager string, data []byte) model.Document {
 	}
 }
 
-func Evidence(path, collector, pointer string, data []byte) model.Evidence {
+// EvidenceSource binds evidence to one input snapshot. Its digest is computed
+// once; At returns independent evidence values for locations within that input.
+// Construct a separate source for each input, even when paths are the same.
+type EvidenceSource struct {
+	base model.Evidence
+}
+
+func NewEvidenceSource(path, collector string, data []byte) EvidenceSource {
 	h := sha256.Sum256(data)
-	return model.Evidence{Collector: collector, InputPath: path, InputDigest: "sha256:" + hex.EncodeToString(h[:]), Pointer: pointer, Method: "lockfile-analysis"}
+	return EvidenceSource{base: model.Evidence{Collector: collector, InputPath: path, InputDigest: "sha256:" + hex.EncodeToString(h[:]), Method: "lockfile-analysis"}}
+}
+
+func (source EvidenceSource) At(pointer string) model.Evidence {
+	evidence := source.base
+	evidence.Pointer = pointer
+	return evidence
+}
+
+func Evidence(path, collector, pointer string, data []byte) model.Evidence {
+	return NewEvidenceSource(path, collector, data).At(pointer)
 }
 
 func ID(seed string) string {

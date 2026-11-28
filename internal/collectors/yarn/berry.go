@@ -43,6 +43,7 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("Yarn Berry lockfile has no __metadata")
 	}
 	doc := common.NewDocument(file, project, "yarn", data)
+	lockEvidence := common.NewEvidenceSource(file, "yarn-berry", data)
 	descriptors := map[string]berryNode{}
 	nodes := []berryNode{}
 	for key, raw := range entries {
@@ -115,7 +116,7 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 		}
 		seen[node.ref] = true
 		if !node.root {
-			emitBerryComponent(&doc, file, data, node)
+			emitBerryComponent(&doc, file, lockEvidence, node)
 		}
 		for depName, rawRange := range node.entry.Dependencies {
 			rangeText, ok := rawRange.(string)
@@ -137,7 +138,7 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 			if node.root {
 				kind = "direct"
 			}
-			ev := common.Evidence(file, "yarn-berry", "/entries/"+common.ID(node.key)+"/dependencies/"+common.ID(depName), data)
+			ev := lockEvidence.At("/entries/" + common.ID(node.key) + "/dependencies/" + common.ID(depName))
 			doc.Edges = append(doc.Edges, model.Edge{From: node.ref, To: target.ref, Kind: kind, Condition: condition, Evidence: ev})
 			queue = append(queue, target)
 		}
@@ -146,8 +147,8 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 	return doc, nil
 }
 
-func emitBerryComponent(doc *model.Document, file string, data []byte, node berryNode) {
-	ev := common.Evidence(file, "yarn-berry", "/entries/"+common.ID(node.key), data)
+func emitBerryComponent(doc *model.Document, file string, lockEvidence common.EvidenceSource, node berryNode) {
+	ev := lockEvidence.At("/entries/" + common.ID(node.key))
 	ev.Line = node.line
 	local := strings.Contains(node.resolution, "@workspace:") || node.entry.LinkType == "soft"
 	component := model.Component{ID: node.ref, Kind: "package", Name: node.name, Version: node.entry.Version, Evidence: []model.Evidence{ev}}

@@ -67,6 +67,7 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported npm lockfile version or missing packages map")
 	}
 	doc := common.NewDocument(file, project, "npm", data)
+	lockEvidence := common.NewEvidenceSource(file, "npm-lock", data)
 	entries := map[string]*item{}
 	links := map[string]string{}
 	for location, meta := range lock.Packages {
@@ -103,7 +104,7 @@ func Collect(file, project string) (model.Document, error) {
 		}
 		ref := "npm:" + common.ID(location+"|"+name+"|"+meta.Version)
 		pointer := "/packages/" + escapePointer(location)
-		ev := common.Evidence(file, "npm-lock", pointer, data)
+		ev := lockEvidence.At(pointer)
 		component := model.Component{
 			ID: ref, Kind: "package", Name: name, Version: meta.Version,
 			Licenses: append(licensing.JSON(meta.License, ev, pointer+"/license", false), licensing.JSON(meta.Licenses, ev, pointer+"/licenses", false)...),
@@ -121,7 +122,7 @@ func Collect(file, project string) (model.Document, error) {
 			common.CollectNodeDevelopment(&doc, ref, localData, identityEvidence)
 		}
 		if meta.Patched != nil {
-			patch, issue := inspectPatch(file, location, meta.Patched, common.Evidence(file, "npm-lock", pointer+"/patched", data))
+			patch, issue := inspectPatch(file, location, meta.Patched, lockEvidence.At(pointer+"/patched"))
 			component.Patches = []model.Patch{patch}
 			if issue != nil {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, *issue)
@@ -151,7 +152,7 @@ func Collect(file, project string) (model.Document, error) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
 	} else if root.Name != "" {
 		doc.Root = &model.ProjectIdentity{Name: root.Name, Version: root.Version,
-			Evidence: common.Evidence(file, "npm-lock", "/packages", data), Licenses: append(licensing.JSON(root.License, common.Evidence(file, "npm-lock", "", data), "/packages//license", false), licensing.JSON(root.Licenses, common.Evidence(file, "npm-lock", "", data), "/packages//licenses", false)...)}
+			Evidence: lockEvidence.At("/packages"), Licenses: append(licensing.JSON(root.License, lockEvidence.At(""), "/packages//license", false), licensing.JSON(root.Licenses, lockEvidence.At(""), "/packages//licenses", false)...)}
 	}
 	manifestPath := filepath.Join(filepath.Dir(file), "package.json")
 	if manifestData, err := os.ReadFile(manifestPath); err == nil {
@@ -166,10 +167,11 @@ func Collect(file, project string) (model.Document, error) {
 		}
 		manifestErr := json.Unmarshal(manifestData, &manifest)
 		if manifestErr == nil && manifest.Name != "" {
+			manifestEvidence := common.NewEvidenceSource(manifestPath, "npm-manifest", manifestData)
 			priorRoot := doc.Root
 			doc.Root = &model.ProjectIdentity{Name: manifest.Name, Version: manifest.Version,
-				Evidence: common.Evidence(manifestPath, "npm-manifest", "/name", manifestData), Licenses: licensing.JSONFields(manifestData, common.Evidence(manifestPath, "npm-manifest", "", manifestData))}
-			common.CollectNodeDevelopment(&doc, "root", manifestData, common.Evidence(manifestPath, "npm-manifest", "", manifestData))
+				Evidence: manifestEvidence.At("/name"), Licenses: licensing.JSONFields(manifestData, manifestEvidence.At(""))}
+			common.CollectNodeDevelopment(&doc, "root", manifestData, manifestEvidence.At(""))
 			if priorRoot != nil && priorRoot.Name == doc.Root.Name && priorRoot.Version == doc.Root.Version {
 				doc.Root.Licenses = append(doc.Root.Licenses, priorRoot.Licenses...)
 			}
@@ -210,7 +212,7 @@ func Collect(file, project string) (model.Document, error) {
 				continue
 			}
 			seen[key] = true
-			edge := model.Edge{From: from, To: to.ref, Kind: kind, Evidence: common.Evidence(file, "npm-lock", "/packages/"+escapePointer(location), data)}
+			edge := model.Edge{From: from, To: to.ref, Kind: kind, Evidence: lockEvidence.At("/packages/" + escapePointer(location))}
 			if kind == "optional" || kind == "peer_requirement" {
 				edge.Condition = kind
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})

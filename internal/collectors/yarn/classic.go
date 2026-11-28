@@ -56,6 +56,7 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 		return model.Document{}, err
 	}
 	doc := common.NewDocument(file, project, "yarn", data)
+	lockEvidence := common.NewEvidenceSource(file, "yarn-classic", data)
 	descriptorIndex := map[string]int{}
 	for i, entry := range entries {
 		for _, descriptor := range entry.descriptors {
@@ -75,9 +76,10 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 			return model.Document{}, fmt.Errorf("invalid package.json: %w", err)
 		}
 		if manifest.Name != "" {
+			manifestEvidence := common.NewEvidenceSource(filepath.Join(filepath.Dir(file), "package.json"), "yarn-manifest", manifestData)
 			doc.Root = &model.ProjectIdentity{Name: manifest.Name, Version: manifest.Version,
-				Evidence: common.Evidence(filepath.Join(filepath.Dir(file), "package.json"), "yarn-manifest", "/name", manifestData), Licenses: licensing.JSONFields(manifestData, common.Evidence(filepath.Join(filepath.Dir(file), "package.json"), "yarn-manifest", "", manifestData))}
-			common.CollectNodeDevelopment(&doc, "root", manifestData, common.Evidence(filepath.Join(filepath.Dir(file), "package.json"), "yarn-manifest", "", manifestData))
+				Evidence: manifestEvidence.At("/name"), Licenses: licensing.JSONFields(manifestData, manifestEvidence.At(""))}
+			common.CollectNodeDevelopment(&doc, "root", manifestData, manifestEvidence.At(""))
 		}
 	}
 	if manifestErr != nil {
@@ -122,6 +124,7 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 		}
 	}
 	seedManifest := func(from string, m classicManifest, input string, content []byte) int {
+		manifestEvidence := common.NewEvidenceSource(input, "yarn-manifest", content)
 		count := 0
 		for _, group := range []struct {
 			name string
@@ -137,7 +140,7 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 				if from == "root" {
 					kind = "direct"
 				}
-				enqueue(from, kind, condition, name, version, common.Evidence(input, "yarn-manifest", "/"+group.name+"/"+strings.ReplaceAll(strings.ReplaceAll(name, "~", "~0"), "/", "~1"), content))
+				enqueue(from, kind, condition, name, version, manifestEvidence.At("/"+group.name+"/"+strings.ReplaceAll(strings.ReplaceAll(name, "~", "~0"), "/", "~1")))
 			}
 		}
 		return count
@@ -173,7 +176,7 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 		if item.from != "" {
 			ev := item.evidence
 			if ev.Collector == "" {
-				ev = common.Evidence(file, "yarn-classic", fmt.Sprintf("/line/%d", entry.line), data)
+				ev = lockEvidence.At(fmt.Sprintf("/line/%d", entry.line))
 			}
 			doc.Edges = append(doc.Edges, model.Edge{From: item.from, To: ref, Kind: item.kind, Condition: item.condition, Evidence: ev})
 			if item.condition != "" {
@@ -188,7 +191,7 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "invalid Yarn package", Line: entry.line})
 			continue
 		}
-		ev := common.Evidence(file, "yarn-classic", fmt.Sprintf("/line/%d", entry.line), data)
+		ev := lockEvidence.At(fmt.Sprintf("/line/%d", entry.line))
 		ev.Line = entry.line
 		component := model.Component{ID: ref, Kind: "package", Name: name, Version: entry.version, Hashes: common.Integrity(entry.integrity), Evidence: []model.Evidence{ev}}
 		locals := classicLocalLocators(entry)
