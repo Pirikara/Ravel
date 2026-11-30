@@ -198,3 +198,120 @@ func TestCachedAnalysisGetsFreshGenerationAndDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestEntityDiffCLI(t *testing.T) {
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
+	dir := t.TempDir()
+	input := filepath.Join("..", "testdata", "fixtures", "npm-v3")
+	base := filepath.Join(dir, "base.json")
+	qualityCLI(t, 0, "scan", input, "--format", "ravel-json", "--output", base)
+	var doc model.Document
+	if err := json.Unmarshal(qualityRead(t, base), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"root", doc.Components[0].ID} {
+		for _, role := range []string{"supplier", "manufacturer"} {
+			t.Run(target+"/"+role, func(t *testing.T) {
+				folder := t.TempDir()
+				metadata := filepath.Join(folder, "declarations.json")
+				outputs := []string{}
+				for _, state := range []string{"before", "reformatted", "changed"} {
+					name := "Original Co"
+					if state == "changed" {
+						name = "Revised Co"
+					}
+					value := map[string]any{"schemaVersion": "1", "components": []any{map[string]any{"ref": target, role: map[string]string{"name": name}}}}
+					data, _ := json.Marshal(value)
+					if state != "before" {
+						data, _ = json.MarshalIndent(value, "", "  ")
+					}
+					qualityWrite(t, metadata, data)
+					output := filepath.Join(folder, state+".json")
+					qualityCLI(t, 0, "scan", input, "--format", "ravel-json", "--output", output, "--metadata", metadata)
+					outputs = append(outputs, output)
+				}
+				for i := 1; i < len(outputs); i++ {
+					data := qualityCLI(t, 0, "diff", outputs[0], outputs[i], "--format", "json")
+					var diff struct {
+						RootChange        json.RawMessage   `json:"rootChange"`
+						ChangedComponents []json.RawMessage `json:"changedComponents"`
+					}
+					if err := json.Unmarshal(data, &diff); err != nil {
+						t.Fatal(err)
+					}
+					rootChanged := len(diff.RootChange) > 0 && string(diff.RootChange) != "null"
+					if rootChanged != (i == 2 && target == "root") || len(diff.ChangedComponents) != boolCount(i == 2 && target != "root") {
+						t.Fatalf("unexpected semantic diff: %s", data)
+					}
+					if i == 2 {
+						text := qualityCLI(t, 0, "diff", outputs[0], outputs[i])
+						if !bytes.Contains(text, []byte(role+`: "Original Co"`)) || !bytes.Contains(text, []byte(`"Revised Co"`)) {
+							t.Fatalf("missing organization details: %s", text)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func boolCount(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func TestQualityReviewCLI(t *testing.T) {
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
+	dir := t.TempDir()
+	input := filepath.Join("..", "testdata", "fixtures", "npm-v3")
+	for _, format := range []string{"cyclonedx-json", "spdx-json"} {
+		base := filepath.Join(dir, format+".json")
+		qualityCLI(t, 0, "scan", input, "--format", format, "--output", base, "--author", "Original Author", "--organization", "Original Co")
+		for _, scenario := range []string{"valid", "primary-purl", "primary-hash", "reverse", "author-conflict", "organization-conflict", "additional-author"} {
+			if format == "cyclonedx-json" && scenario != "valid" && scenario != "primary-purl" && scenario != "primary-hash" {
+				continue
+			}
+			if format == "spdx-json" && (scenario == "primary-purl" || scenario == "primary-hash") {
+				continue
+			}
+			t.Run(format+"/"+scenario, func(t *testing.T) {
+				var doc map[string]any
+				if err := json.Unmarshal(qualityRead(t, base), &doc); err != nil {
+					t.Fatal(err)
+				}
+				code := 0
+				switch scenario {
+				case "primary-purl":
+					doc["metadata"].(map[string]any)["component"].(map[string]any)["purl"] = "invalid-purl"
+					code = 3
+				case "primary-hash":
+					doc["metadata"].(map[string]any)["component"].(map[string]any)["hashes"] = []any{map[string]any{"alg": "SHA-256", "content": strings.Repeat("a", 32)}}
+					code = 3
+				case "reverse":
+					delete(doc, "documentDescribes")
+					doc["packages"] = []any{doc["packages"].([]any)[0]}
+					doc["relationships"] = []any{map[string]any{"spdxElementId": "SPDXRef-Root", "relationshipType": "DESCRIBED_BY", "relatedSpdxElement": "SPDXRef-DOCUMENT"}}
+				case "author-conflict":
+					doc["creationInfo"].(map[string]any)["creators"].([]any)[1] = "Person: Different Author"
+					code = 3
+				case "organization-conflict":
+					doc["creationInfo"].(map[string]any)["creators"].([]any)[2] = "Organization: Different Co"
+					code = 3
+				case "additional-author":
+					creation := doc["creationInfo"].(map[string]any)
+					creation["creators"] = append(creation["creators"].([]any), "Person: Later Processor")
+				}
+				data, _ := json.Marshal(doc)
+				file := filepath.Join(t.TempDir(), "input.json")
+				qualityWrite(t, file, data)
+				result := qualityCLI(t, code, "validate", file, "--format", "json")
+				var report quality.Result
+				if err := json.Unmarshal(result, &report); err != nil || !report.SchemaValid || report.Passed != (code == 0) {
+					t.Fatalf("%s %v", result, err)
+				}
+			})
+		}
+	}
+}

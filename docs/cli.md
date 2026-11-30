@@ -197,6 +197,11 @@ ravel merge --name my-app --format cyclonedx-json \
 
 `diff` compares package occurrences, dependency edges, recorded origins, development repositories, the declared root application, and repository runtime requirements. Evidence locations and digests alone do not count as changes. JSON includes `rootChange` with `before`/`after` values when the root is added, removed, renamed, or changes version, plus `addedRuntimes` and `removedRuntimes`. Distinct runtime requirements are compared by name, requirement, relation, scope, and policy; identical declarations from multiple evidence files do not create duplicate changes.
 
+Supplier and manufacturer names, URLs, and assertion bases participate in both
+root and package comparisons. Their evidence-only changes are ignored, including
+a declaration file's digest changing after reformatting. Organization changes
+also appear in the text report.
+
 Merged occurrence IDs depend on the original occurrence and its manager/project/source scope. Adding, removing, or reordering other inputs preserves existing IDs, including when a merged input gains a nested project. Renaming or moving an input scope remains a scope change. The stable ID scheme replaces the position-based IDs used through beta.26: regenerate older merged baselines with the current version before comparing them with newly merged scans.
 
 ### OpenVEX correlation

@@ -168,11 +168,13 @@ func sameRoot(a, b *model.ProjectIdentity) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	if a.Name != b.Name || a.Version != b.Version {
-		return false
-	}
-	left, _ := json.Marshal(licensing.Semantic(a.Licenses))
-	right, _ := json.Marshal(licensing.Semantic(b.Licenses))
+	l, r := *a, *b
+	l.Evidence, r.Evidence = model.Evidence{}, model.Evidence{}
+	l.Licenses, r.Licenses = licensing.Semantic(l.Licenses), licensing.Semantic(r.Licenses)
+	l.Supplier, r.Supplier = semanticEntity(l.Supplier), semanticEntity(r.Supplier)
+	l.Manufacturer, r.Manufacturer = semanticEntity(l.Manufacturer), semanticEntity(r.Manufacturer)
+	left, _ := json.Marshal(l)
+	right, _ := json.Marshal(r)
 	return string(left) == string(right)
 }
 
@@ -189,9 +191,42 @@ func developmentKey(source model.Development) string {
 func sameComponent(a, b model.Component) bool {
 	a.Evidence, b.Evidence = nil, nil
 	a.Licenses, b.Licenses = licensing.Semantic(a.Licenses), licensing.Semantic(b.Licenses)
+	a.Supplier, b.Supplier = semanticEntity(a.Supplier), semanticEntity(b.Supplier)
+	a.Manufacturer, b.Manufacturer = semanticEntity(a.Manufacturer), semanticEntity(b.Manufacturer)
 	left, _ := json.Marshal(a)
 	right, _ := json.Marshal(b)
 	return string(left) == string(right)
+}
+
+func semanticEntity(entity *model.EntityAssertion) *model.EntityAssertion {
+	if entity == nil {
+		return nil
+	}
+	copy := *entity
+	copy.Evidence = nil
+	return &copy
+}
+
+func entityChange(role string, before, after *model.EntityAssertion) []string {
+	a, _ := json.Marshal(semanticEntity(before))
+	b, _ := json.Marshal(semanticEntity(after))
+	if string(a) == string(b) {
+		return nil
+	}
+	label := func(e *model.EntityAssertion) string {
+		if e == nil {
+			return "unknown"
+		}
+		value := strconv.Quote(e.Name)
+		if e.URL != "" {
+			value += " <" + e.URL + ">"
+		}
+		if e.Basis != "" {
+			value += " [" + e.Basis + "]"
+		}
+		return value
+	}
+	return []string{"  " + role + ": " + label(before) + " -> " + label(after)}
 }
 
 func edgeKey(edge model.Edge) string {
@@ -211,6 +246,8 @@ func DiffText(diff Diff) string {
 			lines = append(lines, "- application "+rootLabel(change.Before))
 		default:
 			lines = append(lines, "~ application "+rootLabel(change.Before)+" -> "+rootLabel(change.After))
+			lines = append(lines, entityChange("supplier", change.Before.Supplier, change.After.Supplier)...)
+			lines = append(lines, entityChange("manufacturer", change.Before.Manufacturer, change.After.Manufacturer)...)
 		}
 	}
 	for _, runtime := range diff.RemovedRuntimes {
@@ -227,6 +264,8 @@ func DiffText(diff Diff) string {
 	}
 	for _, change := range diff.ChangedComponents {
 		lines = append(lines, "~ package "+change.Before.Name+"@"+change.Before.Version+" -> "+change.After.Name+"@"+change.After.Version+" ["+change.Before.ID+"]")
+		lines = append(lines, entityChange("supplier", change.Before.Supplier, change.After.Supplier)...)
+		lines = append(lines, entityChange("manufacturer", change.Before.Manufacturer, change.After.Manufacturer)...)
 	}
 	for _, edge := range diff.RemovedEdges {
 		lines = append(lines, "- edge "+edge.From+" -> "+edge.To+" ("+edge.Kind+")")
