@@ -101,6 +101,10 @@ single-file and nested-repository scans use their own Git root. Exported source
 trees have no Git claim. CycloneDX carries `ravel:gitProvenance` on the root
 component, and SPDX adds the commit and worktree state to its root comment.
 
+Local Git provenance accepts filesystem aliases, including letter-case variants
+on case-insensitive volumes. A different `PWD` spelling does not require a shell
+workaround. Distinct directories on case-sensitive volumes remain separate.
+
 ## Scan workflows
 
 ### One project or a polyglot tree
