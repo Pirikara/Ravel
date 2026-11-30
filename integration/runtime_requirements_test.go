@@ -224,7 +224,7 @@ func validateRuntimeCycloneDX(t *testing.T, data []byte) {
 	t.Helper()
 	compiler := jsonschema.NewCompiler()
 	for _, name := range []string{"bom-1.7.schema.json", "jsf-0.82.schema.json", "cryptography-defs.schema.json", "spdx.schema.json"} {
-		schemaData, err := os.ReadFile(filepath.Join("..", "testdata", "schema", name))
+		schemaData, err := os.ReadFile(filepath.Join("..", "internal", "sbomschema", name))
 		if err != nil {
 			t.Fatal(err)
 		}

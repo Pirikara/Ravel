@@ -29,6 +29,8 @@ type component struct {
 	Properties         []property      `json:"properties,omitempty"`
 	ExternalReferences []reference     `json:"externalReferences,omitempty"`
 	Licenses           []licenseChoice `json:"licenses,omitempty"`
+	Supplier           *organization   `json:"supplier,omitempty"`
+	Manufacturer       *organization   `json:"manufacturer,omitempty"`
 }
 
 type dependency struct {
@@ -51,6 +53,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		root.Name = doc.Root.Name
 		root.Version = doc.Root.Version
 		applyCycloneDXLicenses(&root, doc.Root.Licenses)
+		applyCycloneDXEntities(&root, doc.Root.Supplier, doc.Root.Manufacturer)
 	}
 	for _, runtime := range doc.Runtimes {
 		value, err := json.Marshal(struct {
@@ -78,9 +81,13 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		}
 	}
 	applyCycloneDXDevelopment(&root, rootDevelopment, nil)
+	metadata, err := cycloneDXMetadata(doc, root)
+	if err != nil {
+		return nil, err
+	}
 	out := bom{
 		BomFormat: "CycloneDX", SpecVersion: "1.7", Version: 1,
-		Metadata:   map[string]any{"component": root},
+		Metadata:   metadata,
 		Components: []component{},
 	}
 	lockAnnotations := imageLockAnnotations(doc)
@@ -100,6 +107,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 			kind = "application"
 		}
 		item := component{Type: kind, BomRef: c.ID, Name: c.Name, Version: c.Version, PURL: c.PURL, Hashes: c.Hashes}
+		applyCycloneDXEntities(&item, c.Supplier, c.Manufacturer)
 		applyCycloneDXLicenses(&item, c.Licenses)
 		if c.PURLBasis != "" {
 			item.Properties = append(item.Properties, property{Name: "ravel:purlBasis", Value: c.PURLBasis})

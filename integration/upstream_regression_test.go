@@ -212,6 +212,7 @@ func TestUpstreamRegressionConditions(t *testing.T) {
 }
 
 func TestPeerOccurrenceOutputDeterministic(t *testing.T) {
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
 	fixture := filepath.Join("..", "testdata", "fixtures", "pnpm-alias-occurrences", "pnpm-lock.yaml")
 	var first []byte
 	for range 5 {

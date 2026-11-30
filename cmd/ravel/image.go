@@ -17,7 +17,7 @@ func looksLikeImageReference(value string) bool {
 	return strings.Contains(last, ":") || strings.Contains(last, "@sha256:") || strings.Contains(value, "@sha256:")
 }
 
-func runScanImage(reference, platform, format, output, reportPath string, strict, docker bool, cache *oci.AnalysisCache) int {
+func runScanImage(reference, platform, format, output, reportPath string, strict, docker bool, cache *oci.AnalysisCache, options ...documentOptions) int {
 	if reportPath == "-" || reportPath != "" && samePath(reportPath, output) {
 		fmt.Fprintln(os.Stderr, "ravel: output and report must be distinct files")
 		return 2
@@ -37,7 +37,7 @@ func runScanImage(reference, platform, format, output, reportPath string, strict
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	return writeScanResult(doc, format, output, reportPath, strict)
+	return writeScanResult(doc, format, output, reportPath, strict, options...)
 }
 
 func imageAnalysisCache(directory string, disabled bool) *oci.AnalysisCache {

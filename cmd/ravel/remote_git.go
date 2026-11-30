@@ -45,6 +45,7 @@ func (output *boundedGitOutput) Write(part []byte) (int, error) {
 }
 
 type remoteGitOptions struct {
+	Document                                                    documentOptions
 	Ref, Network, Manager, Configuration, Platform, ImageSource string
 	Format, Output, Report                                      string
 	All, Recursive, IncludeTestVendor, IncludeBinaries          bool
@@ -192,7 +193,7 @@ func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
 			doc.Coverage.GraphState = "partial"
 		}
 	}
-	return writeScanResult(doc, options.Format, options.Output, options.Report, options.Strict)
+	return writeScanResult(doc, options.Format, options.Output, options.Report, options.Strict, options.Document)
 }
 
 func validateGitURL(raw string) (*url.URL, error) {

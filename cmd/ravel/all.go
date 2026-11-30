@@ -44,7 +44,6 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/swiftpm"
 	"github.com/Pirikara/Ravel/internal/collectors/wordpress"
 	"github.com/Pirikara/Ravel/internal/collectors/yarn"
-	"github.com/Pirikara/Ravel/internal/export"
 	"github.com/Pirikara/Ravel/internal/merge"
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -57,7 +56,7 @@ var staticManagers = []string{
 
 // runScanAll scans static manager inputs at the directory root, and nested
 // subprojects when requested. It does not execute package managers.
-func runScanAll(path, format, output, report string, strict, recursive, includeTestVendor, includeBinaries, includeArchives, progress bool) int {
+func runScanAll(path, format, output, report string, strict, recursive, includeTestVendor, includeBinaries, includeArchives, progress bool, options ...documentOptions) int {
 	info, err := os.Stat(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
@@ -323,44 +322,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		}
 	}
 	attachLocalGit(&doc, path)
-	var data []byte
-	switch format {
-	case "cyclonedx-json":
-		data, err = export.CycloneDX(doc)
-	case "spdx-json":
-		data, err = export.SPDX23(doc)
-	case "ravel-json":
-		data, err = json.MarshalIndent(doc, "", "  ")
-	default:
-		fmt.Fprintln(os.Stderr, "ravel: unsupported format")
-		return 2
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if err := write(output, append(data, '\n')); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if report != "" {
-		coverage, err := coverageReport(doc, format)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "ravel:", err)
-			return 1
-		}
-		if err := write(report, append(coverage, '\n')); err != nil {
-			fmt.Fprintln(os.Stderr, "ravel:", err)
-			return 1
-		}
-	}
-	if progress {
-		fmt.Fprintf(os.Stderr, "ravel: %d inputs, %d packages, %d runtime requirements, graph=%s, origin=%s\n", len(inputs), doc.Coverage.Packages, len(doc.Runtimes), doc.Coverage.GraphState, doc.Coverage.OriginState)
-	}
-	if strict && len(doc.Coverage.Issues) > 0 {
-		return 3
-	}
-	return 0
+	return writeScanResultWithProgress(doc, format, output, report, strict, progress, options...)
 }
 
 func isJSManager(manager string) bool {

@@ -57,7 +57,7 @@ func TestRubyGemsEnrichCLI(t *testing.T) {
 		t.Fatal("RubyGems registry was contacted without network opt-in")
 	}
 	result := filepath.Join(t.TempDir(), "enriched.ravel.json")
-	cmd := exec.Command(executable, "enrich", input, "--network", "allow", "--registry", server.URL, "--output", result)
+	cmd := exec.Command(executable, "enrich", input, "--network", "allow", "--registry", server.URL, "--output", result, "--author", "Enrichment Author")
 	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("RubyGems enrichment failed: %v, %s", err, output)
@@ -72,6 +72,9 @@ func TestRubyGemsEnrichCLI(t *testing.T) {
 	var doc model.Document
 	if err := json.Unmarshal(encoded, &doc); err != nil {
 		t.Fatal(err)
+	}
+	if doc.Metadata == nil || doc.Metadata.Operation != "enrich" || len(doc.Metadata.Previous) != 1 || doc.Metadata.Previous[0].Operation != "scan" || len(doc.Metadata.Authors) != 1 || doc.Metadata.Authors[0].Name != "Enrichment Author" || strings.Join(doc.Metadata.Lifecycles, ",") != "pre-build" {
+		t.Fatalf("enrichment generation metadata: %+v", doc.Metadata)
 	}
 	sha := sha256.Sum256(response)
 	if len(doc.Components) != 1 || doc.Components[0].Name != "rack" || !purlSource(doc.Components[0].PURL, "gem", "repository_url", server.URL) || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/rack/rack" || doc.Development[0].Status != "registry_metadata" || doc.Development[0].Evidence.InputDigest != "sha256:"+hex.EncodeToString(sha[:]) || doc.Development[0].Evidence.InputPath != server.URL+"/api/v2/rubygems/rack/versions/3.1.0.json" {

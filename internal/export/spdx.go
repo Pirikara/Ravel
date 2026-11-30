@@ -5,13 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/sbommeta"
 )
 
 type spdxExternalRef struct {
@@ -40,6 +39,7 @@ type spdxPackage struct {
 	CopyrightText    string            `json:"copyrightText"`
 	ExternalRefs     []spdxExternalRef `json:"externalRefs,omitempty"`
 	Checksums        []spdxChecksum    `json:"checksums,omitempty"`
+	Supplier         string            `json:"supplier,omitempty"`
 }
 
 type spdxRelationship struct {
@@ -58,6 +58,7 @@ type spdxDocument struct {
 	DocumentDescribes []string           `json:"documentDescribes"`
 	Packages          []spdxPackage      `json:"packages"`
 	Relationships     []spdxRelationship `json:"relationships,omitempty"`
+	Comment           string             `json:"comment,omitempty"`
 }
 
 type spdxCreationInfo struct {
@@ -68,31 +69,45 @@ type spdxCreationInfo struct {
 // SPDX23 exports selected package occurrences and unconditional dependency edges.
 // Ravel JSON remains the source for evidence, conditional edges, and coverage.
 func SPDX23(doc model.Document) ([]byte, error) {
-	created := time.Now().UTC()
-	if raw := os.Getenv("SOURCE_DATE_EPOCH"); raw != "" {
-		seconds, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || seconds < 0 {
-			return nil, fmt.Errorf("invalid SOURCE_DATE_EPOCH: %q", raw)
-		}
-		created = time.Unix(seconds, 0).UTC()
+	metadata, err := sbommeta.ForExport(doc)
+	if err != nil {
+		return nil, err
 	}
 	canonical, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
-	createdText := created.Format("2006-01-02T15:04:05Z")
+	createdText := metadata.Timestamp
+	creators := []string{"Tool: " + metadata.Tool.Name}
+	if metadata.Tool.Version != "" {
+		creators[0] += "-" + metadata.Tool.Version
+	}
+	for _, author := range metadata.Authors {
+		value := "Person: " + author.Name
+		if author.Email != "" {
+			value += " (" + author.Email + ")"
+		}
+		creators = append(creators, value)
+	}
+	if metadata.Organization != "" {
+		creators = append(creators, "Organization: "+metadata.Organization)
+	}
+	metaJSON, _ := json.Marshal(metadata)
 	contentHash := sha256.Sum256(append(canonical, []byte("\x00"+createdText)...))
 	out := spdxDocument{
 		Version: "SPDX-2.3", DataLicense: "CC0-1.0", ID: "SPDXRef-DOCUMENT",
 		Name: doc.Project, Namespace: "https://spdx.org/spdxdocs/ravel-" + hex.EncodeToString(contentHash[:]),
-		CreationInfo:      spdxCreationInfo{Created: createdText, Creators: []string{"Tool: Ravel"}},
+		CreationInfo:      spdxCreationInfo{Created: createdText, Creators: creators},
+		Comment:           "Ravel generation metadata: " + string(metaJSON),
 		DocumentDescribes: []string{"SPDXRef-Root"}, Packages: []spdxPackage{},
 	}
 	root := spdxPackage{ID: "SPDXRef-Root", Name: doc.Project, Purpose: "APPLICATION", DownloadLocation: "NOASSERTION", LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION"}
+	root.Supplier = "NOASSERTION"
 	if doc.Root != nil && doc.Root.Name != "" {
 		root.Name = doc.Root.Name
 		root.Version = doc.Root.Version
 		applySPDXLicenses(&root, doc.Root.Licenses)
+		applySPDXEntities(&root, doc.Root.Supplier, doc.Root.Manufacturer)
 	}
 	for _, runtime := range doc.Runtimes {
 		if root.Comment != "" {
@@ -152,11 +167,16 @@ func SPDX23(doc model.Document) ([]byte, error) {
 			purpose = "APPLICATION"
 		}
 		item := spdxPackage{ID: id, Name: c.Name, Version: c.Version, Purpose: purpose, DownloadLocation: "NOASSERTION", LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION"}
+		item.Supplier = "NOASSERTION"
+		applySPDXEntities(&item, c.Supplier, c.Manufacturer)
 		applySPDXLicenses(&item, c.Licenses)
 		item.SourceInfo = packageSourceInfo(origins[c.ID], c)
 		item.DownloadLocation = packageDownloadLocation(origins[c.ID], c)
 		if c.Context != "" {
-			item.Comment = "Ravel context: " + c.Context
+			if item.Comment != "" {
+				item.Comment += "; "
+			}
+			item.Comment += "Ravel context: " + c.Context
 		}
 		if c.PURLBasis != "" {
 			if item.Comment != "" {
