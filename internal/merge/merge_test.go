@@ -1,11 +1,36 @@
 package merge
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 )
+
+func TestDocumentsRetainLifecycleAndEntityProvenance(t *testing.T) {
+	first := common.NewDocument("source.lock", "source", "npm", nil)
+	first.Metadata.Timestamp = "2026-11-30T00:00:00Z"
+	first.Metadata.Tool = model.ToolIdentity{Name: "Ravel", Version: "v0.1.2"}
+	first.Metadata.Authors = []model.Contact{{Name: "Source Author"}}
+	first.Root = &model.ProjectIdentity{Name: "app", Supplier: &model.EntityAssertion{Name: "App Supplier", Basis: "operator_declared"}}
+	second := common.NewDocument("artifact.whl", "artifact", "python-wheel", nil)
+	second.Components = []model.Component{{ID: "wheel", Name: "wheel", Manufacturer: &model.EntityAssertion{Name: "Wheel Maker", Basis: "operator_declared"}}}
+	doc, err := Documents("combined", []model.Document{first, second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(doc.Metadata.Lifecycles, []string{"post-build", "pre-build"}) || doc.Metadata.Timestamp != "" || doc.Metadata.Tool.Name != "" || len(doc.Metadata.Authors) != 0 || len(doc.Metadata.Previous) != 1 || doc.Metadata.Previous[0].Authors[0].Name != "Source Author" {
+		t.Fatalf("metadata: %+v", doc.Metadata)
+	}
+	byName := map[string]model.Component{}
+	for _, c := range doc.Components {
+		byName[c.Name] = c
+	}
+	if len(doc.Components) != 2 || byName["app"].Supplier == nil || byName["app"].Supplier.Name != "App Supplier" || byName["wheel"].Manufacturer == nil || byName["wheel"].Manufacturer.Name != "Wheel Maker" {
+		t.Fatalf("entities: %+v", doc.Components)
+	}
+}
 
 func TestDocumentsValidateOfficialNpmTarballAgainstPackage(t *testing.T) {
 	for _, test := range []struct {

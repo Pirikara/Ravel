@@ -11,6 +11,13 @@ builds report Go's embedded module or commit version when available, falling
 back to `dev`. Release binaries and versioned `go install` builds report their
 tagged version. See the [compatibility policy](compatibility.md) for CLI and JSON guarantees.
 
+`scan`, `merge`, and `enrich` accept `--author NAME`, `--author-email EMAIL`,
+`--organization NAME`, and `--metadata FILE` for explicit document and component
+organization declarations. Tool version, UTC creation time, and collection
+lifecycle are recorded automatically. Use `ravel validate FILE --format json`
+for a separate offline quality report. See [SBOM metadata and quality](quality.md)
+for file syntax, format mappings, profile rules, and reproducible timestamps.
+
 ## Update Ravel
 
 The `update` command contacts the public GitHub Releases API:

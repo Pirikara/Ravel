@@ -2,14 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/Pirikara/Ravel/internal/enrich"
-	"github.com/Pirikara/Ravel/internal/export"
 )
 
 func runEnrich(args []string) int {
@@ -27,6 +25,7 @@ func runEnrich(args []string) int {
 	output := fs.String("output", "-", "output file or -")
 	reportPath := fs.String("report", "", "coverage report path")
 	strict := fs.Bool("strict", false, "fail on coverage issues")
+	document := documentFlags(fs, "enrich")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -38,6 +37,10 @@ func runEnrich(args []string) int {
 	}
 	if input == "" || *network != "allow" || *ecosystem != "rubygems" && *ecosystem != "npm" && *ecosystem != "pypi" || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" || *maxRequests < 1 || *maxRequests > 10000 {
 		usage()
+		return 2
+	}
+	if err := document.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
 	if *registry == "" {
@@ -75,37 +78,5 @@ func runEnrich(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
-	var data []byte
-	switch *format {
-	case "ravel-json":
-		data, err = json.MarshalIndent(doc, "", "  ")
-	case "cyclonedx-json":
-		data, err = export.CycloneDX(doc)
-	case "spdx-json":
-		data, err = export.SPDX23(doc)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if err := write(*output, append(data, '\n')); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if *reportPath != "" {
-		coverage, err := coverageReport(doc, *format)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "ravel:", err)
-			return 1
-		}
-		if err := write(*reportPath, append(coverage, '\n')); err != nil {
-			fmt.Fprintln(os.Stderr, "ravel:", err)
-			return 1
-		}
-	}
-	fmt.Fprintf(os.Stderr, "ravel: %d packages, %d development sources after enrichment\n", len(doc.Components), len(doc.Development))
-	if *strict && len(doc.Coverage.Issues) > 0 {
-		return 3
-	}
-	return 0
+	return writeScanResultWithProgress(doc, *format, *output, *reportPath, *strict, true, *document)
 }

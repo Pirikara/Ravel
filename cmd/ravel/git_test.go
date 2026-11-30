@@ -119,7 +119,7 @@ func TestRemoteGitScanAtRevision(t *testing.T) {
 			func() {
 				os.Stderr = progressFile
 				defer func() { os.Stderr = originalStderr }()
-				code = runScan([]string{remote, "--git-ref", ref, "--all", "--recursive", "--format", "ravel-json", "--output", output})
+				code = runScan([]string{remote, "--git-ref", ref, "--all", "--recursive", "--format", "ravel-json", "--output", output, "--author", "Remote Author"})
 			}()
 			if err := progressFile.Close(); err != nil {
 				t.Fatal(err)
@@ -141,6 +141,9 @@ func TestRemoteGitScanAtRevision(t *testing.T) {
 			var doc model.Document
 			if err := json.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
+			}
+			if doc.Metadata == nil || doc.Metadata.Operation != "scan" || len(doc.Metadata.Authors) != 1 || doc.Metadata.Authors[0].Name != "Remote Author" || strings.Join(doc.Metadata.Lifecycles, ",") != "pre-build" {
+				t.Fatalf("remote generation metadata: %+v", doc.Metadata)
 			}
 			if len(doc.Git) != 1 || doc.Git[0].Commit != commit || doc.Git[0].Dirty || doc.Git[0].RequestedRef != ref || doc.Git[0].RequestedURL != remote || doc.Coverage.Packages == 0 {
 				t.Fatalf("remote provenance or packages incorrect: %#v", doc)

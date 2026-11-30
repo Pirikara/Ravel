@@ -25,11 +25,13 @@ type Component struct {
 	PURL     string `json:"purl,omitempty"`
 	// PURLBasis records an inferred coordinate or one qualified by source
 	// metadata. It does not assert independently verified artifact provenance.
-	PURLBasis string               `json:"purlBasis,omitempty"`
-	Hashes    []Hash               `json:"hashes,omitempty"`
-	Patches   []Patch              `json:"patches,omitempty"`
-	Evidence  []Evidence           `json:"evidence"`
-	Licenses  []LicenseDeclaration `json:"licenses,omitempty"`
+	PURLBasis    string               `json:"purlBasis,omitempty"`
+	Hashes       []Hash               `json:"hashes,omitempty"`
+	Patches      []Patch              `json:"patches,omitempty"`
+	Evidence     []Evidence           `json:"evidence"`
+	Licenses     []LicenseDeclaration `json:"licenses,omitempty"`
+	Supplier     *EntityAssertion     `json:"supplier,omitempty"`
+	Manufacturer *EntityAssertion     `json:"manufacturer,omitempty"`
 }
 
 // LicenseDeclaration records package metadata, not a license conclusion or a
@@ -90,13 +92,16 @@ type RuntimeRequirement struct {
 	Evidence    Evidence `json:"evidence"`
 }
 
-// ProjectIdentity is the root application declared by a project manifest.
+// ProjectIdentity is the root application identity and its evidence. A
+// scope-label method identifies a scan label rather than a manifest claim.
 // It is separate from Project, which names the scan scope or output document.
 type ProjectIdentity struct {
-	Name     string               `json:"name"`
-	Version  string               `json:"version,omitempty"`
-	Evidence Evidence             `json:"evidence"`
-	Licenses []LicenseDeclaration `json:"licenses,omitempty"`
+	Name         string               `json:"name"`
+	Version      string               `json:"version,omitempty"`
+	Evidence     Evidence             `json:"evidence"`
+	Licenses     []LicenseDeclaration `json:"licenses,omitempty"`
+	Supplier     *EntityAssertion     `json:"supplier,omitempty"`
+	Manufacturer *EntityAssertion     `json:"manufacturer,omitempty"`
 }
 
 // GitProvenance describes the checked-out revision around a repository scan.
@@ -139,6 +144,7 @@ type Coverage struct {
 }
 
 type Document struct {
+	Metadata      *Metadata            `json:"metadata,omitempty"`
 	SchemaVersion string               `json:"schemaVersion"`
 	Project       string               `json:"project"`
 	Root          *ProjectIdentity     `json:"root,omitempty"`

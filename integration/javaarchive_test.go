@@ -16,7 +16,7 @@ import (
 func TestJavaArchiveCLI(t *testing.T) {
 	compiler := jsonschema.NewCompiler()
 	for _, name := range []string{"bom-1.7.schema.json", "jsf-0.82.schema.json", "cryptography-defs.schema.json", "spdx.schema.json"} {
-		data, err := os.ReadFile(filepath.Join("..", "testdata", "schema", name))
+		data, err := os.ReadFile(filepath.Join("..", "internal", "sbomschema", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,7 @@ func TestJavaArchiveCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spdxBytes, err := os.ReadFile(filepath.Join("..", "testdata", "schema", "spdx-2.3.schema.json"))
+	spdxBytes, err := os.ReadFile(filepath.Join("..", "internal", "sbomschema", "spdx-2.3.schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

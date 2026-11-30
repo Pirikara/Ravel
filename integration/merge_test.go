@@ -157,7 +157,7 @@ func validateMergedSBOMSchema(t *testing.T, format string, raw any) {
 		schemaID = "http://spdx.org/rdf/terms/2.3"
 	}
 	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join("..", "testdata", "schema", name))
+		data, err := os.ReadFile(filepath.Join("..", "internal", "sbomschema", name))
 		if err != nil {
 			t.Fatal(err)
 		}

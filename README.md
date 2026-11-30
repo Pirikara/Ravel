@@ -197,6 +197,8 @@ ravel merge --name my-app --output combined.cdx.json \
 
 Standard SBOM formats contain the relationships Ravel can assert unconditionally for the scan. Keep Ravel JSON when you need to inspect conditional edges or the evidence for a claim. The [evidence model](docs/concepts.md) explains the distinction.
 
+Every generated document records its tool version, creation time, and collection lifecycle. Add a responsible author or explicit supplier declarations when known, then check the document with `ravel validate sbom.cdx.json`. The [metadata and quality guide](docs/quality.md) explains the declarations, profile checks, and their limits. Profile success does not certify inventory completeness.
+
 ## Scope and compatibility
 
 Ravel's results are scoped to the input it scanned. A report marked `complete_for_scope` means no known gap in that dimension **within that scope**; it does not certify an entire application or image. Use `--strict` in automation if a recorded coverage issue should fail the job.

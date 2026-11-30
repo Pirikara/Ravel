@@ -17,6 +17,20 @@ Only identifiers are included, for offline validation of declared expressions;
 license texts and license-detection implementations are not included. The
 pinned data sources are documented in `internal/licensing/README.md`.
 
+The binary also embeds unmodified JSON schemas for offline SBOM validation:
+
+- CycloneDX 1.7 and its referenced SPDX/JSF/cryptography definitions, from the
+  [CycloneDX specification](https://github.com/CycloneDX/specification/tree/master/schema),
+  under Apache-2.0. The Apache license is included as `LICENSE`.
+- SPDX 2.3, from the
+  [SPDX specification](https://github.com/spdx/spdx-spec/blob/v2.3/schemas/spdx-schema.json),
+  by the SPDX Workgroup, under
+  [Creative Commons Attribution 3.0 Unported](https://creativecommons.org/licenses/by/3.0/).
+
+These schema files are retained in `internal/sbomschema/` with their source
+attributions. Their inclusion does not imply endorsement of Ravel by the
+standards' authors.
+
 ## github.com/klauspost/compress v1.20.3 (zstd)
 
 Copyright (c) 2012 The Go Authors. All rights reserved.

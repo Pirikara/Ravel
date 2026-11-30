@@ -31,6 +31,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/merge"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/report"
+	"github.com/Pirikara/Ravel/internal/sbommeta"
 )
 
 var version = "dev"
@@ -65,6 +66,8 @@ func main() {
 		code = runVEX(os.Args[2:])
 	case "update":
 		code = runUpdate(os.Args[2:])
+	case "validate":
+		code = runValidate(os.Args[2:])
 	default:
 		usage()
 	}
@@ -91,6 +94,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem rubygems|npm|pypi] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
 	fmt.Fprintln(os.Stderr, "       ravel vex --input INPUT.ravel.json --vex FILE.openvex.json [--format text|json] [--output FILE]")
 	fmt.Fprintln(os.Stderr, "       ravel update [--check] [--channel auto|stable|beta]")
+	fmt.Fprintln(os.Stderr, "       ravel validate INPUT [--profile ravel-baseline-1] [--format text|json] [--output FILE]")
+	fmt.Fprintln(os.Stderr, "       scan / merge / enrich: [--author NAME --author-email EMAIL] [--organization NAME] [--metadata declarations.json]")
 }
 
 func runMerge(args []string) int {
@@ -101,10 +106,15 @@ func runMerge(args []string) int {
 	output := fs.String("output", "-", "output file or -")
 	reportPath := fs.String("report", "", "coverage report path")
 	strict := fs.Bool("strict", false, "fail on partial coverage")
+	document := documentFlags(fs, "merge")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	paths := append([]string{}, fs.Args()...)
+	if err := document.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
+		return 2
+	}
 	if len(paths) < 2 || *name == "" || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) {
 		usage()
 		return 2
@@ -143,42 +153,7 @@ func runMerge(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	var data []byte
-	switch *format {
-	case "cyclonedx-json":
-		data, err = export.CycloneDX(doc)
-	case "spdx-json":
-		data, err = export.SPDX23(doc)
-	case "ravel-json":
-		data, err = json.MarshalIndent(doc, "", "  ")
-	default:
-		fmt.Fprintln(os.Stderr, "ravel: unsupported format")
-		return 2
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if err := write(*output, append(data, '\n')); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if *reportPath != "" {
-		coverage, err := coverageReport(doc, *format)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "ravel:", err)
-			return 1
-		}
-		if err := write(*reportPath, append(coverage, '\n')); err != nil {
-			fmt.Fprintln(os.Stderr, "ravel:", err)
-			return 1
-		}
-	}
-	fmt.Fprintf(os.Stderr, "ravel: merged %d inputs, %d packages, graph=%s, origin=%s\n", len(doc.Coverage.Inputs), doc.Coverage.Packages, doc.Coverage.GraphState, doc.Coverage.OriginState)
-	if *strict && len(doc.Coverage.Issues) > 0 {
-		return 3
-	}
-	return 0
+	return writeScanResultWithProgress(doc, *format, *output, *reportPath, *strict, true, *document)
 }
 
 func readRavelDocument(path string) (model.Document, error) {
@@ -333,6 +308,7 @@ func runScanWithProgress(args []string, progress bool) int {
 	noCache := fs.Bool("no-cache", false, "disable image analysis cache reads and writes")
 	gitRef := fs.String("git-ref", "", "Git branch, tag, qualified ref, or full commit for a remote URL")
 	gitSubmodules := fs.Bool("git-submodules", false, "fetch pinned submodules up to three levels in a remote Git scan")
+	document := documentFlags(fs, "scan")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -342,6 +318,10 @@ func runScanWithProgress(args []string, progress bool) int {
 	}
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
+	}
+	if err := document.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
+		return 2
 	}
 	if *network != "deny" && *network != "allow" {
 		fmt.Fprintln(os.Stderr, "ravel: --network must be deny or allow")
@@ -357,7 +337,8 @@ func runScanWithProgress(args []string, progress bool) int {
 			return 2
 		}
 		return runScanRemoteGit(path, remoteGitOptions{
-			Ref: *gitRef, Network: *network, Manager: *manager, All: *all, Recursive: *recursive,
+			Document: *document,
+			Ref:      *gitRef, Network: *network, Manager: *manager, All: *all, Recursive: *recursive,
 			Submodules:        *gitSubmodules,
 			IncludeTestVendor: *includeTestVendor, IncludeBinaries: *includeBinaries, IncludeArchives: *includeArchives,
 			Resolve: *resolve, AllowExec: *allowExec, Configuration: *configuration, Platform: *platform,
@@ -396,7 +377,7 @@ func runScanWithProgress(args []string, progress bool) int {
 			fmt.Fprintln(os.Stderr, "ravel: --all is static and cannot be combined with --manager, --resolve, --allow-exec, --configuration, --platform, --image-source, or --network allow")
 			return 2
 		}
-		return runScanAll(path, *format, *output, *report, *strict, *recursive, *includeTestVendor, *includeBinaries, *includeArchives, progress)
+		return runScanAll(path, *format, *output, *report, *strict, *recursive, *includeTestVendor, *includeBinaries, *includeArchives, progress, *document)
 	}
 	if *includeTestVendor {
 		fmt.Fprintln(os.Stderr, "ravel: --include-test-and-vendor requires --all --recursive")
@@ -431,9 +412,9 @@ func runScanWithProgress(args []string, progress bool) int {
 			return 2
 		}
 		if *imageSource == "registry" {
-			return runScanImage(path, *platform, *format, *output, *report, *strict, false, imageAnalysisCache(*cacheDir, *noCache))
+			return runScanImage(path, *platform, *format, *output, *report, *strict, false, imageAnalysisCache(*cacheDir, *noCache), *document)
 		}
-		return runScanImage(path, *platform, *format, *output, *report, *strict, true, imageAnalysisCache(*cacheDir, *noCache))
+		return runScanImage(path, *platform, *format, *output, *report, *strict, true, imageAnalysisCache(*cacheDir, *noCache), *document)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
@@ -632,14 +613,21 @@ func runScanWithProgress(args []string, progress bool) int {
 	if repositoryManager(selected) {
 		attachLocalGit(&doc, path)
 	}
-	return writeScanResultWithProgress(doc, *format, *output, *report, *strict, progress)
+	return writeScanResultWithProgress(doc, *format, *output, *report, *strict, progress, *document)
 }
 
-func writeScanResult(doc model.Document, format, output, reportPath string, strict bool) int {
-	return writeScanResultWithProgress(doc, format, output, reportPath, strict, true)
+func writeScanResult(doc model.Document, format, output, reportPath string, strict bool, options ...documentOptions) int {
+	return writeScanResultWithProgress(doc, format, output, reportPath, strict, true, options...)
 }
 
-func writeScanResultWithProgress(doc model.Document, format, output, reportPath string, strict, progress bool) int {
+func writeScanResultWithProgress(doc model.Document, format, output, reportPath string, strict, progress bool, options ...documentOptions) int {
+	if err := prepareDocument(&doc, output, reportPath, options...); err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
+		if errors.Is(err, sbommeta.ErrInvalidEpoch) {
+			return 1
+		}
+		return 2
+	}
 	var data []byte
 	var err error
 	switch format {
@@ -673,7 +661,14 @@ func writeScanResultWithProgress(doc model.Document, format, output, reportPath 
 		}
 	}
 	if progress {
-		fmt.Fprintf(os.Stderr, "ravel: %d packages, %d edges, %d runtime requirements, graph=%s, origin=%s\n", doc.Coverage.Packages, doc.Coverage.Edges, len(doc.Runtimes), doc.Coverage.GraphState, doc.Coverage.OriginState)
+		switch doc.Metadata.Operation {
+		case "merge":
+			fmt.Fprintf(os.Stderr, "ravel: merged %d inputs, %d packages, graph=%s, origin=%s\n", len(doc.Coverage.Inputs), doc.Coverage.Packages, doc.Coverage.GraphState, doc.Coverage.OriginState)
+		case "enrich":
+			fmt.Fprintf(os.Stderr, "ravel: %d packages, %d development sources after enrichment\n", len(doc.Components), len(doc.Development))
+		default:
+			fmt.Fprintf(os.Stderr, "ravel: %d packages, %d edges, %d runtime requirements, graph=%s, origin=%s\n", doc.Coverage.Packages, doc.Coverage.Edges, len(doc.Runtimes), doc.Coverage.GraphState, doc.Coverage.OriginState)
+		}
 	}
 	if strict && len(doc.Coverage.Issues) > 0 {
 		return 3

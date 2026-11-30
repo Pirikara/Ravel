@@ -54,6 +54,7 @@ func Collect(path, project string) (model.Document, error) {
 		return model.Evidence{Collector: "bundler-lock", InputPath: path, InputDigest: digestText, Line: line, Method: "lockfile-analysis"}
 	}
 	doc := model.Document{
+		Metadata:      model.AnalysisMetadata("bundler"),
 		SchemaVersion: "0.1", Project: project, Source: path,
 		Components: []model.Component{}, Edges: []model.Edge{}, Origins: []model.Origin{},
 		Coverage: model.Coverage{Manager: "bundler", GraphState: "complete_for_scope", OriginState: "complete_for_scope", Issues: []model.Issue{}},

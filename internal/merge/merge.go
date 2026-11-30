@@ -3,6 +3,7 @@ package merge
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -23,6 +24,13 @@ func Documents(project string, inputs []model.Document) (model.Document, error) 
 	seenIDs := map[string]bool{"root": true}
 	allGraphComplete, allGraphUnknown, allOriginComplete := true, true, true
 	for index, input := range inputs {
+		if doc.Metadata == nil {
+			doc.Metadata = &model.Metadata{}
+		}
+		if input.Metadata != nil {
+			doc.Metadata.Lifecycles = append(doc.Metadata.Lifecycles, input.Metadata.Lifecycles...)
+		}
+		doc.Metadata.Previous = append(doc.Metadata.Previous, model.CreationHistory(input)...)
 		if input.SchemaVersion != "0.1" {
 			return model.Document{}, fmt.Errorf("input %d has unsupported Ravel JSON schema", index)
 		}
@@ -82,6 +90,7 @@ func Documents(project string, inputs []model.Document) (model.Document, error) 
 				ID: id, Kind: "application", Name: input.Root.Name, Version: input.Root.Version,
 				Evidence: []model.Evidence{input.Root.Evidence},
 				Licenses: input.Root.Licenses,
+				Supplier: input.Root.Supplier, Manufacturer: input.Root.Manufacturer,
 			})
 			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "direct", Evidence: input.Root.Evidence})
 		}
@@ -142,6 +151,10 @@ func Documents(project string, inputs []model.Document) (model.Document, error) 
 		doc.Runtimes = append(doc.Runtimes, input.Runtimes...)
 	}
 	common.Finalize(&doc)
+	if doc.Metadata != nil {
+		slices.Sort(doc.Metadata.Lifecycles)
+		doc.Metadata.Lifecycles = slices.Compact(doc.Metadata.Lifecycles)
+	}
 	if allGraphComplete {
 		doc.Coverage.GraphState = "complete_for_scope"
 	} else if allGraphUnknown {

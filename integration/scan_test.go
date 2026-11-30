@@ -15,6 +15,7 @@ import (
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/quality"
 	"github.com/Pirikara/Ravel/internal/report"
 )
 
@@ -59,7 +60,7 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 	compiler := jsonschema.NewCompiler()
 	const schemaID = "http://cyclonedx.org/schema/bom-1.7.schema.json"
 	for _, name := range []string{"bom-1.7.schema.json", "jsf-0.82.schema.json", "cryptography-defs.schema.json", "spdx.schema.json"} {
-		schemaData, err := os.ReadFile(filepath.Join("..", "testdata", "schema", name))
+		schemaData, err := os.ReadFile(filepath.Join("..", "internal", "sbomschema", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,6 +296,9 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 			if err := schema.Validate(bom); err != nil {
 				t.Fatalf("CycloneDX schema failed: %v", err)
 			}
+			if result, err := quality.Evaluate(bomData, quality.Profile); err != nil || !result.Passed {
+				t.Fatalf("CycloneDX quality profile: %+v %v", result, err)
+			}
 			var details struct {
 				Components []struct {
 					Name string `json:"name"`
@@ -328,6 +332,9 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 			}
 			if tc.secret != "" && strings.Contains(string(ravelData), tc.secret) {
 				t.Fatalf("secret leaked into Ravel JSON")
+			}
+			if result, err := quality.Evaluate(ravelData, quality.Profile); err != nil || !result.Passed {
+				t.Fatalf("native quality profile: %+v %v", result, err)
 			}
 			var doc model.Document
 			if err := json.Unmarshal(ravelData, &doc); err != nil {
@@ -1981,6 +1988,7 @@ func TestManagerSelectionAndUnsupportedFormats(t *testing.T) {
 }
 
 func TestDeterministicOutputAndLockfileProtection(t *testing.T) {
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
 	for _, name := range []string{"npm-v3", "uv-forked", "pylock-multiwheel", "nuget-assets-v4", "poetry-shared-extra", "yarn-berry-basic", "cargo-basic"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := filepath.Join("..", "testdata", "fixtures", name)
