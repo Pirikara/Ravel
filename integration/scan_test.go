@@ -156,6 +156,7 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 		{"pylock-vcs", "pylock", 1, 1, "complete_for_scope", "complete_for_scope", []string{"git-package"}, "", "secret"},
 		{"pylock-named", "pylock", 1, 0, "partial", "complete_for_scope", []string{"standalone"}, "", ""},
 		{"requirements-basic", "requirements", 2, 2, "partial", "partial", []string{"requests", "idna"}, "", "hidden"},
+		{"requirements-shared-includes", "requirements", 4, 4, "partial", "partial", []string{"shared-base", "test-tool", "docs-tool", "app-helper"}, "", ""},
 		{"requirements-conditional", "requirements", 2, 2, "partial", "partial", []string{"widget", "helper"}, "", ""},
 		{"requirements-url", "requirements", 1, 1, "partial", "complete_for_scope", []string{"direct-lib"}, "", "hidden"},
 		{"requirements-constraint", "requirements", 1, 1, "partial", "partial", []string{"widget"}, "", ""},

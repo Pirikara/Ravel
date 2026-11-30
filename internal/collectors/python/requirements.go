@@ -17,6 +17,13 @@ import (
 
 const maxRequirementsBytes = 8 << 20
 
+type requirementsVisit uint8
+
+const (
+	requirementsActive requirementsVisit = iota + 1
+	requirementsComplete
+)
+
 var (
 	requirementsNameRE = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[A-Za-z0-9._,-]+\])?(.*)$`)
 	requirementHash    = regexp.MustCompile(`(?:^|\s)--hash(?:=|\s+)([A-Za-z0-9]+):([0-9a-fA-F]+)(?:\s|$)`)
@@ -45,7 +52,7 @@ func collectRequirements(file, project, root string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "requirements", data)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"})
-	seen := map[string]bool{}
+	seen := map[string]requirementsVisit{}
 	if err := collectRequirementsFile(&doc, file, 0, seen, root); err != nil {
 		return model.Document{}, err
 	}
@@ -54,7 +61,7 @@ func collectRequirements(file, project, root string) (model.Document, error) {
 	return doc, nil
 }
 
-func collectRequirementsFile(doc *model.Document, file string, depth int, seen map[string]bool, root string) error {
+func collectRequirementsFile(doc *model.Document, file string, depth int, seen map[string]requirementsVisit, root string) error {
 	if depth >= 16 {
 		return fmt.Errorf("requirements include depth exceeds 16")
 	}
@@ -68,10 +75,15 @@ func collectRequirementsFile(doc *model.Document, file string, depth int, seen m
 			return fmt.Errorf("requirements include escapes staged image tree")
 		}
 	}
-	if seen[abs] {
-		return fmt.Errorf("cyclic or repeated requirements include")
+	switch seen[abs] {
+	case requirementsActive:
+		return fmt.Errorf("cyclic requirements include")
+	case requirementsComplete:
+		// Multiple branches can include the same declarations. Collect the
+		// shared file once; only a file still being read forms a cycle.
+		return nil
 	}
-	seen[abs] = true
+	seen[abs] = requirementsActive
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -122,6 +134,7 @@ func collectRequirementsFile(doc *model.Document, file string, depth int, seen m
 	if logical.Len() != 0 {
 		return fmt.Errorf("unterminated requirements line continuation")
 	}
+	seen[abs] = requirementsComplete
 	return nil
 }
 
@@ -137,7 +150,7 @@ func stripRequirementComment(line string) string {
 	return line
 }
 
-func collectRequirementLine(doc *model.Document, file string, data []byte, line int, entry string, depth int, seen map[string]bool, root string) error {
+func collectRequirementLine(doc *model.Document, file string, data []byte, line int, entry string, depth int, seen map[string]requirementsVisit, root string) error {
 	issue := func(code, name string) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: code, Name: name, Line: line, Scope: file})
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	packageurl "github.com/package-url/packageurl-go"
+	"golang.org/x/mod/module"
 
 	"github.com/Pirikara/Ravel/internal/licensing"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -85,7 +86,7 @@ func GoMainModulePURL(path string) string {
 		return ""
 	}
 	parts := strings.Split(path, "/")
-	if len(parts) < 2 || parts[0] != strings.ToLower(parts[0]) {
+	if parts[0] != strings.ToLower(parts[0]) || len(parts) == 1 && module.CheckPath(path) != nil {
 		return ""
 	}
 	for i, part := range parts {

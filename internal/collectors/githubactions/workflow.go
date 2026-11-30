@@ -13,7 +13,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-var actionReference = regexp.MustCompile(`^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([A-Za-z0-9_.-]+)$`)
+var actionReference = regexp.MustCompile(`^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)((?:/[A-Za-z0-9_.-]+)*)@([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)$`)
 
 // Collect reads declared GitHub Action uses from a workflow without executing it.
 func Collect(file, project string) (model.Document, error) {
@@ -47,7 +47,7 @@ func Collect(file, project string) (model.Document, error) {
 		}
 		raw := strings.TrimSpace(node.Value)
 		match := actionReference.FindStringSubmatch(raw)
-		if len(match) != 5 || match[1] == "." || match[1] == ".." || match[2] == "." || match[2] == ".." || match[4] == "." || match[4] == ".." || invalidActionSubpath(match[3]) {
+		if len(match) != 5 || match[1] == "." || match[1] == ".." || match[2] == "." || match[2] == ".." || invalidActionSubpath("/"+match[4]) || invalidActionSubpath(match[3]) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "workflow uses", Line: node.Line})
 			doc.Coverage.OriginState = "partial"
 			return
