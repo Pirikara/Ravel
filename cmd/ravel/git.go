@@ -53,11 +53,48 @@ func localGitProvenance(input string) (*model.GitProvenance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot read Git worktree status: %w", err)
 	}
-	scope, err := filepath.Rel(root, absolute)
-	if err != nil || scope == ".." || strings.HasPrefix(scope, ".."+string(filepath.Separator)) {
+	scope, err := gitWorktreeScope(root, absolute)
+	if err != nil {
 		return nil, fmt.Errorf("scan input is outside its Git worktree")
 	}
 	return &model.GitProvenance{Commit: commit, Dirty: status != "", Scope: filepath.ToSlash(scope)}, nil
+}
+
+// gitWorktreeScope keeps the usual lexical result when available. Filesystems
+// may accept multiple spellings of the same directory (for example Dev/dev).
+// Resolve those aliases by directory identity rather than folding path case,
+// which would conflate distinct paths on case-sensitive filesystems.
+func gitWorktreeScope(root, input string) (string, error) {
+	scope, err := filepath.Rel(root, input)
+	if err == nil && scope != ".." && !strings.HasPrefix(scope, ".."+string(filepath.Separator)) {
+		return scope, nil
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return "", err
+	}
+	var names []string
+	for current := input; ; {
+		info, err := os.Stat(current)
+		if err != nil {
+			return "", err
+		}
+		if os.SameFile(rootInfo, info) {
+			if len(names) == 0 {
+				return ".", nil
+			}
+			for i, j := 0, len(names)-1; i < j; i, j = i+1, j-1 {
+				names[i], names[j] = names[j], names[i]
+			}
+			return filepath.Join(names...), nil
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", fmt.Errorf("no matching worktree ancestor")
+		}
+		names = append(names, filepath.Base(current))
+		current = parent
+	}
 }
 
 func gitOutput(directory string, args ...string) (string, error) {
