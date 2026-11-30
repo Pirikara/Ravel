@@ -51,3 +51,19 @@ func TestGoPURLPreservesModuleCase(t *testing.T) {
 		t.Fatal("main module case lost", got)
 	}
 }
+
+func TestGoDomainOnlyModulePURL(t *testing.T) {
+	for _, path := range []string{"gocloud.dev", "go.opencensus.io", "example.test"} {
+		if got := GoModulePURL(path, "v1.2.3"); got != "pkg:golang/"+path+"@v1.2.3" {
+			t.Errorf("domain-only module %s lost its PURL: %s", path, got)
+		}
+		if got := GoMainModulePURL(path); got != "pkg:golang/"+path {
+			t.Errorf("domain-only main module %s lost its PURL: %s", path, got)
+		}
+	}
+	for _, path := range []string{"local", ".", "..", "Example.test"} {
+		if got := GoMainModulePURL(path); got != "" {
+			t.Errorf("invalid or local-only module acquired registry identity: %s", got)
+		}
+	}
+}

@@ -155,13 +155,18 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		}
 		type rootDependency struct{ name, condition string }
 		roots := []rootDependency{}
-		seenRoots := map[string]bool{}
+		seenRoots := map[string]int{}
 		addRoot := func(name, condition string) {
 			key := normalized(name) + "|" + condition
-			if seenRoots[key] {
+			if index, exists := seenRoots[key]; exists {
+				// Equivalent PyPI spellings can occur in the same group.
+				// Select their evidence consistently across map iterations.
+				if name < roots[index].name {
+					roots[index].name = name
+				}
 				return
 			}
-			seenRoots[key] = true
+			seenRoots[key] = len(roots)
 			roots = append(roots, rootDependency{name: name, condition: condition})
 		}
 		for _, req := range manifest.Project.Dependencies {

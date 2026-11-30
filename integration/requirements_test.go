@@ -52,7 +52,7 @@ func TestRequirementsIncludesAndUnidentifiedArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd = exec.Command(executable, "scan", root)
-	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "cyclic or repeated requirements include") {
+	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "cyclic requirements include") {
 		t.Fatalf("cyclic requirements include accepted: %v %s", err, output)
 	}
 	if err := os.WriteFile(root, []byte{'c', 'a', 'f', '\xe9', '=', '=', '1', '.', '0', '\n'}, 0o644); err != nil {
