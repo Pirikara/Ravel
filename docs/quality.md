@@ -129,6 +129,18 @@ and Ravel's SPDX development/VCS annotations or explicit SPDX `vcs` references.
 Arbitrary human-written SPDX `sourceInfo` text is not interpreted as a verified
 repository. Registry/download locations do not satisfy this check.
 
+The CycloneDX primary component receives the same attribute checks as inventory
+components, including PURL syntax and checksum length. Its scope label alone
+does not make an empty inventory nonempty. SPDX primary-package relationships
+are recognized in either direction (`DESCRIBES` or `DESCRIBED_BY`).
+
+For SPDX with a Ravel generation annotation, the declared tool, creation instant,
+authors (including declared email), and organization must appear consistently in
+the standard creation fields. Creator order and equivalent timezone notation do
+not cause failures. Adding an email to a previously name-only creator is allowed.
+Additional standard creators, such as a later processor, produce a warning that
+the annotation does not cover them; they do not by themselves fail the profile.
+
 Nested CycloneDX components and service IDs participate in local reference
 checks; SPDX package, file, and snippet IDs are indexed. Containment does not
 create a dependency. External SBOMs are not loaded. At most 2,000 findings are

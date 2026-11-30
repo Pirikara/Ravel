@@ -2,7 +2,6 @@ package quality
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,17 +13,10 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/sbommeta"
 	"github.com/Pirikara/Ravel/internal/sbomschema"
-	packageurl "github.com/package-url/packageurl-go"
 )
 
 const Profile = "ravel-baseline-1"
 const MaxBytes = 64 << 20
-
-var digestLengths = map[string]int{
-	"MD5": 32, "SHA1": 40, "SHA224": 56, "SHA256": 64, "SHA384": 96, "SHA512": 128,
-	"SHA3256": 64, "SHA3384": 96, "SHA3512": 128,
-	"BLAKE2B256": 64, "BLAKE2B384": 96, "BLAKE2B512": 128, "BLAKE3": 64, "ADLER32": 8,
-}
 
 type Finding struct {
 	Level   string `json:"level"`
@@ -145,6 +137,8 @@ func Evaluate(data []byte, profile string) (Result, error) {
 	toolName, toolVersion, timestamp, organization := "", "", "", ""
 	var phases, authors []any
 	structuredSPDX := false
+	packageIDs := map[string]bool{}
+	var primaryRefs []primaryReference
 	components := arr(document["components"])
 	rootID := "root"
 	switch r.Format {
@@ -193,6 +187,10 @@ func Evaluate(data []byte, profile string) (Result, error) {
 		}
 	case "spdx-json":
 		components = arr(document["packages"])
+		for _, v := range components {
+			packageIDs[str(obj(v)["SPDXID"])] = true
+		}
+
 		timestamp = str(obj(document["creationInfo"])["created"])
 		for _, c := range arr(obj(document["creationInfo"])["creators"]) {
 			s := str(c)
@@ -208,42 +206,22 @@ func Evaluate(data []byte, profile string) (Result, error) {
 		}
 		comment := str(document["comment"])
 		if strings.HasPrefix(comment, "Ravel generation metadata: ") {
-			var generation object
+			var generation *spdxGeneration
 			if json.Unmarshal([]byte(strings.TrimPrefix(comment, "Ravel generation metadata: ")), &generation) == nil && generation != nil {
 				structuredSPDX = true
-				structured := obj(generation["tool"])
-				if str(structured["name"]) != "" {
-					toolName = str(structured["name"])
-					toolVersion = str(structured["version"])
+				toolName, toolVersion = generation.Tool.Name, generation.Tool.Version
+				for _, phase := range generation.Lifecycles {
+					phases = append(phases, phase)
 				}
-				phases = arr(generation["lifecycles"])
-				creator := "Tool: " + toolName
-				if toolVersion != "" {
-					creator += "-" + toolVersion
-				}
-				matched := false
-				for _, v := range arr(obj(document["creationInfo"])["creators"]) {
-					matched = matched || str(v) == creator
-				}
-				if !matched || generation["timestamp"] != timestamp {
-					r.add("error", "generation_metadata_inconsistent", "/comment", "Generation annotations must agree with standard creation fields")
-				}
+				r.spdxGenerationConsistency(generation, arr(obj(document["creationInfo"])["creators"]), timestamp)
 			} else {
 				r.add("error", "generation_metadata_invalid", "/comment", "Ravel generation annotation is not a metadata object")
 			}
 		}
-		roots := arr(document["documentDescribes"])
-		if len(roots) > 0 {
-			rootID = str(roots[0])
-		} else {
-			rootID = ""
-			for _, v := range arr(document["relationships"]) {
-				rel := obj(v)
-				if rel["relationshipType"] == "DESCRIBES" && rel["spdxElementId"] == document["SPDXID"] {
-					rootID = str(rel["relatedSpdxElement"])
-					break
-				}
-			}
+		primaryRefs = spdxPrimaryReferences(document, packageIDs)
+		rootID = ""
+		if len(primaryRefs) > 0 {
+			rootID = primaryRefs[0].id
 		}
 		if rootID == "" {
 			r.add("error", "primary_component_missing", "/documentDescribes", "The document must identify a primary package")
@@ -305,6 +283,11 @@ func Evaluate(data []byte, profile string) (Result, error) {
 			development[str(ref["occurrence"])] = true
 		}
 	}
+	if r.Format == "cyclonedx-json" {
+		if primary := obj(metadata["component"]); primary != nil {
+			r.componentAttributes(primary, "/metadata/component", rootID, development)
+		}
+	}
 	paths := make([]string, len(components))
 	for i := range components {
 		paths[i] = fmt.Sprintf("/components/%d", i)
@@ -328,7 +311,6 @@ func Evaluate(data []byte, profile string) (Result, error) {
 	}
 
 	ids := map[string]bool{}
-	packageIDs := map[string]bool{}
 	if r.Format == "ravel-json" {
 		ids["root"] = true
 	}
@@ -341,14 +323,12 @@ func Evaluate(data []byte, profile string) (Result, error) {
 	for i, raw := range components {
 		c := obj(raw)
 		path := paths[i]
-		id, name, version, purl := str(c["id"]), str(c["name"]), str(c["version"]), str(c["purl"])
+		id, name := str(c["id"]), str(c["name"])
 		if r.Format == "cyclonedx-json" {
 			id = str(c["bom-ref"])
 		}
 		if r.Format == "spdx-json" {
 			id = str(c["SPDXID"])
-			version = str(c["versionInfo"])
-			packageIDs[id] = true
 		}
 		if id == "" || ids[id] {
 			r.add("error", "component_id_invalid", path, "Component IDs must be nonempty and unique")
@@ -357,79 +337,12 @@ func Evaluate(data []byte, profile string) (Result, error) {
 		if !known(name) {
 			r.add("error", "component_name_missing", path, "A nonempty component name is required")
 		}
-		if !known(version) {
-			r.add("warning", "component_version_unknown", path, "An exact package version is unavailable")
-		}
-		if r.Format == "spdx-json" {
-			for _, v := range arr(c["externalRefs"]) {
-				ref := obj(v)
-				if ref["referenceType"] == "purl" {
-					purl = str(ref["referenceLocator"])
-				}
-			}
-		}
-		if purl != "" {
-			if _, err := packageurl.FromString(purl); err != nil {
-				r.add("error", "purl_invalid", path, "PURL cannot be parsed")
-			}
-		}
-		hashes := arr(c["hashes"])
-		if r.Format == "spdx-json" {
-			hashes = arr(c["checksums"])
-		}
-		if len(hashes) == 0 {
-			r.add("warning", "component_hash_unknown", path, "No component/archive checksum is recorded; an input evidence digest is not a substitute")
-		}
-		for _, rawHash := range hashes {
-			h := obj(rawHash)
-			alg, value := str(h["alg"]), str(h["content"])
-			if r.Format == "spdx-json" {
-				alg, value = str(h["algorithm"]), str(h["checksumValue"])
-			}
-			length := digestLengths[strings.ReplaceAll(strings.ToUpper(alg), "-", "")]
-			_, decodeErr := hex.DecodeString(value)
-			if !known(alg) || value == "" || decodeErr != nil || length > 0 && len(value) != length {
-				r.add("error", "component_hash_invalid", path, "Checksum encoding or length does not match its algorithm")
-			} else if length == 0 {
-				r.add("warning", "component_hash_algorithm_unknown", path, "Checksum algorithm length is not checked by this profile")
-			}
-		}
-		licenses := arr(c["licenses"])
-		if r.Format == "spdx-json" {
-			if known(str(c["licenseDeclared"])) {
-				licenses = []any{c["licenseDeclared"]}
-			}
-		}
-		if len(licenses) == 0 {
-			r.add("warning", "component_license_unknown", path, "License metadata is unknown or not included; no license conclusion is inferred")
-		}
-		hasSource := known(str(obj(c["supplier"])["name"]))
-		if r.Format == "spdx-json" {
-			hasSource = known(str(c["supplier"])) || spdxRepository(c)
-		}
-		if r.Format == "cyclonedx-json" {
-			for _, v := range arr(c["externalReferences"]) {
-				ref := obj(v)
-				if ref["type"] == "vcs" && repositoryURL(str(ref["url"])) {
-					hasSource = true
-				}
-			}
-		}
-		if r.Format == "ravel-json" {
-			hasSource = hasSource || development[id]
-		}
-		if !hasSource {
-			r.add("warning", "component_supplier_or_source_unknown", path, "Neither a supplier declaration nor a usable source-repository description is available")
-		}
+		r.componentAttributes(c, path, id, development)
 	}
 	if r.Format == "spdx-json" {
-		described := arr(document["documentDescribes"])
-		if len(described) == 0 && rootID != "" {
-			described = []any{rootID}
-		}
-		for i, v := range described {
-			if !packageIDs[str(v)] {
-				r.add("error", "primary_component_dangling", fmt.Sprintf("/documentDescribes/%d", i), "Primary package does not exist")
+		for _, ref := range primaryRefs {
+			if !packageIDs[ref.id] {
+				r.add("error", "primary_component_dangling", ref.path, "Primary package does not exist")
 			}
 		}
 	}
