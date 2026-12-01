@@ -201,6 +201,11 @@ func Finalize(doc *model.Document) {
 	}
 	for _, issue := range doc.Coverage.Issues {
 		switch issue.Code {
+		case "python_installed_metadata_unscanned":
+			doc.Coverage.GraphState = "partial"
+			doc.Coverage.OriginState = "partial"
+		case "python_dependency_graph_limited":
+			doc.Coverage.GraphState = "partial"
 		case "purl_source_ambiguous":
 			doc.Coverage.OriginState = "partial"
 		case "installed_distribution_origin_unverified", "python_direct_url_invalid", "python_direct_url_unsupported":

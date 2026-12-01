@@ -10,7 +10,7 @@ import (
 )
 
 // InstalledRecord supplies the verified metadata bytes and component from
-// CollectInstalledMetadata for dependency linking within one image.
+// CollectInstalledMetadata for dependency linking within one scan.
 type InstalledRecord struct {
 	Component               model.Component
 	Metadata                []byte
@@ -39,6 +39,10 @@ var installedVersionClause = regexp.MustCompile(`^(===|~=|==|!=|<=|>=|<|>)\s*([A
 // found in the same site-packages/dist-packages directory. Unverified version
 // constraints and environment markers remain conditional in Ravel JSON.
 func LinkInstalledRequirements(doc *model.Document, records []InstalledRecord) {
+	linkInstalledRequirements(doc, records, 200_000)
+}
+
+func linkInstalledRequirements(doc *model.Document, records []InstalledRecord, maxEdges int) {
 	byEnvironment := map[string]map[string][]InstalledRecord{}
 	for _, record := range records {
 		environment := installedMetadataEnvironment(record.MetadataPath)
@@ -125,6 +129,11 @@ func LinkInstalledRequirements(doc *model.Document, records []InstalledRecord) {
 				key := record.Component.ID + "\x00" + candidate.Component.ID + "\x00" + condition
 				if seenEdges[key] {
 					continue
+				}
+				if len(seenEdges) >= maxEdges {
+					doc.Coverage.GraphState = "partial"
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "python_dependency_graph_limited"})
+					return
 				}
 				seenEdges[key] = true
 				doc.Edges = append(doc.Edges, model.Edge{From: record.Component.ID, To: candidate.Component.ID, Kind: "depends_on", Condition: condition, Evidence: entry.evidence})
