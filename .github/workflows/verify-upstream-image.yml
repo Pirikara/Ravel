@@ -46,11 +46,16 @@ jobs:
           base = 'debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f'
           recipe = original.decode().replace('FROM debian:bookworm-slim AS binary', 'FROM ' + base + ' AS binary', 1)
           assert recipe != original.decode()
+          # The corpus vendors source files without the original repository's .git.
+          assert recipe.count('COPY .git /usr/local/bin/') == 1
+          recipe = recipe.replace('COPY .git /usr/local/bin/', '# Original Git metadata absent from the benchmark snapshot')
           (context / 'Dockerfile').write_text(recipe)
           (output / 'input.json').write_text(json.dumps({
             'corpusCommit': '7ddce3515d6456927056f84bf7972e0b14677bec',
             'originalDockerfileSHA256': digest, 'base': base,
-            'adaptation': 'FROM pinned to an amd64 digest; upstream RUN commands unchanged',
+            'adaptations': ['FROM pinned to an amd64 digest',
+                            'skip COPY .git: original Git metadata absent from the vendored corpus'],
+            'upstreamRUNCommandsUnchanged': True,
             'platform': platform.machine(), 'builderMemoryBytes': 6 * 1024**3,
             'builderCPUs': 2, 'scannerMemoryBytes': 1024**3,
             'files': {str(p.relative_to(context)): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -72,7 +77,7 @@ jobs:
           buildkitd-config-inline: |
             [worker.oci]
               max-parallelism = 1
-      - name: Build original recipe on native amd64
+      - name: Build vendored recipe on native amd64
         timeout-minutes: 80
         shell: bash
         run: |
