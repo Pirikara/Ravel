@@ -42,6 +42,13 @@ A package's `resolution-markers` are retained as declared fork context, includin
 
 ## Shared benchmark resources
 
+The manually dispatched `Verify upstream image` workflow builds the pinned Nokia
+pggb Dockerfile on a native amd64 runner. It fixes the base image digest, bounds
+the builder and scanner resources, records installed inventories independently,
+and retains the build logs and Ravel/Syft/Trivy outputs as workflow artifacts.
+Source commands are unchanged. Build failures remain visible; a successful build
+or schema check alone is not an accuracy result. Generated data is not committed.
+
 Several existing projects provide complementary inputs and evaluation methods:
 
 | Resource | Useful for | Reference boundary |
