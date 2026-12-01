@@ -1,0 +1,167 @@
+name: Verify upstream image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-upstream-image
+  cancel-in-progress: false
+
+jobs:
+  pggb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env:
+      SCAN_WORK: /tmp/ravel-pggb-verification
+      IMAGE_TAG: ravel-pggb:verification
+      BUILDER_NAME: ravel-pggb-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: nokia-steward/SBOM-QA
+          ref: 7ddce3515d6456927056f84bf7972e0b14677bec
+          path: upstream
+          persist-credentials: false
+      - name: Prepare pinned upstream context
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, platform, shutil
+          assert platform.machine() == 'x86_64', 'native amd64 worker required'
+          work = pathlib.Path(os.environ['SCAN_WORK'])
+          source = pathlib.Path('upstream/ContainerImage/pggb')
+          context = work / 'context'
+          shutil.copytree(source, context)
+          output = work / 'results'
+          output.mkdir()
+          original = (context / 'Dockerfile').read_bytes()
+          digest = hashlib.sha256(original).hexdigest()
+          assert digest == '2a97603b3144f7f60e9f5287db9f74bc9693c735efc75b65241ba9816a2759b1'
+          base = 'debian@sha256:311f7a192fd9a92b165a86b32fa3aae9005b11849bfb1db2d4fd784559ee464f'
+          recipe = original.decode().replace('FROM debian:bookworm-slim AS binary', 'FROM ' + base + ' AS binary', 1)
+          assert recipe != original.decode()
+          (context / 'Dockerfile').write_text(recipe)
+          (output / 'input.json').write_text(json.dumps({
+            'corpusCommit': '7ddce3515d6456927056f84bf7972e0b14677bec',
+            'originalDockerfileSHA256': digest, 'base': base,
+            'adaptation': 'FROM pinned to an amd64 digest; upstream RUN commands unchanged',
+            'platform': platform.machine(), 'builderMemoryBytes': 6 * 1024**3,
+            'builderCPUs': 2, 'scannerMemoryBytes': 1024**3,
+            'files': {str(p.relative_to(context)): hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in context.rglob('*') if p.is_file() and not p.is_symlink()}
+          }, indent=2) + '\n')
+          PY
+          free -h
+          df -h "$SCAN_WORK"
+      - uses: docker/setup-buildx-action@v4.4.1
+        with:
+          name: ${{ env.BUILDER_NAME }}
+          driver: docker-container
+          driver-opts: |
+            memory=6g
+            memory-swap=6g
+            cpu-period=100000
+            cpu-quota=200000
+            cpuset-cpus=0-1
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 1
+      - name: Build original recipe on native amd64
+        timeout-minutes: 80
+        shell: bash
+        run: |
+          set -o pipefail
+          docker buildx build --builder "$BUILDER_NAME" --platform linux/amd64 \
+            --progress plain --load --tag "$IMAGE_TAG" \
+            --metadata-file "$SCAN_WORK/results/build.json" \
+            "$SCAN_WORK/context" 2>&1 | tee "$SCAN_WORK/results/build.log"
+          docker image inspect "$IMAGE_TAG" > "$SCAN_WORK/results/image.json"
+          docker history --no-trunc "$IMAGE_TAG" > "$SCAN_WORK/results/history.txt"
+          docker buildx stop "$BUILDER_NAME"
+      - name: Read independent installed inventories
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          docker run --rm --network none --read-only --memory 1g --memory-swap 1g --cpus 2 \
+            --entrypoint dpkg-query "$IMAGE_TAG" \
+            -W '-f=${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n' \
+            > "$SCAN_WORK/results/dpkg.tsv"
+          for python_path in /usr/bin/python3 /opt/venv/bin/python; do
+            inventory_name=$(echo "$python_path" | tr / _)
+            docker run --rm --network none --read-only --memory 1g --memory-swap 1g --cpus 2 \
+              --entrypoint "$python_path" "$IMAGE_TAG" -c \
+              'import importlib.metadata as m,json; print(json.dumps([{"name":d.metadata["Name"],"version":d.version} for d in m.distributions()]))' \
+              > "$SCAN_WORK/results/python${inventory_name}.json"
+          done
+          docker run --rm --network none --read-only --memory 1g --memory-swap 1g --cpus 2 \
+            --tmpfs /tmp:rw,size=64m --entrypoint Rscript "$IMAGE_TAG" --vanilla -e \
+            'x <- installed.packages(); write.table(x[,c("Package","Version","LibPath")],row.names=FALSE,col.names=FALSE,quote=FALSE,sep="\t")' \
+            > "$SCAN_WORK/results/r-packages.tsv"
+      - name: Prepare scanner images and Java identification database
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          mkdir -p "$SCAN_WORK/cache" "$SCAN_WORK/scratch/trivy" "$SCAN_WORK/scratch/ravel" "$SCAN_WORK/scratch/syft"
+          docker pull ghcr.io/pirikara/ravel:v0.1.7
+          docker pull anchore/syft:v1.57.2
+          docker pull aquasec/trivy:0.76.2
+          docker image inspect ghcr.io/pirikara/ravel:v0.1.7 anchore/syft:v1.57.2 aquasec/trivy:0.76.2 \
+            > "$SCAN_WORK/results/scanner-images.json"
+          docker run --rm --read-only --memory 4g --memory-swap 4g --cpus 2 \
+            --user "$(id -u):$(id -g)" -e GOMEMLIMIT=256MiB \
+            -v "$SCAN_WORK/cache:/cache:rw" -v "$SCAN_WORK/scratch/trivy:/tmp:rw" \
+            aquasec/trivy:0.76.2 image --download-java-db-only --cache-dir /cache \
+            --java-db-repository mirror.gcr.io/aquasec/trivy-java-db:1 \
+            > "$SCAN_WORK/results/java-db.log" 2>&1
+          cp "$SCAN_WORK/cache/java-db/metadata.json" "$SCAN_WORK/results/java-db-metadata.json"
+          sha256sum "$SCAN_WORK/cache/java-db/trivy-java.db" > "$SCAN_WORK/results/java-db.sha256"
+      - name: Scan the same built image with all tools
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          docker save --output "$SCAN_WORK/image.docker.tar" "$IMAGE_TAG"
+          sha256sum "$SCAN_WORK/image.docker.tar" > "$SCAN_WORK/results/image-archive.sha256"
+          for format in ravel-json cyclonedx-json spdx-json; do
+            docker run --rm --network none --read-only --memory 1g --memory-swap 1g --cpus 2 \
+              --user "$(id -u):$(id -g)" -e GOMEMLIMIT=256MiB -e GOMAXPROCS=2 \
+              -v "$SCAN_WORK/image.docker.tar:/input/image.docker.tar:ro" \
+              -v "$SCAN_WORK/scratch/ravel:/tmp:rw" \
+              ghcr.io/pirikara/ravel:v0.1.7 scan /input/image.docker.tar \
+              --platform linux/amd64 --no-cache --format "$format" \
+              > "$SCAN_WORK/results/ravel-$format.json" 2> "$SCAN_WORK/results/ravel-$format.log"
+          done
+          docker run --rm --network none --read-only --memory 1g --memory-swap 1g --cpus 2 \
+            --user "$(id -u):$(id -g)" -e GOMEMLIMIT=256MiB -e GOMAXPROCS=2 -e SYFT_CHECK_FOR_APP_UPDATE=false \
+            -v "$SCAN_WORK/image.docker.tar:/input/image.docker.tar:ro" -v "$SCAN_WORK/results:/out:rw" \
+            -v "$SCAN_WORK/scratch/syft:/tmp:rw" anchore/syft:v1.57.2 \
+            docker-archive:/input/image.docker.tar -o syft-json=/out/syft.json \
+            -o cyclonedx-json=/out/syft-cyclonedx.json -o spdx-json=/out/syft-spdx.json \
+            > "$SCAN_WORK/results/syft.stdout.log" 2> "$SCAN_WORK/results/syft.log"
+          docker run --rm --network none --read-only --memory 1g --memory-swap 1g --cpus 2 \
+            --user "$(id -u):$(id -g)" -e GOMEMLIMIT=256MiB -e GOMAXPROCS=2 \
+            -v "$SCAN_WORK/image.docker.tar:/input/image.docker.tar:ro" \
+            -v "$SCAN_WORK/cache:/cache:rw" -v "$SCAN_WORK/scratch/trivy:/tmp:rw" \
+            aquasec/trivy:0.76.2 image --input /input/image.docker.tar --format cyclonedx \
+            --offline-scan --skip-db-update --skip-java-db-update --skip-version-check \
+            --disable-telemetry --cache-dir /cache --parallel 1 \
+            > "$SCAN_WORK/results/trivy-cyclonedx.json" 2> "$SCAN_WORK/results/trivy.log"
+          for format in ravel-json cyclonedx-json spdx-json; do
+            docker run --rm --network none --read-only --memory 512m --memory-swap 512m --cpus 2 \
+              -e GOMEMLIMIT=128MiB -v "$SCAN_WORK/results:/out:ro" \
+              ghcr.io/pirikara/ravel:v0.1.7 validate "/out/ravel-$format.json" --profile ravel-baseline-1 --format json \
+              > "$SCAN_WORK/results/ravel-$format.validation.json"
+          done
+          rm "$SCAN_WORK/image.docker.tar"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: upstream-image-verification
+          path: ${{ env.SCAN_WORK }}/results
+          retention-days: 7
+          if-no-files-found: error
