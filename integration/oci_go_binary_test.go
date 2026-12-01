@@ -16,6 +16,10 @@ import (
 )
 
 func ociGoBinaryFixture(t *testing.T) ([]byte, string, string) {
+	return goBinaryFixture(t, "linux", "amd64")
+}
+
+func goBinaryFixture(t *testing.T, goos, goarch string) ([]byte, string, string) {
 	t.Helper()
 	// Use the dependency already downloaded to build this test suite. A fixed
 	// older version may be absent from a clean CI cache after a module update.
@@ -37,9 +41,9 @@ func ociGoBinaryFixture(t *testing.T) ([]byte, string, string) {
 	binary := filepath.Join(dir, "semver-tool")
 	cmd := exec.Command("go", "build", "-mod=mod", "-buildvcs=false", "-o", binary, ".")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
+	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build Linux Go fixture: %v: %s", err, output)
+		t.Fatalf("build %s/%s Go fixture: %v: %s", goos, goarch, err, output)
 	}
 	info, err := buildinfo.ReadFile(binary)
 	if err != nil {

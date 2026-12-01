@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -41,7 +42,7 @@ type goBinaryState struct {
 var errGoBinaryModuleLimit = errors.New("Go binary contains too many module records")
 var errGoBinaryIO = errors.New("could not spool Go binary")
 
-// CollectGoBinaryFile reads embedded Go build information from one local ELF or Mach-O
+// CollectGoBinaryFile reads embedded Go build information from one local ELF, Mach-O, or PE
 // executable without loading the whole file into memory. A non-Go ELF is not
 // recognized and contributes no document.
 func CollectGoBinaryFile(filename, project, relativePath string) (model.Document, bool, error) {
@@ -58,7 +59,7 @@ func CollectGoBinaryFile(filename, project, relativePath string) (model.Document
 		return model.Document{}, false, nil
 	}
 	prefix := make([]byte, 4)
-	if _, err := file.ReadAt(prefix, 0); err != nil || !isELFMagic(prefix) && !isMachOMagic(prefix) {
+	if _, err := file.ReadAt(prefix, 0); err != nil || !isELFMagic(prefix) && !isMachOMagic(prefix) && !isPEMagic(prefix) {
 		return model.Document{}, false, nil
 	}
 	found, err := hasGoBuildInfoMagic(file, info.Size())
@@ -91,6 +92,9 @@ func isMachOMagic(prefix []byte) bool {
 func guardLocalGoBinaryMetadata(reader io.ReaderAt, prefix []byte, size int64) error {
 	if isELFMagic(prefix) {
 		return guardELFMetadataReader(reader, size)
+	}
+	if isPEMagic(prefix) {
+		return guardPEMetadata(reader, size)
 	}
 	if !isMachOMagic(prefix) || size < 32 {
 		return errors.New("unsupported executable format")
@@ -198,6 +202,10 @@ func readGoBuildInfo(reader io.ReaderAt, digest, source, project, binaryPath str
 	if err != nil {
 		return model.Document{}, false, errors.New("unreadable Go build information")
 	}
+	return goBuildInfoDocument(info, digest, source, project, binaryPath)
+}
+
+func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryPath string) (model.Document, bool, error) {
 	if len(info.Deps) > maxGoBinaryModules {
 		return model.Document{}, false, errGoBinaryModuleLimit
 	}
@@ -257,11 +265,23 @@ func readGoBuildInfo(reader io.ReaderAt, digest, source, project, binaryPath str
 				moduleContext += ";replaces=" + item.Path + "@" + item.Version
 			}
 		}
-		if len(selected.Path) > 255 || len(selected.Version) > 128 || module.Check(selected.Path, selected.Version) != nil {
+		if len(selected.Path) > 255 || len(selected.Version) > 128 || module.CheckPath(selected.Path) != nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_module_unparsed", Name: binaryPath})
 			continue
 		}
-		key := selected.Path + "\x00" + selected.Version
+		version := selected.Version
+		purl := ""
+		if version == "" || version == "(devel)" {
+			version = ""
+			purl = common.GoMainModulePURL(selected.Path)
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_module_version_unavailable", Name: selected.Path, Scope: binaryPath})
+		} else if module.Check(selected.Path, version) != nil {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_module_unparsed", Name: binaryPath})
+			continue
+		} else {
+			purl = common.GoModulePURL(selected.Path, version)
+		}
+		key := selected.Path + "\x00" + version
 		if seen[key] {
 			continue
 		}
@@ -271,13 +291,12 @@ func readGoBuildInfo(reader io.ReaderAt, digest, source, project, binaryPath str
 		moduleEvidence.Pointer = pointer
 		// Build information names the selected replacement, so this identifies
 		// its recorded coordinate, not the original module it replaced.
-		purl := common.GoModulePURL(selected.Path, selected.Version)
 		common.RecordGoPURLCompatibility(&doc, selected.Path, purl, moduleEvidence)
 		basis := ""
 		if purl != "" {
 			basis = "ecosystem_inferred"
 		}
-		doc.Components = append(doc.Components, model.Component{ID: componentID, Kind: "package", Name: selected.Path, Version: selected.Version, Context: moduleContext, PURL: purl, PURLBasis: basis, Evidence: []model.Evidence{moduleEvidence}})
+		doc.Components = append(doc.Components, model.Component{ID: componentID, Kind: "package", Name: selected.Path, Version: version, Context: moduleContext, PURL: purl, PURLBasis: basis, Evidence: []model.Evidence{moduleEvidence}})
 		doc.Edges = append(doc.Edges, model.Edge{From: outerID, To: componentID, Kind: "embedded", Evidence: moduleEvidence})
 	}
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_graph_unavailable", Name: binaryPath}, model.Issue{Code: "go_binary_origin_unavailable", Name: binaryPath})

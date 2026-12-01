@@ -209,6 +209,20 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		}
 		inputs = append(inputs, doc)
 	}
+	installedPython, foundInstalledPython, err := collectRepositoryPythonInstalled(path, project, recursive, includeTestVendor)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
+		return 1
+	}
+	if foundInstalledPython {
+		for _, source := range installedPython.Sources {
+			if samePath(output, source) || report != "" && samePath(report, source) {
+				fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite installed metadata")
+				return 2
+			}
+		}
+		inputs = append(inputs, installedPython)
+	}
 	if includeBinaries {
 		binaries, err := repositoryGoBinaryCandidates(path, includeTestVendor)
 		if err != nil {
@@ -472,7 +486,7 @@ func repositoryGoBinaryCandidates(root string, includeTestVendor bool) ([]string
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Size() < 52 || info.Size() > 256<<20 {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 && !strings.EqualFold(filepath.Ext(path), ".exe") || info.Size() < 52 || info.Size() > 256<<20 {
 			return nil
 		}
 		if len(candidates) >= maxCandidates {

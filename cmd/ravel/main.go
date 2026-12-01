@@ -295,7 +295,7 @@ func runScanWithProgress(args []string, progress bool) int {
 	all := fs.Bool("all", false, "scan all static managers in one directory")
 	recursive := fs.Bool("recursive", false, "include nested projects with --all")
 	includeTestVendor := fs.Bool("include-test-and-vendor", false, "include tmp, fixtures, testdata, and vendor with --all --recursive")
-	includeBinaries := fs.Bool("include-binaries", false, "include local Go ELF and Mach-O executables with --all --recursive")
+	includeBinaries := fs.Bool("include-binaries", false, "include local Go ELF, Mach-O, and PE executables with --all --recursive")
 	includeArchives := fs.Bool("include-archives", false, "include supported package archives with --all --recursive")
 	strict := fs.Bool("strict", false, "fail on partial coverage")
 	resolve := fs.Bool("resolve", false, "resolve dependencies with a package manager or verified remote source")
