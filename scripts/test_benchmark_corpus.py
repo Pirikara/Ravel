@@ -145,6 +145,44 @@ class ScoringTests(unittest.TestCase):
         result = score([package('x', 'example-package')], case_for(self.gold, ['new_metric']))
         self.assertEqual(result['status'], 'unsupported')
 
+    def test_declared_origins_compare_kind_url_ref_and_subdirectory(self):
+        gold = [{'id': 'a', 'name': 'example-package', 'version': '1.0', 'declared_origins': [
+            {'kind': 'vcs', 'url': 'https://code.example.invalid/library.git',
+             'revision': 'release/2', 'subdirectory': 'packages/core'}]}]
+        case = case_for(gold, ['coordinate_recall', 'declared_origins'])
+        records = [package('x', 'example-package')]
+        origin = {'occurrence': 'x', 'kind': 'vcs', 'safeUrl': 'https://code.example.invalid/library.git',
+                  'revision': 'release/2', 'target': 'subdirectory=packages/core', 'status': 'declared'}
+        self.assertEqual(score(records, case, origins=[origin])['status'], 'passed')
+        for field, value in [('kind','download_url'), ('safeUrl','https://other.example.invalid/library.git'),
+                             ('revision','other'), ('target','subdirectory=elsewhere'), ('status','inferred')]:
+            with self.subTest(field=field):
+                result = score(records, case, origins=[{**origin, field: value}])
+                self.assertEqual(result['status'], 'mismatch')
+        self.assertEqual(score(records, case, origins=[{**origin, 'occurrence':'unrelated'}])['status'], 'mismatch')
+
+    def test_declared_origins_do_not_guess_defaults_or_ignore_extra_origins(self):
+        gold = [{'id': 'a', 'name': 'example-package', 'version': '1.0', 'declared_origins': []}]
+        c = case_for(gold, ['declared_origins'])
+        records = [package('x', 'example-package')]
+        registry = {'occurrence':'x', 'kind':'declared_registry', 'safeUrl':'https://pypi.org/simple', 'status':'declared'}
+        self.assertEqual(score(records, c, origins=[registry])['status'], 'mismatch')
+        self.assertEqual(score(records, c, origins=[{**registry,'status':'inferred'}])['status'], 'passed')
+        c['expected']['populations'][0]['packages'][0]['declared_origins'] = [{'kind':'declared_registry','url':'https://pypi.org/simple'}]
+        self.assertEqual(score(records, c, origins=[])['status'], 'mismatch')
+        other = {**registry, 'safeUrl':'https://other.example.invalid/simple'}
+        self.assertEqual(score(records, c, origins=[registry, other])['status'], 'mismatch')
+
+    def test_expected_origin_contract_rejects_unrepresented_fields(self):
+        valid = {'kind':'vcs','url':'https://code.example.invalid/library.git','revision':'v1','subdirectory':'packages/core'}
+        self.assertEqual(benchmark.expected_origin_key(valid), ('vcs',valid['url'],'v1','packages/core'))
+        for patch in [{'url':'https://user:example@code.example.invalid/library.git'},
+                      {'url':'https://code.example.invalid/library.git?key=example'},
+                      {'url':'https://['}, {'revision':'../other'}, {'subdirectory':'../other'},
+                      {'kind':'download_url'}, {'unknown':'value'}]:
+            with self.subTest(patch=patch), self.assertRaises(benchmark.CorpusError):
+                benchmark.expected_origin_key({**valid, **patch})
+
     def test_serialization_rules_preserve_versions_and_scopes(self):
         self.assertEqual(benchmark.normalize('Example.ID', '1.0', 'nuget'), ('example.id', '1.0'))
         self.assertEqual(benchmark.normalize('vendor/pkg', 'v2.0', 'composer'), ('vendor/pkg', '2.0'))

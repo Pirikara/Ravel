@@ -12,7 +12,6 @@ import (
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
-	"github.com/Pirikara/Ravel/internal/safeurl"
 )
 
 const maxRequirementsBytes = 8 << 20
@@ -233,13 +232,11 @@ func collectRequirementLine(doc *model.Document, file string, data []byte, line 
 		return nil
 	}
 	name, extras, remainder := parts[1], parts[2], strings.TrimSpace(parts[3])
-	marker := ""
-	if i := strings.Index(remainder, ";"); i >= 0 {
-		marker, remainder = strings.TrimSpace(remainder[i+1:]), strings.TrimSpace(remainder[:i])
-		if marker == "" {
-			issue("unsupported_marker", name)
-		}
+	body, marker := requirementMarker(remainder, strings.HasPrefix(remainder, "@"))
+	if body != remainder && marker == "" {
+		issue("unsupported_marker", name)
 	}
+	remainder = body
 	version, source := "", ""
 	if pin := requirementPin.FindStringSubmatch(remainder); pin != nil && !strings.Contains(pin[1], "*") {
 		version = pin[1]
@@ -272,20 +269,11 @@ func collectRequirementLine(doc *model.Document, file string, data []byte, line 
 	doc.Components = append(doc.Components, component)
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: ref, Kind: "direct", Condition: marker, Evidence: ev})
 	if source != "" {
-		kind := "download_url"
-		raw := source
-		if strings.HasPrefix(raw, "git+") {
-			kind, raw = "vcs", strings.TrimPrefix(raw, "git+")
-		}
-		if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
-			clean := safeurl.Clean(raw)
-			if clean == "" {
-				issue("unsafe_or_invalid_source", name)
-			} else {
-				doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: kind, SafeURL: clean, Status: "declared", Evidence: ev})
-			}
+		if origin, ok := directRequirementOrigin(source); ok {
+			origin.Occurrence, origin.Evidence = ref, ev
+			doc.Origins = append(doc.Origins, origin)
 		} else {
-			issue("unsupported_source", name)
+			issue("unsafe_or_invalid_source", name)
 		}
 	} else {
 		issue("missing_source", name)
