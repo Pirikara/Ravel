@@ -76,7 +76,8 @@ func (p *pomProperties) UnmarshalXML(decoder *xml.Decoder, start xml.StartElemen
 	}
 }
 
-// collectSinglePOM records exact, directly declared coordinates. Maven's
+// collectSinglePOM records directly declared coordinates and unresolved version
+// requirements without treating a range or a property as a selected version. Maven's
 // selected transitive graph requires the opt-in resolver and is not inferred.
 func collectSinglePOM(file, project string) (model.Document, error) {
 	pom, data, err := readPOM(file)
@@ -84,6 +85,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		return model.Document{}, err
 	}
 	doc := common.NewDocument(file, project, "maven", data)
+	pomEvidence := common.NewEvidenceSource(file, "maven-pom", data)
 	doc.Root = pomRootIdentity(file, pom, data)
 	if doc.Root != nil {
 		for _, source := range []struct{ field, value string }{{"url", pom.SCM.URL}, {"connection", pom.SCM.Connection}, {"developerConnection", pom.SCM.DeveloperConnection}} {
@@ -145,7 +147,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 			continue // imported BOM controls versions; it is not a runtime dependency
 		}
 		versionOmitted := strings.TrimSpace(dep.Version) == ""
-		if !groupOK || !artifactOK || group == "" || artifact == "" || (!versionOmitted && (!versionOK || !mavenExactVersion(version))) || strings.ContainsAny(group+artifact, "$<> ") {
+		if !groupOK || !artifactOK || group == "" || artifact == "" || strings.ContainsAny(group+artifact, "$<> ") {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 			continue
 		}
@@ -165,7 +167,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		}
 		key := strings.Join([]string{group, artifact, version, typ, classifier}, "\x00")
 		ref := "maven:" + common.ID(key)
-		ev := common.Evidence(file, "maven-pom", fmt.Sprintf("/dependencies/%d", i), data)
+		ev := pomEvidence.At(fmt.Sprintf("/dependencies/%d", i))
 		ev.Method = "manifest-declaration"
 		condition := ""
 		scope := strings.TrimSpace(dep.Scope)
@@ -186,7 +188,14 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		if condition != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
 		}
-		if versionOmitted {
+		if versionOmitted || !versionOK || !mavenExactVersion(version) {
+			if !versionOmitted {
+				if condition != "" {
+					condition += " && "
+				}
+				condition += "versionRequirement=" + version
+			}
+			version = ""
 			doc.Coverage.Issues = append(doc.Coverage.Issues,
 				model.Issue{Code: "unresolved_dependency", Name: name},
 				model.Issue{Code: "version_unresolved", Name: name})

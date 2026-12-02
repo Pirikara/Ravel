@@ -352,7 +352,7 @@ func runScanWithProgress(args []string, progress bool) int {
 			return 2
 		}
 	}
-	if *manager != "auto" && *manager != "wordpress" && *manager != "bundler" && *manager != "gemspec" && *manager != "github-actions" && *manager != "ruby-gem" && *manager != "npm" && *manager != "bun" && *manager != "deno" && *manager != "swiftpm" && *manager != "nuget" && *manager != "nuget-archive" && *manager != "npm-archive" && *manager != "deb-archive" && *manager != "rpm-archive" && *manager != "uv" && *manager != "pylock" && *manager != "requirements" && *manager != "pnpm" && *manager != "poetry" && *manager != "yarn" && *manager != "cargo" && *manager != "composer" && *manager != "conan" && *manager != "cocoapods" && *manager != "pipenv" && *manager != "pdm" && *manager != "go" && *manager != "pub" && *manager != "gradle" && *manager != "maven" && *manager != "sbt" && *manager != "mix" && *manager != "rebar" && *manager != "shards" && *manager != "cabal" && *manager != "stack" && *manager != "julia" && *manager != "renv" && *manager != "conda-lock" && *manager != "pixi" && *manager != "dpkg" && *manager != "apk" && *manager != "rpm" && *manager != "oci" && *manager != "java-archive" && *manager != "python-wheel" {
+	if *manager != "auto" && *manager != "wordpress" && *manager != "bundler" && *manager != "gemspec" && *manager != "github-actions" && *manager != "ruby-gem" && *manager != "npm" && *manager != "bun" && *manager != "deno" && *manager != "swiftpm" && *manager != "nuget" && *manager != "nuget-archive" && *manager != "npm-archive" && *manager != "deb-archive" && *manager != "rpm-archive" && *manager != "uv" && *manager != "pylock" && *manager != "requirements" && *manager != "pyproject" && *manager != "pnpm" && *manager != "poetry" && *manager != "yarn" && *manager != "cargo" && *manager != "composer" && *manager != "conan" && *manager != "cocoapods" && *manager != "pipenv" && *manager != "pdm" && *manager != "go" && *manager != "pub" && *manager != "gradle" && *manager != "maven" && *manager != "sbt" && *manager != "mix" && *manager != "rebar" && *manager != "shards" && *manager != "cabal" && *manager != "stack" && *manager != "julia" && *manager != "renv" && *manager != "conda-lock" && *manager != "pixi" && *manager != "dpkg" && *manager != "apk" && *manager != "rpm" && *manager != "oci" && *manager != "java-archive" && *manager != "python-wheel" {
 		fmt.Fprintln(os.Stderr, "ravel: unsupported manager")
 		return 2
 	}
@@ -737,6 +737,8 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			return "uv"
 		case "requirements.txt":
 			return "requirements"
+		case "pyproject.toml":
+			return "pyproject"
 		case "pnpm-lock.yaml":
 			return "pnpm"
 		case "poetry.lock":
@@ -1105,6 +1107,24 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			candidates["conda-lock"] = filepath.Join(input, locks[0])
 		}
 	}
+	if candidates["requirements"] == "" && (requested == "requirements" || requested == "auto" && len(candidates) == 0) {
+		files, err := requirementsFiles(input)
+		if err != nil {
+			return "", "", err
+		}
+		if len(files) > 1 {
+			return "", "", errors.New("multiple requirements files found; scan a specific file or use --all")
+		}
+		if len(files) == 1 {
+			candidates["requirements"] = files[0]
+		}
+	}
+	if requested == "pyproject" || requested == "auto" && len(candidates) == 0 {
+		candidate := filepath.Join(input, "pyproject.toml")
+		if python.HasProjectDeclarations(candidate) {
+			candidates["pyproject"] = candidate
+		}
+	}
 	if requested == "gemspec" || requested == "auto" && len(candidates) == 0 {
 		files, err := gemspecFiles(input)
 		if err != nil {
@@ -1195,5 +1215,5 @@ func isPylockName(name string) bool {
 }
 
 func isRequirementsName(name string) bool {
-	return strings.HasPrefix(name, "requirements") && strings.HasSuffix(name, ".txt")
+	return strings.HasPrefix(name, "requirements") && strings.HasSuffix(name, ".txt") || strings.HasSuffix(name, "-requirements.txt")
 }

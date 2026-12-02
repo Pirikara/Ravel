@@ -102,7 +102,7 @@ func imageLockManager(name string) string {
 	if base == "pylock.toml" || strings.HasPrefix(base, "pylock.") && strings.HasSuffix(base, ".toml") {
 		return "pylock"
 	}
-	if (base == "requirements.txt" || strings.HasPrefix(base, "requirements-") || strings.HasPrefix(base, "requirements.")) && strings.HasSuffix(base, ".txt") {
+	if (base == "requirements.txt" || strings.HasPrefix(base, "requirements-") || strings.HasPrefix(base, "requirements.")) && strings.HasSuffix(base, ".txt") || strings.HasSuffix(base, "-requirements.txt") {
 		return "requirements"
 	}
 	if strings.HasSuffix(base, ".sbt.lock") {

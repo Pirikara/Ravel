@@ -51,7 +51,7 @@ import (
 var staticManagers = []string{
 	"bundler", "gemspec", "github-actions", "npm", "bun", "deno", "swiftpm", "nuget", "uv", "pylock",
 	"requirements", "pnpm", "poetry", "yarn", "cargo", "composer", "conan", "cocoapods",
-	"pipenv", "pdm", "go", "pub", "gradle", "maven", "sbt", "mix", "rebar", "shards", "cabal", "stack", "julia", "renv", "conda-lock", "pixi", "dpkg", "apk", "rpm", "oci",
+	"pipenv", "pdm", "go", "pub", "gradle", "maven", "sbt", "mix", "rebar", "shards", "cabal", "stack", "julia", "renv", "conda-lock", "pixi", "pyproject", "dpkg", "apk", "rpm", "oci",
 }
 
 // runScanAll scans static manager inputs at the directory root, and nested
@@ -121,12 +121,22 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		}
 		skipped = append(skipped, ignoredJS...)
 		for _, manager := range staticManagers {
+			if manager == "pyproject" && (foundManagers["uv"] || foundManagers["pylock"] || foundManagers["poetry"] || foundManagers["pipenv"] || foundManagers["pdm"] || foundManagers["requirements"] || pixiPyproject) {
+				continue
+			}
 			if chosenJS != "" && isJSManager(manager) && manager != chosenJS {
 				continue
 			}
 			var locks []string
+			var requirements []string
 			if manager == "bundler" {
 				locks, err = bundlerLockFiles(directory)
+			} else if manager == "requirements" {
+				locks, err = requirementsFiles(directory)
+				requirements = locks
+				if len(locks) > 1 {
+					locks = locks[:1]
+				}
 			} else if manager == "gemspec" {
 				locks, err = gemspecFiles(directory)
 			} else if manager == "github-actions" {
@@ -154,7 +164,13 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 					fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite an input")
 					return 2
 				}
-				doc, err := collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
+				var doc model.Document
+				var err error
+				if manager == "requirements" && len(requirements) > 1 {
+					doc, err = python.CollectRequirementsFiles(requirements, filepath.Base(filepath.Clean(directory)))
+				} else {
+					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
+				}
 				if err != nil {
 					if includeTestVendor && inTestVendorTree(path, lock) {
 						fmt.Fprintf(os.Stderr, "ravel: skipped %s: %v\n", lock, err)
@@ -178,7 +194,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			}
 		}
 		foundJS := foundManagers["npm"] || foundManagers["pnpm"] || foundManagers["yarn"] || foundManagers["bun"] || foundManagers["deno"]
-		foundPython := foundManagers["uv"] || foundManagers["pylock"] || foundManagers["poetry"] || foundManagers["pipenv"] || foundManagers["pdm"] || foundManagers["requirements"] || pixiPyproject
+		foundPython := foundManagers["uv"] || foundManagers["pylock"] || foundManagers["poetry"] || foundManagers["pipenv"] || foundManagers["pdm"] || foundManagers["requirements"] || foundManagers["pyproject"] || pixiPyproject
 		for _, manifest := range []struct {
 			name    string
 			covered bool
@@ -669,7 +685,7 @@ func recursiveCandidate(name string) bool {
 	case "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "uv.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "rust-toolchain", "rust-toolchain.toml", "global.json":
 		return true
 	}
-	return isPylockName(name) || isJuliaManifestName(name) || isCondaLockName(name) || strings.HasSuffix(name, ".gemspec") || strings.HasSuffix(name, ".sbt.lock") || strings.HasSuffix(name, ".project.freeze") || strings.HasSuffix(name, ".yaml.lock") || name == "requirements.txt"
+	return isPylockName(name) || isJuliaManifestName(name) || isCondaLockName(name) || strings.HasSuffix(name, ".gemspec") || strings.HasSuffix(name, ".sbt.lock") || strings.HasSuffix(name, ".project.freeze") || strings.HasSuffix(name, ".yaml.lock") || isRequirementsName(name)
 }
 
 func collectStatic(manager, lock, project string) (model.Document, error) {
@@ -706,6 +722,8 @@ func collectStatic(manager, lock, project string) (model.Document, error) {
 		return python.CollectPylock(lock, project)
 	case "requirements":
 		return python.CollectRequirements(lock, project)
+	case "pyproject":
+		return python.CollectProject(lock, project)
 	case "pnpm":
 		return pnpm.Collect(lock, project)
 	case "poetry":

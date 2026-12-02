@@ -267,13 +267,21 @@
             "<selected.version>3.2.1</selected.version>",
             "<artifactId>property-resolved</artifactId>"
           ]
+        },
+        {
+          "name": "org.example:property-version",
+          "version": "",
+          "sourceSnippets": [
+            "<artifactId>property-version</artifactId><version>${release.version}</version>"
+          ]
         }
       ],
       "edges": [],
       "inferredPURL": [
         "org.slf4j:slf4j-api@2.0.13",
         "org.junit.jupiter:junit-jupiter@5.10.2",
-        "org.example:property-resolved@3.2.1"
+        "org.example:property-resolved@3.2.1",
+        "org.example:property-version@"
       ]
     },
     {

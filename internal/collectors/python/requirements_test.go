@@ -49,3 +49,21 @@ func TestRequirementsRepeatedIncludeAndCycle(t *testing.T) {
 		})
 	}
 }
+
+func TestRequirementsMultipleEntrypointsShareIncludes(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"requirements.txt":     "-r shared.txt\nexample-core==1.0\n",
+		"dev-requirements.txt": "-r shared.txt\nexample-tests==2.0\n",
+		"shared.txt":           "example-shared==3.0\n",
+		"pyproject.toml":       "[project]\nname='example-project'\nversion='0.1.0'\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := CollectRequirementsFiles([]string{filepath.Join(dir, "requirements.txt"), filepath.Join(dir, "dev-requirements.txt")}, "test")
+	if err != nil || len(doc.Components) != 3 || len(doc.Edges) != 3 || len(doc.Sources) != 4 || doc.Root == nil || doc.Root.Name != "example-project" {
+		t.Fatalf("shared includes or project identity duplicated: %#v %v", doc, err)
+	}
+}
