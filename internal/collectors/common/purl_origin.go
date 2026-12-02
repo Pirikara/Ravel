@@ -24,7 +24,7 @@ func originVCSType(o model.Origin) string {
 		return "git"
 	}
 	switch o.Evidence.Collector {
-	case "bundler-lock", "cargo-lock", "cargo-metadata", "uv-lock", "poetry-lock", "pdm-lock", "pipenv-lock", "pip-requirements", "npm-lock", "npm-lock-v1", "node-package-json", "bun-lock", "yarn-lock", "yarn-classic", "yarn-berry", "pnpm-lock", "github-actions-workflow":
+	case "bundler-lock", "cargo-lock", "cargo-metadata", "uv-lock", "poetry-lock", "pdm-lock", "pipenv-lock", "pip-requirements", "python-pyproject", "npm-lock", "npm-lock-v1", "node-package-json", "bun-lock", "yarn-lock", "yarn-classic", "yarn-berry", "pnpm-lock", "github-actions-workflow":
 		return "git"
 	}
 	return ""
@@ -90,7 +90,7 @@ func baseOriginPURL(manager string, c model.Component) packageurl.PackageURL {
 		if strings.HasPrefix(name, "@") {
 			namespace, name, _ = strings.Cut(name, "/")
 		}
-	case "uv", "pylock", "poetry", "pdm", "pipenv", "requirements", "python-installed":
+	case "uv", "pylock", "poetry", "pdm", "pipenv", "requirements", "pyproject", "python-installed":
 		typ = "pypi"
 		name = originPythonSeparators.ReplaceAllString(strings.ToLower(name), "-")
 	case "bundler", "ruby-installed":

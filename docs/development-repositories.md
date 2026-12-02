@@ -10,7 +10,7 @@ Collection uses the supplied metadata without contacting those repositories.
 | npm installed packages and archives | `package.json` `repository`, as a string or object; object `directory` for a monorepo subdirectory |
 | npm, Bun, pnpm, Yarn projects | The adjacent named root application's `package.json`; Yarn Berry workspace package manifests |
 | Python installed distributions, setuptools bundled metadata, and wheels | Source-labelled `Project-URL` entries; repository-shaped `Homepage` / legacy `Home-page` fallback |
-| Python projects scanned through uv, Poetry, PDM, pylock, Pipenv, or requirements | Adjacent `pyproject.toml`: source-labelled `project.urls`, or legacy `tool.poetry.repository`; repository-shaped homepage fallback |
+| Python projects scanned through uv, Poetry, PDM, pylock, Pipenv, requirements, or standalone PEP 621 manifests | Adjacent `pyproject.toml`: source-labelled `project.urls`, or legacy `tool.poetry.repository`; repository-shaped homepage fallback |
 | Ruby source/installed gemspecs | Literal `metadata["source_code_uri"]` assignments or metadata hash entries; a direct reference to a uniquely declared literal `homepage`; repository-shaped literal `homepage` fallback |
 | Ruby gem archives | `metadata.source_code_uri`; repository-shaped `homepage` fallback |
 | Cargo | Literal root `package.repository`; root and dependency `repository` values from explicit Cargo resolver output |

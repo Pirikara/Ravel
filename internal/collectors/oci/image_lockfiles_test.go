@@ -7,6 +7,19 @@ import (
 	"testing"
 )
 
+func TestImageRequirementsEntrypoints(t *testing.T) {
+	for _, name := range []string{"app/dev-requirements.txt", "app/opt-requirements.txt", "app/requirements-dev.txt"} {
+		if imageLockManager(name) != "requirements" || !isImageProjectFile(name) {
+			t.Fatalf("requirements sidecar not discovered: %s", name)
+		}
+	}
+	for _, name := range []string{"app/constraints.txt", "app/notes.txt"} {
+		if imageLockManager(name) != "" {
+			t.Fatalf("non-entrypoint treated as requirements: %s", name)
+		}
+	}
+}
+
 func TestImageLockParsersAndEvidence(t *testing.T) {
 	for _, tc := range []struct{ fixture, file string }{
 		{"npm-v1", "package-lock.json"},

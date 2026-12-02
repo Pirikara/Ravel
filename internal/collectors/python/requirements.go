@@ -36,6 +36,12 @@ func CollectRequirements(file, project string) (model.Document, error) {
 	return collectRequirements(file, project, "")
 }
 
+// CollectRequirementsFiles reads one project's entrypoints together. Shared
+// includes and the adjacent project identity are retained only once.
+func CollectRequirementsFiles(files []string, project string) (model.Document, error) {
+	return collectRequirementInputs(files, project, "")
+}
+
 // CollectRequirementsWithin limits recursive includes to a staged image tree.
 // The caller must create the tree without symlinks.
 func CollectRequirementsWithin(file, project, root string) (model.Document, error) {
@@ -43,6 +49,14 @@ func CollectRequirementsWithin(file, project, root string) (model.Document, erro
 }
 
 func collectRequirements(file, project, root string) (model.Document, error) {
+	return collectRequirementInputs([]string{file}, project, root)
+}
+
+func collectRequirementInputs(files []string, project, root string) (model.Document, error) {
+	if len(files) == 0 {
+		return model.Document{}, fmt.Errorf("no requirements entrypoints")
+	}
+	file := files[0]
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return model.Document{}, err
@@ -53,8 +67,24 @@ func collectRequirements(file, project, root string) (model.Document, error) {
 	doc := common.NewDocument(file, project, "requirements", data)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"})
 	seen := map[string]requirementsVisit{}
-	if err := collectRequirementsFile(&doc, file, 0, seen, root); err != nil {
-		return model.Document{}, err
+	for i, input := range files {
+		if i > 0 {
+			doc.Sources = append(doc.Sources, input)
+		}
+		if err := collectRequirementsFile(&doc, input, 0, seen, root); err != nil {
+			return model.Document{}, err
+		}
+	}
+	if len(files) > 1 {
+		sources := []string{file}
+		seenSources := map[string]bool{filepath.Clean(file): true}
+		for _, input := range doc.Sources {
+			if !seenSources[filepath.Clean(input)] {
+				sources = append(sources, input)
+				seenSources[filepath.Clean(input)] = true
+			}
+		}
+		doc.Sources = sources
 	}
 	collectProjectDevelopment(&doc, file)
 	common.Finalize(&doc)

@@ -242,10 +242,11 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 		{"gradle-buildscript", "gradle", 1, 0, "partial", "partial", []string{"org.example:build-plugin"}, "", ""},
 		{"gradle-empty", "gradle", 0, 0, "partial", "complete_for_scope", nil, "", ""},
 		{"maven-basic", "maven", 2, 2, "partial", "partial", []string{"org.slf4j:slf4j-api", "org.example:api"}, "", ""},
+		{"maven-version-requirements", "maven", 4, 4, "partial", "partial", []string{"org.example:minimum", "org.example:interval", "org.example:inherited", "org.example:pinned"}, "", ""},
 		{"maven-scopes", "maven", 3, 3, "partial", "partial", []string{"org.junit.jupiter:junit-jupiter", "org.apiguardian:apiguardian-api", "org.slf4j:slf4j-api"}, "", ""},
 		{"maven-classifier", "maven", 2, 2, "partial", "partial", []string{"org.example:asset"}, "", ""},
 		{"maven-repeated", "maven", 3, 4, "partial", "partial", []string{"org.example:main", "org.example:tests", "org.example:shared"}, "", ""},
-		{"maven-pom-basic", "maven", 3, 3, "partial", "partial", []string{"org.slf4j:slf4j-api", "org.junit.jupiter:junit-jupiter", "org.example:property-resolved"}, "org.example:profile-only", ""},
+		{"maven-pom-basic", "maven", 4, 4, "partial", "partial", []string{"org.slf4j:slf4j-api", "org.junit.jupiter:junit-jupiter", "org.example:property-resolved", "org.example:property-version"}, "org.example:profile-only", ""},
 		{"maven-pom-module", "maven", 0, 0, "partial", "complete_for_scope", nil, "", ""},
 		{"maven-multi-module", "maven", 5, 7, "partial", "partial", []string{"org.demo:api", "org.demo:web", "org.demo:plugin", "org.example:shared", "org.example:plugin-lib"}, "", ""},
 		{"maven-pom-empty", "maven", 0, 0, "partial", "complete_for_scope", nil, "", ""},
@@ -832,7 +833,7 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 			t.Fatal("Maven resolved dependency tree was not preserved")
 		}
 	case "maven-pom-basic":
-		if len(doc.Edges) != 3 || !connected("root", find("org.slf4j:slf4j-api", "2.0.13")) || !connected("root", find("org.example:property-resolved", "3.2.1")) {
+		if len(doc.Edges) != 4 || !connected("root", find("org.slf4j:slf4j-api", "2.0.13")) || !connected("root", find("org.example:property-resolved", "3.2.1")) || !connected("root", find("org.example:property-version", "")) {
 			t.Fatal("Maven POM direct dependencies missing")
 		}
 		for _, edge := range doc.Edges {
@@ -841,7 +842,7 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 			}
 		}
 		for _, component := range doc.Components {
-			if component.Name == "org.example:managed-only" || component.Name == "org.example:property-version" {
+			if component.Name == "org.example:managed-only" {
 				t.Fatalf("unselected Maven declaration included: %#v", component)
 			}
 		}

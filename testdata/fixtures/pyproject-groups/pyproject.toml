@@ -1,0 +1,4 @@
+[dependency-groups]
+base = ["example-helper==1.0"]
+QA_Tools = ["example-checker==2.0"]
+test = [{include-group = "base"}, {include-group = "qa-tools"}, {include-group = "base"}]

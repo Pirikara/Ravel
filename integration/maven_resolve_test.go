@@ -74,8 +74,8 @@ func TestMavenVersionlessDeclaration(t *testing.T) {
 	if err := json.Unmarshal(output, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Components) != 1 || len(doc.Edges) != 1 {
-		t.Fatalf("versionless declaration missing or unresolved property included: %#v", doc)
+	if len(doc.Components) != 2 || len(doc.Edges) != 2 {
+		t.Fatalf("named versionless declarations missing: %#v", doc)
 	}
 	component := doc.Components[0]
 	if component.Name != "org.junit.jupiter:junit-jupiter-engine" || component.Version != "" || component.PURL != "pkg:maven/org.junit.jupiter/junit-jupiter-engine" || component.PURLBasis != "ecosystem_inferred" || doc.Edges[0].Condition != "scope=test" {
@@ -91,6 +91,10 @@ func TestMavenVersionlessDeclaration(t *testing.T) {
 	}
 	if !unresolved || !versionUnresolved {
 		t.Fatalf("versionless declaration was not marked unresolved: %#v", doc.Coverage.Issues)
+	}
+	property := doc.Components[1]
+	if property.Name != "example:unresolved-property" || property.Version != "" || property.PURL != "pkg:maven/example/unresolved-property" || doc.Edges[1].Condition != "versionRequirement=${missing}" {
+		t.Fatalf("unresolved property asserted as an exact version: %#v", doc)
 	}
 }
 
@@ -118,12 +122,27 @@ func TestMavenResolverOptInAndSelection(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Coverage.Packages != 1 || doc.Coverage.GraphState != "partial" || doc.Components[0].Name != "declared:dep" || doc.Components[0].PURL != "pkg:maven/declared/dep@1" || doc.Components[0].PURLBasis != "ecosystem_inferred" || doc.Edges[0].Condition != "scope=test && optional=true" {
+	var declared model.Component
+	for _, component := range doc.Components {
+		if component.Name == "declared:dep" {
+			declared = component
+		}
+	}
+	condition := ""
+	for _, edge := range doc.Edges {
+		if edge.To == declared.ID {
+			condition = edge.Condition
+		}
+	}
+	if doc.Coverage.Packages != 2 || doc.Coverage.GraphState != "partial" || declared.PURL != "pkg:maven/declared/dep@1" || declared.PURLBasis != "ecosystem_inferred" || condition != "scope=test && optional=true" {
 		t.Fatalf("static POM overstated resolution or lost conditions: %#v", doc)
 	}
 	for _, component := range doc.Components {
-		if component.Name == "managed:not-selected" || component.Name == "dynamic:dep" {
+		if component.Name == "managed:not-selected" {
 			t.Fatalf("unselected dependency included: %#v", component)
+		}
+		if component.Name == "dynamic:dep" && (component.Version != "" || component.PURL != "pkg:maven/dynamic/dep") {
+			t.Fatalf("dynamic version asserted exact: %#v", component)
 		}
 	}
 	if output, code := mavenScan(t, project, "--resolve"); code != 2 || !strings.Contains(string(output), "--allow-exec") {
