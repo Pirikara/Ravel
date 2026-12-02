@@ -67,7 +67,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - name: Build Ravel from this workflow revision
         run: |
           set -o pipefail

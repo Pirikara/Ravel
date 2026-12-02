@@ -108,6 +108,7 @@ def load_corpus(root):
         target = case.get('target', {})
         if target.get('kind') == 'files':
             need(case.get('category') == 'authored-contract', 'files require an authored contract')
+            need(target.get('layout', 'project') in {'project', 'rootfs', 'installed-prefix'}, 'unsupported fixture layout')
             directory = safe_path(home, target.get('directory'))
             need(directory.is_dir(), 'missing fixture input')
             declared, size = set(), 0

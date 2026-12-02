@@ -38,7 +38,8 @@ the version-1 contract understood by the consumer.
 ## Execution and resources
 
 The workflow builds the exact Ravel source checkout and records its commit and
-container image ID. It checks the corpus hash chain before scanning. Project
+container image ID. Shared Go caches are disabled for this workflow. It checks
+the corpus hash chain before scanning. Project
 fixtures are copied outside the corpus Git checkout so the corpus's own project
 identity cannot become fixture metadata. Rootfs fixtures are wrapped into a
 deterministic single-layer Docker archive without building or executing a target
