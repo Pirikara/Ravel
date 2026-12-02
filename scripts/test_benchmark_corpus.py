@@ -183,6 +183,24 @@ class ScoringTests(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaises(benchmark.CorpusError):
                 benchmark.expected_origin_key({**valid, **patch})
 
+    def test_swift_registry_without_purl_remains_in_declared_population(self):
+        gold = [{'id': 'a', 'name': 'benchmark.core', 'version': '1.2.3',
+                 'declared_origins': []}]
+        c = case_for(gold, ['coordinate_recall', 'coordinate_precision', 'declared_origins'],
+                     family='swift', lifecycle='resolved-declaration')
+        native = package('x', 'benchmark.core', '1.2.3', family='',
+                         collector='swiftpm-lock', path='/input/Package.resolved')
+        self.assertEqual(score([native], c)['status'], 'passed')
+        self.assertEqual(score([], c)['status'], 'mismatch')
+        # A registry pin's original SCM URL is not an acquisition origin.
+        original_scm = {'occurrence': 'x', 'kind': 'vcs',
+                        'safeUrl': 'https://code.example.invalid/benchmark-core.git',
+                        'status': 'declared'}
+        self.assertEqual(score([native], c, origins=[original_scm])['status'], 'mismatch')
+        unknown = {**native, 'evidence': [{'collector': 'unrecognized-lock',
+                                         'inputPath': '/input/Package.resolved'}]}
+        self.assertEqual(score([unknown], c)['status'], 'mismatch')
+
     def test_serialization_rules_preserve_versions_and_scopes(self):
         self.assertEqual(benchmark.normalize('Example.ID', '1.0', 'nuget'), ('example.id', '1.0'))
         self.assertEqual(benchmark.normalize('vendor/pkg', 'v2.0', 'composer'), ('vendor/pkg', '2.0'))

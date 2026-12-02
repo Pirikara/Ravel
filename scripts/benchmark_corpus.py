@@ -16,7 +16,7 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '5fa90482fd620048257941b00c1f2b248cff21f3'
+CORPUS_COMMIT = '30fdb62dcdc8b90b037ecfa3a2106a93ed929c23'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'forbidden_packages'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
@@ -217,7 +217,7 @@ def family_of(component):
             ('pypi', ('python-', 'pip-', 'pipenv-', 'poetry-', 'pdm-', 'uv-', 'pylock')),
             ('golang', ('go-', 'gomod', 'gosum')), ('cargo', ('cargo-',)),
             ('composer', ('composer-',)), ('gem', ('ruby-', 'bundler-', 'gemspec')),
-            ('nuget', ('nuget-',)), ('swift', ('swift-',)), ('maven', ('maven-', 'gradle-', 'java-archive')),
+            ('nuget', ('nuget-',)), ('swift', ('swift-', 'swiftpm-')), ('maven', ('maven-', 'gradle-', 'java-archive')),
             ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
             ('conda', ('conda-',)),
         ]:
