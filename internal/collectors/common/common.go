@@ -279,6 +279,8 @@ func Finalize(doc *model.Document) {
 			doc.Coverage.GraphState = "partial"
 		case "dotnet_standalone_assembly_origin_unavailable":
 			doc.Coverage.OriginState = "partial"
+		case "lock_package_reachability_unknown":
+			doc.Coverage.GraphState = "partial"
 		case "dotnet_standalone_assembly_identity_unverified":
 			doc.Coverage.GraphState = "partial"
 			doc.Coverage.OriginState = "partial"

@@ -1,12 +1,43 @@
 package deno
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/safeurl"
 )
+
+// A lock alone establishes named resolution records, not which records a
+// current application uses. Preserve that inventory separately from root edges.
+// The remote URL/hash table remains in coverage because it lacks package names
+// and versions and does not establish an import graph.
+func collectUnrootedPackages(doc *model.Document, lock lockfile, items map[string]item, byName map[string][]string, source common.EvidenceSource) {
+	keys := make([]string, 0, len(items))
+	for key := range items {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		entry := items[key]
+		addLockedPackage(doc, lock, key, entry, source)
+		doc.Components[len(doc.Components)-1].Context = "reachability=unknown"
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "lock_package_reachability_unknown", Name: entry.name, Scope: key})
+		seen := map[string]bool{}
+		for _, spec := range entry.deps {
+			target, ok := items[resolveLockedSpec(spec, lock, items, byName)]
+			if !ok {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: entry.name})
+				continue
+			}
+			if !seen[target.ref] {
+				seen[target.ref] = true
+				doc.Edges = append(doc.Edges, model.Edge{From: entry.ref, To: target.ref, Kind: "depends_on", Evidence: source.At("/" + entry.kind)})
+			}
+		}
+	}
+}
 
 // Index and resolve lock entries once for both local-source and verified
 // remote-source imports. Peer-specific npm keys stay distinct.
@@ -85,14 +116,14 @@ func resolveLockedSpec(spec string, lock lockfile, items map[string]item, byName
 	return ""
 }
 
-func addLockedPackage(doc *model.Document, file string, data []byte, lock lockfile, key string, entry item) {
+func addLockedPackage(doc *model.Document, lock lockfile, key string, entry item, source common.EvidenceSource) {
 	meta := packageEntry{}
 	if entry.kind == "jsr" {
 		meta = lock.JSR[strings.TrimPrefix(key, "jsr:")]
 	} else {
 		meta = lock.NPM[strings.TrimPrefix(key, "npm:")]
 	}
-	ev := common.Evidence(file, "deno-lock", "/"+entry.kind, data)
+	ev := source.At("/" + entry.kind)
 	component := model.Component{ID: entry.ref, Kind: "package", Name: entry.name, Version: entry.version, Evidence: []model.Evidence{ev}}
 	if entry.kind == "jsr" {
 		component.Hashes = common.HexSHA256(meta.Integrity)

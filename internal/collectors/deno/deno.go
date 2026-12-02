@@ -66,6 +66,8 @@ type item struct {
 // Collect emits the package closure observed in config, workspace dependencies,
 // and project source imports. Runtime-selected entry points and nonliteral
 // dynamic imports remain unknown, so the static result explicitly stays partial.
+// A standalone lock without project evidence retains its named package records
+// as declarations with unknown reachability, without inventing application edges.
 func Collect(file, project string) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -79,6 +81,7 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, err
 	}
 	doc := common.NewDocument(file, project, "deno", data)
+	lockEvidence := common.NewEvidenceSource(file, "deno-lock", data)
 	base := filepath.Dir(file)
 	var roots []string
 	var config configFile
@@ -135,6 +138,9 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	items, byName := indexLockedPackages(lock)
 	resolve := func(spec string) string { return resolveLockedSpec(spec, lock, items, byName) }
+	if len(roots) == 0 && len(doc.Sources) == 0 && len(sourceIssues) == 0 {
+		collectUnrootedPackages(&doc, lock, items, byName, lockEvidence)
+	}
 	visited := map[string]bool{}
 	seenEdges := map[string]bool{}
 	var visit func(key, from string)
@@ -149,7 +155,7 @@ func Collect(file, project string) (model.Document, error) {
 			ekey := from + "\x00" + to
 			if !seenEdges[ekey] {
 				seenEdges[ekey] = true
-				doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: "depends_on", Evidence: common.Evidence(file, "deno-lock", "/specifiers", data)})
+				doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: "depends_on", Evidence: lockEvidence.At("/specifiers")})
 			}
 		}
 		if visited[key] {
@@ -164,13 +170,13 @@ func Collect(file, project string) (model.Document, error) {
 				return
 			}
 			ref := "deno:remote:" + common.ID(key)
-			ev := common.Evidence(file, "deno-lock", "/remote", data)
+			ev := lockEvidence.At("/remote")
 			doc.Components = append(doc.Components, model.Component{ID: ref, Kind: "module", Name: clean, Hashes: common.HexSHA256(lock.Remote[rawURL]), Evidence: []model.Evidence{ev}})
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "download_url", SafeURL: clean, Status: "declared", Evidence: ev})
 			return
 		}
 		entry := items[key]
-		addLockedPackage(&doc, file, data, lock, key, entry)
+		addLockedPackage(&doc, lock, key, entry, lockEvidence)
 		for _, dep := range entry.deps {
 			resolved := resolve(dep)
 			if resolved == "" {
