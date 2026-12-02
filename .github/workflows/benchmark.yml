@@ -1,0 +1,107 @@
+name: SBOM benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Cases to run
+        type: choice
+        options: [all, contracts, images]
+        default: all
+      case_id:
+        description: Optional exact case ID within the selected suite
+        type: string
+        default: ''
+      timeout_seconds:
+        description: Per-scan timeout in seconds (1-1800)
+        type: number
+        default: 300
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbom-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CORPUS_COMMIT: 2dbb31127e24751daa0f3580f1ffabfc7df23162
+      BENCHMARK_SUITE: ${{ inputs.suite }}
+      BENCHMARK_CASE: ${{ inputs.case_id }}
+      BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: 512MiB
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate requested corpus and selection
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          assert re.fullmatch('[0-9a-f]{40}', os.environ['CORPUS_COMMIT']), 'full immutable corpus SHA required'
+          assert os.environ['BENCHMARK_SUITE'] in {'all', 'contracts', 'images'}
+          case = os.environ['BENCHMARK_CASE']
+          assert not case or re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}', case), 'invalid case ID'
+          assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800
+          path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'ravel-benchmark-request.json'
+          path.write_text(json.dumps({key: os.environ[key] for key in (
+              'GITHUB_SHA', 'CORPUS_COMMIT', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT'
+          )}, indent=2) + '\n')
+          PY
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: Pirikara/sbom-benchmark
+          ref: 2dbb31127e24751daa0f3580f1ffabfc7df23162
+          path: .benchmark-corpus
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build Ravel from this workflow revision
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/ravel-benchmark-runner"
+          CGO_ENABLED=0 go build -p 2 -trimpath -ldflags "-X main.version=benchmark-$GITHUB_SHA" \
+            -o "$RUNNER_TEMP/ravel-benchmark-runner/ravel" ./cmd/ravel \
+            2>&1 | tee "$RUNNER_TEMP/ravel-benchmark-build.log"
+          printf 'FROM scratch\nCOPY ravel /ravel\nENTRYPOINT ["/ravel"]\n' \
+            > "$RUNNER_TEMP/ravel-benchmark-runner/Dockerfile"
+          docker build --tag ravel-benchmark:local "$RUNNER_TEMP/ravel-benchmark-runner"
+      - name: Check the consumer adapter
+        run: python3 -m unittest discover -s scripts -p test_benchmark_corpus.py -v
+      - name: Run and score the selected cases
+        timeout-minutes: 35
+        run: |
+          python3 scripts/benchmark_corpus.py \
+            --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --corpus-commit "$CORPUS_COMMIT" \
+            --ravel-image ravel-benchmark:local \
+            --ravel-commit "$GITHUB_SHA" \
+            --output "$RUNNER_TEMP/ravel-benchmark-results" \
+            --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" \
+            --timeout-seconds "$BENCHMARK_TIMEOUT"
+      - name: Publish the benchmark summary
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/ravel-benchmark-results/report.md"; then
+            cat "$RUNNER_TEMP/ravel-benchmark-results/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'ベンチマークの走査に到達しませんでした。セットアップ・ビルドのログを確認してください。\n' \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: sbom-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ravel-benchmark-results
+            ${{ runner.temp }}/ravel-benchmark-request.json
+            ${{ runner.temp }}/ravel-benchmark-build.log
+          retention-days: 14
+          if-no-files-found: warn
