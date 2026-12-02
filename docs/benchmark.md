@@ -18,7 +18,6 @@ of real projects.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `corpus_commit` | Full SHA above | Immutable corpus revision. Advancing it is an explicit choice. |
 | `suite` | `all` | `contracts`, `images`, or both. |
 | `case_id` | Empty | Optional exact case ID within the selected suite. |
 | `timeout_seconds` | `300` | Per-scan limit, from 1 to 1800 seconds. |
@@ -32,8 +31,11 @@ gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main \
 ```
 
 An unknown case, empty selection, modified corpus checkout, invalid hash, or
-unsupported data contract fails the run. A different corpus revision must retain
-the version-1 contract understood by the consumer.
+unsupported data contract fails the run. Advance the pinned corpus revision in
+the workflow through a pull request, after reviewing the changed inputs and
+expectations. A new revision must retain the version-1 contract understood by
+the consumer. The dispatch form selects cases and the Ravel revision, not an
+arbitrary external checkout.
 
 ## Execution and resources
 

@@ -3,11 +3,6 @@ name: SBOM benchmark
 on:
   workflow_dispatch:
     inputs:
-      corpus_commit:
-        description: Full commit SHA of Pirikara/sbom-benchmark
-        type: string
-        default: 2dbb31127e24751daa0f3580f1ffabfc7df23162
-        required: true
       suite:
         description: Cases to run
         type: choice
@@ -34,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      CORPUS_COMMIT: ${{ inputs.corpus_commit }}
+      CORPUS_COMMIT: 2dbb31127e24751daa0f3580f1ffabfc7df23162
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
@@ -61,7 +56,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: Pirikara/sbom-benchmark
-          ref: ${{ inputs.corpus_commit }}
+          ref: 2dbb31127e24751daa0f3580f1ffabfc7df23162
           path: .benchmark-corpus
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0
