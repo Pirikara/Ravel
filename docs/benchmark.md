@@ -1,0 +1,142 @@
+# Run the shared SBOM benchmark
+
+The manual [SBOM benchmark workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark.yml)
+evaluates the selected Ravel revision against data from
+[Pirikara/sbom-benchmark](https://github.com/Pirikara/sbom-benchmark).
+Ravel owns the scanner invocation, output adapter, scoring, and reports. The
+corpus supplies fixed inputs, expectations, and independent evidence; its code
+and recorded oracle commands are not executed by this workflow.
+
+## Start a run
+
+Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
+or tag to build. The default inputs run all cases from corpus commit
+`2dbb31127e24751daa0f3580f1ffabfc7df23162`: **41 authored metadata contracts
+and 7 observed container images**, with 55 separately scoped populations.
+The authored contracts contain small first-party metadata fixtures, not copies
+of real projects.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `corpus_commit` | Full SHA above | Immutable corpus revision. Advancing it is an explicit choice. |
+| `suite` | `all` | `contracts`, `images`, or both. |
+| `case_id` | Empty | Optional exact case ID within the selected suite. |
+| `timeout_seconds` | `300` | Per-scan limit, from 1 to 1800 seconds. |
+
+For example, with GitHub CLI:
+
+```sh
+gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main -f suite=all
+gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main \
+  -f suite=contracts -f case_id=npm-alias-lock-contract
+```
+
+An unknown case, empty selection, modified corpus checkout, invalid hash, or
+unsupported data contract fails the run. A different corpus revision must retain
+the version-1 contract understood by the consumer.
+
+## Execution and resources
+
+The workflow builds the exact Ravel source checkout and records its commit and
+container image ID. It checks the corpus hash chain before scanning. Project
+fixtures are copied outside the corpus Git checkout so the corpus's own project
+identity cannot become fixture metadata. Rootfs fixtures are wrapped into a
+deterministic single-layer Docker archive without building or executing a target
+image.
+
+Observed images are pulled by their recorded platform-specific manifest digest
+and exported with `docker image save`. The consumer checks the saved config's
+digest and platform against the case. It does not substitute tags or another
+architecture when a registry is unavailable. The Ravel scanner runs on the
+runner's native architecture and reads target files statically, so the ARM64
+image cases do not require emulation on an AMD64 runner.
+
+Scans run sequentially, offline, with a read-only input and root filesystem,
+2 CPUs, and a 1 GiB combined RAM/swap cap. Go's memory target is 256 MiB; temporary
+extraction uses a writable disk directory. Image acquisition occurs before the
+offline scan. A pull or export has a separate 10-minute limit; the scan step has
+a 35-minute limit and the job a 45-minute limit. These are resource limits, not
+measurements of peak memory or representative performance benchmarks.
+
+## Read the result
+
+The run's summary contains a Japanese report. Download the
+`sbom-benchmark-<run-id>-<attempt>` artifact for:
+
+- `results.json`: execution identities, case and population states, metric
+  numerators/denominators, missing and extra coordinates, command lines, exit
+  codes, timings, and hashes.
+- `report.md`: the readable report, including differences and incomplete cases.
+- Per-case native `ravel.json`, scanner stderr, and image preparation logs.
+- The requested inputs and Ravel build log.
+
+Results are checkpointed after every case. If a later case times out or the job
+is interrupted, the artifact retains the latest checkpoint with `running` or
+`not_run` cases visible. Setup failures before the consumer starts are reported
+in the summary instead. Artifact upload is attempted even after failure and
+retains data for 14 days. Image archives and temporary inputs are removed after
+each case; benchmark results are not committed to this repository.
+
+The workflow succeeds only if every selected case passes its declared metrics.
+`mismatch`, `unsupported`, preparation/scan/adapter errors, and timeouts are
+non-passing states. A scanner exit of zero alone is insufficient. Individual
+case failures do not prevent the remaining selected cases from being attempted.
+
+## What is scored
+
+The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
+compares **distinct name/version coordinates** under the
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/2dbb31127e24751daa0f3580f1ffabfc7df23162/docs/data-contract.md).
+It classifies native package records by PURL ecosystem, or collector evidence
+when a PURL is absent. Application roots and runtimes are excluded from external
+package populations; an explicit `declared-project` population may use a
+declared document root. Installed populations require installed-metadata
+collectors. Python system and virtual-environment scopes use the recorded oracle
+executable and evidence paths; npm global scopes use `/usr/local/lib/node_modules`.
+Selection never filters packages by the expected names.
+
+The documented PyPI, NuGet, SwiftPM, Composer, and serialization normalization
+rules apply. A missing version maps to unknown, while the literal `UNKNOWN`
+remains a different version string. Multiple placements of a coordinate count
+once. Debian epochs and revisions and npm scopes remain intact.
+
+Only metrics explicitly declared by each population are scored:
+
+- Coordinate recall compares emitted coordinates against the known set.
+- Coordinate precision is evaluated only for closed populations. Unclassified
+  package records prevent a closed population from passing; they are shown for
+  review rather than automatically labeled false positives.
+- Dependency edges compare directed `depends_on` pairs between the population's
+  coordinates, excluding root edges and other relationship kinds. This does not
+  evaluate placement or conditional activation.
+- Declared distribution URLs require native `download_url` origins with
+  `status: declared`; inferred registries do not satisfy that metric.
+- Forbidden coordinates are checked within the specified population and
+  lifecycle, not across unrelated declarations or installations.
+
+Observed images have open populations: extra coordinates are retained for
+review and are not scored as false positives. Authored contracts check specific
+metadata interpretations. Neither suite establishes universal inventory
+completeness, a tool ranking, or an overall accuracy percentage. The current
+runner invokes Ravel only; it does not run Syft or Trivy.
+
+## Replay locally
+
+Use Python 3.11+ and Docker, check out the pinned corpus, and build a Linux Ravel
+container from the source revision you want to evaluate. The workflow shows the
+minimal scratch-container build. Then run:
+
+```sh
+python3 scripts/benchmark_corpus.py \
+  --corpus /path/to/sbom-benchmark \
+  --ravel-image ravel-benchmark:local \
+  --ravel-commit FULL_RAVEL_COMMIT_SHA \
+  --output /path/to/new-result-directory --suite all
+```
+
+The output directory must be new and outside the corpus. The default pulls each
+recorded image digest. `--image-policy cached` is an explicit local replay option
+that requires those exact images to exist in Docker already; it does not fall
+back to mutable tags. The report records the chosen policy and the supplied
+source identity. Local users are responsible for building the specified Ravel
+revision; the workflow itself builds and supplies the checked-out revision.

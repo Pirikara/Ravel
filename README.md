@@ -205,6 +205,8 @@ Ravel's results are scoped to the input it scanned. A report marked `complete_fo
 
 The project has a source-backed integration suite across the [supported inputs](docs/supported-inputs.md). Bug reports and pull requests are welcome; see [contributing](CONTRIBUTING.md) for how to report a scan error and [development](docs/development.md) for test commands.
 
+The manual [SBOM benchmark workflow](docs/benchmark.md) evaluates a selected Ravel revision against pinned, shared metadata contracts and image observations, retaining the SBOMs, differences, and execution details for review.
+
 Stable releases preserve documented CLI behavior and JSON field meanings within a minor release series. New detections and corrections can change the inventory and coverage. See the [compatibility policy](docs/compatibility.md) before integrating Ravel output into automation.
 
 ## License

@@ -1,0 +1,261 @@
+"""Regression checks for benchmark scoring and input identity, without Docker."""
+import hashlib
+import json
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+import benchmark_corpus as benchmark
+
+
+def package(cid, name, version='1.0', family='pypi', collector='python-dist-info',
+            path='/usr/lib/python3/site-packages/example/METADATA'):
+    return {'id': cid, 'kind': 'package', 'name': name, 'version': version,
+            'purl': 'pkg:'+family+'/'+name if family else '',
+            'evidence': [{'collector': collector, 'inputPath': path}]}
+
+
+def case_for(packages, metrics=None, closed=True, family='pypi', lifecycle='installed'):
+    return {'expected': {'populations': [{
+        'id': 'records', 'ecosystem': family, 'lifecycle': lifecycle,
+        'identity_fields': ['name', 'version'], 'comparison': 'distinct-coordinates',
+        'closed_world': closed, 'metrics': metrics or ['coordinate_recall', 'coordinate_precision'],
+        'coverage': 'test population', 'evidence': ['evidence.json'], 'packages': packages,
+    }]}, 'evidence': {'evidence.json': {'method': 'authored test'}}}
+
+
+def score(components, case, **fields):
+    return benchmark.score_document({'schemaVersion': '0.1', 'components': components, 'edges': [], **fields}, case)[0]
+
+
+class ScoringTests(unittest.TestCase):
+    def setUp(self):
+        self.gold = [{'id': 'a', 'name': 'Example_Package', 'version': '1.0'}]
+
+    def test_normalized_names_and_distinct_installations(self):
+        result = score([package('x', 'example-package'), package('y', 'EXAMPLE.PACKAGE')],
+                       case_for(self.gold))
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(result['metrics']['coordinate_precision']['emitted'], 1)
+
+    def test_closed_population_does_not_hide_unexpected_names(self):
+        result = score([package('x', 'example-package'), package('y', 'extra')], case_for(self.gold))
+        self.assertEqual(result['status'], 'mismatch')
+        self.assertEqual(result['metrics']['coordinate_precision']['value'], 0.5)
+        self.assertEqual(result['metrics']['coordinate_precision']['extra'], [('extra', '1.0')])
+
+    def test_open_observation_does_not_claim_precision(self):
+        result = score([package('x', 'example-package'), package('y', 'extra')],
+                       case_for(self.gold, ['coordinate_recall'], closed=False))
+        self.assertEqual(result['status'], 'passed')
+        self.assertNotIn('coordinate_precision', result['metrics'])
+        self.assertEqual(result['unreviewed_extra'], [('extra', '1.0')])
+
+    def test_unknown_version_is_not_literal_unknown_or_guessed_release(self):
+        c = case_for([{'id': 'a', 'name': 'example', 'version': None, 'version_status': 'unknown'}])
+        self.assertEqual(score([package('x', 'example', '')], c)['status'], 'passed')
+        for version in ['UNKNOWN', '1.0']:
+            with self.subTest(version=version):
+                self.assertEqual(score([package('x', 'example', version)], c)['status'], 'mismatch')
+
+    def test_runtime_and_root_do_not_count_as_installed_dependencies(self):
+        c = case_for(self.gold)
+        records = [package('x', 'example-package'),
+                   {**package('root', 'my-project'), 'kind': 'application'},
+                   {**package('runtime', 'python'), 'kind': 'runtime'},
+                   package('lock', 'declared-only', collector='uv-lock')]
+        self.assertEqual(score(records, c, root={'name': 'my-project'})['status'], 'passed')
+
+    def test_authored_installed_metadata_does_not_accept_lock_records(self):
+        c = case_for(self.gold, lifecycle='installed-metadata')
+        self.assertEqual(score([package('x', 'example-package', collector='uv-lock')], c)['status'], 'mismatch')
+        self.assertEqual(score([package('x', 'example-package')], c)['status'], 'passed')
+
+    def test_unknown_native_schema_is_not_silently_interpreted(self):
+        with self.assertRaisesRegex(benchmark.CorpusError, 'schema version'):
+            score([package('x', 'example-package')], case_for(self.gold), schemaVersion='next')
+
+    def test_document_root_only_counts_for_explicit_root_population(self):
+        c = case_for([{'id': 'a', 'name': 'my-project', 'version': None}],
+                     lifecycle='declared-project', family='gem')
+        self.assertEqual(score([], c, root={'name': 'my-project', 'evidence': {'method': 'declared'}})['status'], 'passed')
+        self.assertEqual(score([], c, root={'name': 'my-project', 'evidence': {'method': 'scope-label'}})['status'], 'mismatch')
+
+    def test_system_and_virtual_environment_are_separate_populations(self):
+        c = case_for(self.gold)
+        c['evidence']['evidence.json']['method'] = {'entrypoint': '/opt/venv/bin/python', 'arguments': []}
+        records = [package('venv', 'example-package', path='image.tar!/opt/venv/lib/python3/site-packages/METADATA'),
+                   package('system', 'unrelated', path='image.tar!/usr/lib/python3/dist-packages/METADATA')]
+        self.assertEqual(score(records, c)['status'], 'passed')
+        c['evidence']['evidence.json']['method']['entrypoint'] = '/usr/bin/python3'
+        self.assertEqual(score(records, c)['status'], 'mismatch')
+
+    def test_global_npm_population_excludes_other_prefixes(self):
+        c = case_for([{'id': 'a', 'name': '@scope/pkg', 'version': '1.0'}], family='npm')
+        c['evidence']['evidence.json']['method'] = {'entrypoint': 'npm', 'arguments': ['list', '--global']}
+        records = [package('global', 'display-name', family='npm', collector='node-package-json',
+                           path='image.tar!/usr/local/lib/node_modules/@scope/pkg/package.json'),
+                   package('opt', 'other', family='npm', collector='node-package-json',
+                           path='image.tar!/opt/yarn/node_modules/other/package.json')]
+        records[0]['purl'] = 'pkg:npm/%40scope/pkg@1.0?repository_url=https%3A%2F%2Fexample.invalid'
+        self.assertEqual(score(records, c)['status'], 'passed')
+
+    def test_missing_purl_can_be_classified_from_deno_evidence(self):
+        c = case_for([{'id': 'a', 'name': '@scope/pkg', 'version': '1.0'}],
+                     family='jsr', lifecycle='resolved-declaration')
+        p = package('x', '@scope/pkg', family='', collector='deno-lock')
+        p['evidence'][0]['pointer'] = '/jsr/@scope~1pkg@1.0'
+        self.assertEqual(score([p], c)['status'], 'passed')
+
+    def test_unclassified_record_does_not_silently_pass_closed_population(self):
+        result = score([package('x', 'example-package'), package('y', 'mystery', family='', collector='new-reader')], case_for(self.gold))
+        self.assertEqual(result['status'], 'mismatch')
+        self.assertEqual(len(result['unclassified_components']), 1)
+
+    def test_edge_direction_and_extra_edges_are_scored(self):
+        c = case_for(self.gold+[{'id': 'b', 'name': 'leaf', 'version': '1.0'}],
+                     ['coordinate_recall', 'dependency_edges'])
+        c['expected']['populations'][0]['dependencies'] = [{'from': 'a', 'to': 'b', 'relationship': 'depends_on'}]
+        records = [package('x', 'example-package'), package('y', 'leaf')]
+        edges = [{'from': 'x', 'to': 'y', 'kind': 'depends_on'}]
+        self.assertEqual(score(records, c, edges=edges)['status'], 'passed')
+        self.assertEqual(score(records, c, edges=[{'from': 'y', 'to': 'x', 'kind': 'depends_on'}])['status'], 'mismatch')
+        self.assertEqual(score(records, c, edges=edges+[{'from': 'y', 'to': 'x', 'kind': 'depends_on'}])['status'], 'mismatch')
+
+    def test_inferred_or_different_url_does_not_satisfy_declared_url(self):
+        c = case_for([{**self.gold[0], 'declared_distribution_url': 'https://example.invalid/a.whl'}],
+                     ['coordinate_recall', 'declared_distribution_urls'])
+        origin = {'occurrence': 'x', 'kind': 'download_url', 'status': 'declared', 'safeUrl': 'https://example.invalid/a.whl'}
+        records = [package('x', 'example-package')]
+        self.assertEqual(score(records, c, origins=[origin])['status'], 'passed')
+        self.assertEqual(score(records, c, origins=[{**origin, 'status': 'inferred'}])['status'], 'mismatch')
+        self.assertEqual(score(records, c, origins=[{**origin, 'safeUrl': 'https://other.invalid/a.whl'}])['status'], 'mismatch')
+
+    def test_forbidden_package_is_scoped_to_installed_population(self):
+        c = case_for(self.gold, ['coordinate_recall', 'forbidden_packages'])
+        c['expected']['populations'][0]['forbidden_packages'] = [{'name': 'constraint-only', 'version': '1.0'}]
+        records = [package('x', 'example-package'), package('y', 'constraint-only', collector='pip-requirements')]
+        self.assertEqual(score(records, c)['status'], 'passed')
+        records[1]['evidence'][0]['collector'] = 'python-dist-info'
+        self.assertEqual(score(records, c)['status'], 'mismatch')
+
+    def test_new_metric_is_unsupported_not_passed(self):
+        result = score([package('x', 'example-package')], case_for(self.gold, ['new_metric']))
+        self.assertEqual(result['status'], 'unsupported')
+
+    def test_serialization_rules_preserve_versions_and_scopes(self):
+        self.assertEqual(benchmark.normalize('Example.ID', '1.0', 'nuget'), ('example.id', '1.0'))
+        self.assertEqual(benchmark.normalize('vendor/pkg', 'v2.0', 'composer'), ('vendor/pkg', '2.0'))
+        self.assertEqual(benchmark.normalize('pkg', '2:1.0-3', 'deb'), ('pkg', '2:1.0-3'))
+        self.assertEqual(benchmark.normalize('https://example.invalid/Org/Repo.git', '1.0', 'swift'), ('repo', '1.0'))
+
+
+class InputTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def fixture(self):
+        home = self.root/'cases/test-record'
+        (home/'input').mkdir(parents=True)
+        (home/'input/requirements.txt').write_text('example==1.0\n')
+        ref = {'path': 'input/requirements.txt', 'sha256': benchmark.digest(home/'input/requirements.txt')}
+        pop = case_for([{'id': 'a', 'name': 'example', 'version': '1.0'}], lifecycle='declared')['expected']['populations'][0]
+        pop['evidence'] = [ref['path']]
+        benchmark.dump(home/'expected.json', {'schema_version': 1, 'populations': [pop]})
+        desc = {'schema_version': 1, 'id': 'test-record', 'category': 'authored-contract',
+                'target': {'kind': 'files', 'directory': 'input', 'files': [ref]},
+                'expectations': {'path': 'expected.json', 'sha256': benchmark.digest(home/'expected.json')},
+                'evidence': [{**ref, 'method': 'authored fixture metadata'}]}
+        benchmark.dump(home/'case.json', desc)
+        benchmark.dump(self.root/'catalog.json', {'schema_version': 1, 'cases': [
+            {'id': 'test-record', 'path': 'cases/test-record/case.json', 'sha256': benchmark.digest(home/'case.json')}]})
+        return home
+
+    def test_hash_chain_rejects_changed_inputs(self):
+        home = self.fixture()
+        self.assertEqual(len(benchmark.load_corpus(self.root)), 1)
+        (home/'input/requirements.txt').write_text('example==9.0\n')
+        with self.assertRaisesRegex(benchmark.CorpusError, 'hash mismatch'):
+            benchmark.load_corpus(self.root)
+
+    def test_unlisted_file_is_not_scanned(self):
+        home = self.fixture()
+        (home/'input/unlisted.txt').write_text('unexpected')
+        with self.assertRaisesRegex(benchmark.CorpusError, 'unregistered fixture input'):
+            benchmark.load_corpus(self.root)
+
+    def test_unsafe_or_symlinked_path_is_rejected(self):
+        (self.root/'link').symlink_to(self.root, target_is_directory=True)
+        for path in ['../outside', '/absolute', 'a/../b', 'a//b', 'link/file']:
+            with self.subTest(path=path), self.assertRaises(benchmark.CorpusError):
+                benchmark.safe_path(self.root, path)
+
+    def test_ambiguous_duplicate_json_key_is_rejected(self):
+        p = self.root/'duplicate.json'
+        p.write_text('{"name":"a","name":"b"}')
+        with self.assertRaisesRegex(benchmark.CorpusError, 'duplicate JSON key'):
+            benchmark.read_json(p)
+
+    def test_rootfs_is_deterministic_and_verifies_config_identity(self):
+        source = self.root/'source'
+        source.mkdir()
+        (source/'metadata').write_text('first-party fixture\n')
+        first, second = self.root/'first.tar', self.root/'second.tar'
+        benchmark.rootfs_archive(source, first)
+        (source/'metadata').touch()
+        benchmark.rootfs_archive(source, second)
+        self.assertEqual(benchmark.digest(first), benchmark.digest(second))
+        with tarfile.open(first) as archive:
+            raw = archive.extractfile('config.json').read()
+        target = {'config_digest': 'sha256:'+hashlib.sha256(raw).hexdigest(), 'platform': 'linux/arm64'}
+        benchmark.verify_image_archive(first, target)
+        with self.assertRaisesRegex(benchmark.CorpusError, 'platform mismatch'):
+            benchmark.verify_image_archive(first, {**target, 'platform': 'linux/amd64'})
+        with self.assertRaisesRegex(benchmark.CorpusError, 'config mismatch'):
+            benchmark.verify_image_archive(first, {**target, 'config_digest': 'sha256:'+'0'*64})
+
+    def test_report_keeps_failures_and_unrun_cases_visible(self):
+        rows = [{'id': 'failed', 'category': 'authored-contract', 'status': 'scan_error', 'scan': {'exit': 137}},
+                {'id': 'pending', 'category': 'observed-image', 'status': 'not_run'}]
+        benchmark.write_reports(self.root, {}, rows)
+        result = json.loads((self.root/'results.json').read_text())
+        self.assertEqual(result['states'], {'scan_error': 1, 'not_run': 1})
+        text = (self.root/'report.md').read_text()
+        self.assertIn('137', text)
+        self.assertIn('未採点', text)
+
+    def test_failed_case_does_not_stop_batch_or_return_success(self):
+        self.fixture()
+        corpus = benchmark.load_corpus(self.root)
+        second = {**corpus[0], 'descriptor': {**corpus[0]['descriptor'], 'id': 'second-record'}}
+        output = self.root.parent/(self.root.name+'-results')
+        self.addCleanup(lambda: benchmark.shutil.rmtree(output, ignore_errors=True))
+        argv = ['benchmark_corpus.py', '--corpus', str(self.root), '--output', str(output),
+                '--ravel-image', 'test:local', '--ravel-commit', 'a'*40]
+        def failed_then_passed(case, *_args):
+            checkpoint = json.loads((output/'results.json').read_text())
+            if case['descriptor']['id'] == 'test-record':
+                self.assertEqual(checkpoint['states'], {'running': 1, 'not_run': 1})
+                status = 'timeout'
+            else:
+                self.assertEqual(checkpoint['states'], {'timeout': 1, 'running': 1})
+                status = 'passed'
+            return {'id': case['descriptor']['id'], 'category': 'authored-contract', 'status': status}
+        with mock.patch('sys.argv', argv), \
+             mock.patch.object(benchmark, 'load_corpus', return_value=corpus+[second]), \
+             mock.patch.object(benchmark.subprocess, 'check_output', side_effect=[
+                 benchmark.CORPUS_COMMIT+'\n', '[{"Id":"sha256:test"}]', 'ravel test']), \
+             mock.patch.object(benchmark.subprocess, 'run', return_value=mock.Mock(returncode=0)), \
+             mock.patch.object(benchmark, 'run_case', side_effect=failed_then_passed) as scan, \
+             mock.patch('builtins.print'):
+            self.assertEqual(benchmark.main(), 1)
+        self.assertEqual(scan.call_count, 2)
+        self.assertEqual(json.loads((output/'results.json').read_text())['states'], {'timeout': 1, 'passed': 1})
+
+
+if __name__ == '__main__':
+    unittest.main()

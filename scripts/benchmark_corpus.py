@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Ravel-owned consumer for the pinned Pirikara/sbom-benchmark data contract."""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+from urllib.parse import unquote
+import uuid
+
+CORPUS_COMMIT = '2dbb31127e24751daa0f3580f1ffabfc7df23162'
+METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
+           'declared_distribution_urls', 'forbidden_packages'}
+FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
+            'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr'}
+INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
+             'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
+             'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
+             'r-installed-description'}
+MAX_JSON = 32 * 1024**2
+
+
+class CorpusError(ValueError):
+    pass
+
+
+def need(condition, message):
+    if not condition:
+        raise CorpusError(message)
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def read_json(path):
+    need(path.is_file() and path.stat().st_size <= MAX_JSON, 'missing or oversized JSON: '+str(path))
+    def unique(pairs):
+        obj = {}
+        for key, value in pairs:
+            need(key not in obj, 'duplicate JSON key: '+key)
+            obj[key] = value
+        return obj
+    return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
+def dump(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix+'.tmp')
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2)+'\n')
+    temp.replace(path)
+
+
+def safe_path(root, value):
+    need(isinstance(value, str) and value and '\\' not in value, 'invalid relative path')
+    p = PurePosixPath(value)
+    need(not p.is_absolute() and '..' not in p.parts and str(p) == value and value != '.', 'unsafe path: '+value)
+    path = root.joinpath(*p.parts)
+    need(path.resolve().is_relative_to(root.resolve()), 'path escapes corpus: '+value)
+    current = path
+    while current != root:
+        need(not current.is_symlink(), 'symlink in corpus path: '+value)
+        current = current.parent
+    return path
+
+
+def checked_file(home, ref):
+    need(isinstance(ref, dict) and re.fullmatch('[0-9a-f]{64}', ref.get('sha256', '')), 'missing file hash')
+    path = safe_path(home, ref.get('path'))
+    need(path.is_file() and digest(path) == ref['sha256'], 'file hash mismatch: '+str(path))
+    return path
+
+
+def load_corpus(root):
+    """Read data only; do not import corpus tools or execute oracle commands."""
+    catalog = read_json(root/'catalog.json')
+    need(catalog.get('schema_version') == 1 and isinstance(catalog.get('cases'), list), 'unsupported catalog')
+    need(0 < len(catalog['cases']) <= 2000, 'invalid case count')
+    cases, seen = [], set()
+    for entry in catalog['cases']:
+        cid = entry.get('id', '')
+        need(re.fullmatch('[a-z0-9]+(?:[.-][a-z0-9]+)*', cid) and cid not in seen, 'invalid/duplicate case id')
+        seen.add(cid)
+        need(entry.get('path') == 'cases/'+cid+'/case.json', 'case path/id mismatch')
+        path = checked_file(root, entry)
+        case = read_json(path)
+        need(case.get('schema_version') == 1 and case.get('id') == cid, 'case identity mismatch')
+        home = path.parent
+        expect_file = checked_file(home, case.get('expectations'))
+        expected = read_json(expect_file)
+        need(expected.get('schema_version') == 1 and expected.get('populations'), 'unsupported expectations')
+        registered = {path, expect_file}
+        evidence = {}
+        for ref in case.get('evidence', []):
+            ep = checked_file(home, ref)
+            need(ref['path'] not in evidence, 'duplicate evidence')
+            evidence[ref['path']] = ref
+            registered.add(ep)
+        target = case.get('target', {})
+        if target.get('kind') == 'files':
+            need(case.get('category') == 'authored-contract', 'files require an authored contract')
+            directory = safe_path(home, target.get('directory'))
+            need(directory.is_dir(), 'missing fixture input')
+            declared, size = set(), 0
+            for ref in target.get('files', []):
+                f = checked_file(home, ref)
+                need(f.is_relative_to(directory) and f not in declared, 'invalid fixture inventory')
+                need(f.stat().st_size <= 8192, 'fixture file exceeds 8 KiB')
+                size += f.stat().st_size
+                declared.add(f)
+            need(0 < len(declared) <= 16 and size <= 32768, 'fixture is not minimized')
+            need(not any(f.is_symlink() for f in directory.rglob('*')), 'symlink in fixture')
+            need(declared == {f for f in directory.rglob('*') if f.is_file()}, 'unregistered fixture input')
+            registered.update(declared)
+        elif target.get('kind') == 'oci-image':
+            need(case.get('category') == 'observed-image', 'image requires an observation')
+            need(re.fullmatch(r'[^\s@]+@sha256:[0-9a-f]{64}', target.get('reference', '')), 'mutable image reference')
+            need(target.get('platform') in {'linux/arm64', 'linux/amd64'}, 'unsupported image platform')
+            need(re.fullmatch('sha256:[0-9a-f]{64}', target.get('config_digest', '')), 'missing image config digest')
+            manifest = home/'evidence/image-manifest.json'
+            need(manifest in registered and 'sha256:'+digest(manifest) == target['reference'].rsplit('@', 1)[1], 'image manifest hash mismatch')
+            need(read_json(manifest).get('config', {}).get('digest') == target['config_digest'], 'image config identity mismatch')
+        else:
+            raise CorpusError('unsupported target kind')
+        need(not any(p.is_symlink() for p in home.rglob('*')), 'symlink in case')
+        need(registered == {p for p in home.rglob('*') if p.is_file()}, 'unregistered case file')
+        pop_ids = set()
+        for pop in expected['populations']:
+            need(pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
+            pop_ids.add(pop['id'])
+            need(pop.get('identity_fields') == ['name','version'] and pop.get('comparison') == 'distinct-coordinates', 'unsupported identity contract')
+            need(pop.get('evidence') and set(pop['evidence']) <= evidence.keys(), 'unregistered population evidence')
+            need(pop.get('packages'), 'empty expected population')
+            need(isinstance(pop.get('metrics'),list) and pop['metrics'] and all(isinstance(m,str) for m in pop['metrics']), 'undefined metric contract')
+            need(isinstance(pop.get('closed_world'),bool), 'undefined population boundary')
+            ids, coords = set(), set()
+            for p in pop['packages']:
+                need(isinstance(p.get('name'), str) and p['name'] and isinstance(p.get('id'), str), 'invalid package record')
+                need('version' in p and (isinstance(p.get('version'), str) and p['version'] or p.get('version') is None and p.get('version_status') == 'unknown'), 'undefined expected version')
+                coord = (p['name'], p['version'])
+                need(p['id'] not in ids and coord not in coords, 'duplicate expected identity')
+                ids.add(p['id']); coords.add(coord)
+            for edge in pop.get('dependencies', []):
+                need(edge.get('from') in ids and edge.get('to') in ids and edge.get('relationship') == 'depends_on', 'invalid expected edge')
+            need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
+        cases.append({'descriptor': case, 'expected': expected, 'home': home,
+                      'descriptor_sha256': digest(path), 'evidence': evidence})
+    return cases
+
+
+def normalize(name, version, family):
+    if family == 'pypi':
+        name = re.sub('[-_.]+', '-', name).lower()
+    elif family == 'nuget':
+        name = name.lower()
+    elif family == 'swift':
+        name = name.rstrip('/').rsplit('/', 1)[-1].removesuffix('.git').lower()
+    if family == 'composer' and version:
+        version = re.sub(r'^v(?=\d)', '', version)
+    return name, version if version else None
+
+
+def family_of(component):
+    purl = component.get('purl', '')
+    typ = purl.partition(':')[2].partition('/')[0] if purl.startswith('pkg:') else ''
+    if typ in FAMILIES:
+        return typ
+    if typ == 'cran':
+        return 'r'
+    for e in component.get('evidence', []):
+        collector = e.get('collector', '')
+        if collector == 'deno-lock':
+            if e.get('pointer', '').startswith('/jsr'):
+                return 'jsr'
+            if e.get('pointer', '').startswith('/npm'):
+                return 'npm'
+        for family, prefixes in [
+            ('npm', ('npm-', 'pnpm-', 'yarn-', 'bun-', 'node-package-')),
+            ('pypi', ('python-', 'pip-', 'pipenv-', 'poetry-', 'pdm-', 'uv-', 'pylock')),
+            ('golang', ('go-', 'gomod', 'gosum')), ('cargo', ('cargo-',)),
+            ('composer', ('composer-',)), ('gem', ('ruby-', 'bundler-', 'gemspec')),
+            ('nuget', ('nuget-',)), ('swift', ('swift-',)), ('maven', ('maven-', 'gradle-', 'java-archive')),
+            ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
+            ('conda', ('conda-',)),
+        ]:
+            if collector.startswith(prefixes):
+                return family
+    return None
+
+
+def coordinate(component, family):
+    name = component.get('name', '')
+    purl = component.get('purl', '')
+    if family == 'npm' and purl.startswith('pkg:npm/'):
+        name = purl[len('pkg:npm/'):].split('?', 1)[0].split('#', 1)[0]
+        if '@' in name[1:]:
+            name = name.rsplit('@', 1)[0]
+        name = unquote(name)
+    return normalize(name, component.get('version'), family)
+
+
+def evidence_paths(component):
+    return [e.get('inputPath', '').split('!/', 1)[-1] for e in component.get('evidence', [])]
+
+
+def in_population(component, pop, evidence):
+    """Use reported ecosystem, lifecycle and locations, never expected names."""
+    if family_of(component) != pop['ecosystem']:
+        return False
+    installed = any(e.get('collector') in INSTALLED for e in component.get('evidence', []))
+    if pop['lifecycle'] not in {'installed', 'installed-metadata'}:
+        return not installed
+    if not installed:
+        return False
+    methods = [evidence[path].get('method', {}) for path in pop['evidence']]
+    paths = ['/'+p.lstrip('/') for p in evidence_paths(component)]
+    for method in methods:
+        if not isinstance(method, dict):
+            continue
+        entry = method.get('entrypoint', '')
+        if pop['ecosystem'] == 'pypi' and entry.startswith('/opt/') and '/bin/' in entry:
+            prefix = entry.split('/bin/', 1)[0]+'/'
+            return any(p.startswith(prefix) for p in paths)
+        if pop['ecosystem'] == 'pypi' and entry.startswith('/usr/bin/'):
+            return any(p.startswith(('/usr/lib/', '/usr/local/lib/')) for p in paths)
+        if pop['ecosystem'] == 'npm' and '--global' in method.get('arguments', []):
+            return any(p.startswith('/usr/local/lib/node_modules/') for p in paths)
+    return True
+
+
+def sorted_values(values):
+    return sorted(values, key=lambda v: json.dumps(v, ensure_ascii=False))
+
+
+def score_document(doc, case):
+    need(isinstance(doc, dict) and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list), 'not a native Ravel document')
+    need(doc.get('schemaVersion') == '0.1', 'unsupported native Ravel schema version')
+    results = []
+    for pop in case['expected']['populations']:
+        unsupported = sorted(set(pop.get('metrics', []))-METRICS)
+        if pop.get('ecosystem') not in FAMILIES:
+            unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
+        if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project'}:
+            unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
+        if unsupported:
+            results.append({'id': pop['id'], 'status': 'unsupported', 'unsupported': unsupported})
+            continue
+        family = pop['ecosystem']
+        packages = [p for p in doc['components'] if p.get('kind') == 'package']
+        selected = [p for p in packages if in_population(p, pop, case['evidence'])]
+        if pop['lifecycle'] == 'declared-project':
+            root = doc.get('root')
+            if root and root.get('evidence', {}).get('method') != 'scope-label':
+                selected.append({'id': '@document-root', 'name': root['name'], 'version': root.get('version')})
+        pairs = {p['id']: coordinate(p, family) for p in selected}
+        actual = set(pairs.values())
+        gold_by_id = {p['id']: normalize(p['name'], p['version'], family) for p in pop['packages']}
+        gold = set(gold_by_id.values())
+        missing, extra = gold-actual, actual-gold
+        metrics, passed = {}, True
+        if 'coordinate_recall' in pop['metrics']:
+            metrics['coordinate_recall'] = {'matched': len(gold & actual), 'expected': len(gold),
+                'value': len(gold & actual)/len(gold), 'missing': sorted_values(missing)}
+            passed &= not missing
+        if 'coordinate_precision' in pop['metrics']:
+            metrics['coordinate_precision'] = {'matched': len(gold & actual), 'emitted': len(actual),
+                'value': len(gold & actual)/len(actual) if actual else None, 'extra': sorted_values(extra)}
+            passed &= bool(actual) and not extra
+        if 'dependency_edges' in pop['metrics']:
+            want = {(gold_by_id[e['from']], gold_by_id[e['to']]) for e in pop.get('dependencies', [])}
+            got = {(pairs[e['from']], pairs[e['to']]) for e in doc['edges']
+                   if e.get('kind') == 'depends_on' and e.get('from') in pairs and e.get('to') in pairs}
+            metrics['dependency_edges'] = {'expected': len(want), 'matched': len(want & got),
+                'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
+        if 'declared_distribution_urls' in pop['metrics']:
+            want = {(gold_by_id[p['id']], p['declared_distribution_url']) for p in pop['packages']}
+            got = {(pairs[o['occurrence']], o.get('safeUrl', '')) for o in doc.get('origins', [])
+                   if o.get('occurrence') in pairs and o.get('kind') == 'download_url' and o.get('status') == 'declared'}
+            metrics['declared_distribution_urls'] = {'expected': len(want), 'matched': len(want & got),
+                'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
+        if 'forbidden_packages' in pop['metrics']:
+            forbidden = {normalize(p['name'], p['version'], family) for p in pop.get('forbidden_packages', [])}
+            found = actual & forbidden
+            metrics['forbidden_packages'] = {'checked': len(forbidden), 'found': sorted_values(found)}
+            passed &= not found
+        unclassified = [{'name': p.get('name'), 'version': p.get('version'), 'id': p.get('id')}
+                        for p in packages if family_of(p) is None]
+        if pop.get('closed_world') and unclassified:
+            passed = False
+        results.append({'id': pop['id'], 'ecosystem': family, 'lifecycle': pop['lifecycle'],
+            'status': 'passed' if passed else 'mismatch', 'closed_world': pop['closed_world'],
+            'metrics': metrics, 'unreviewed_extra': sorted_values(extra) if not pop['closed_world'] else [],
+            'unclassified_components': unclassified, 'coverage': pop['coverage']})
+    return results
+
+
+def tar_bytes(archive, name, data):
+    info = tarfile.TarInfo(name)
+    info.size, info.mode, info.mtime = len(data), 0o644, 0
+    archive.addfile(info, io.BytesIO(data))
+
+
+def rootfs_archive(source, destination, platform='linux/arm64'):
+    """Wrap authored metadata without building or executing a target image."""
+    layer = destination.with_suffix('.layer.tar')
+    with tarfile.open(layer, 'w', format=tarfile.USTAR_FORMAT) as archive:
+        for path in sorted(source.rglob('*')):
+            need(not path.is_symlink(), 'symlink in materialized fixture')
+            if path.is_file():
+                tar_bytes(archive, str(path.relative_to(source)), path.read_bytes())
+    config = {'architecture': platform.split('/')[1], 'os': 'linux', 'config': {},
+              'rootfs': {'type': 'layers', 'diff_ids': ['sha256:'+digest(layer)]}}
+    config_bytes = json.dumps(config, sort_keys=True).encode()
+    manifest = [{'Config': 'config.json', 'RepoTags': [], 'Layers': ['layer.tar']}]
+    with tarfile.open(destination, 'w', format=tarfile.USTAR_FORMAT) as archive:
+        tar_bytes(archive, 'config.json', config_bytes)
+        tar_bytes(archive, 'manifest.json', json.dumps(manifest).encode())
+        tar_bytes(archive, 'layer.tar', layer.read_bytes())
+    layer.unlink()
+
+
+def verify_image_archive(path, target):
+    """Verify the exported config, not Docker's version-dependent local ID."""
+    with tarfile.open(path, 'r:') as archive:
+        manifest_file = archive.extractfile('manifest.json')
+        need(manifest_file is not None, 'Docker archive has no manifest')
+        manifest = json.loads(manifest_file.read(1024**2))
+        need(len(manifest) == 1, 'Docker archive does not select one image')
+        config_name = manifest[0]['Config']
+        need(archive.getmember(config_name).size <= 1024**2, 'oversized image config')
+        raw = archive.extractfile(config_name).read()
+        need('sha256:'+hashlib.sha256(raw).hexdigest() == target['config_digest'], 'exported image config mismatch')
+        config = json.loads(raw)
+        need(config.get('os')+'/'+config.get('architecture') == target['platform'], 'exported image platform mismatch')
+
+
+def command(argv, stdout, stderr, timeout, container=None):
+    start = time.monotonic()
+    with stdout.open('wb') as out, stderr.open('wb') as err:
+        try:
+            code = subprocess.run(argv, stdout=out, stderr=err, timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            if container:
+                subprocess.run(['docker', 'rm', '-f', container], capture_output=True, timeout=30)
+            code = 124
+    return {'exit': code, 'seconds': round(time.monotonic()-start, 3), 'argv': argv,
+            'stdout_sha256': digest(stdout), 'stderr_sha256': digest(stderr)}
+
+
+def run_case(case, image, home, timeout, image_policy):
+    descriptor = case['descriptor']
+    target = descriptor['target']
+    row = {'id': descriptor['id'], 'category': descriptor['category'], 'status': 'running',
+           'descriptor_sha256': case['descriptor_sha256'], 'target': target, 'populations': []}
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='ravel-benchmark-input-') as temp:
+        temp = Path(temp)
+        try:
+            if target['kind'] == 'oci-image':
+                reference = target['reference']
+                if image_policy == 'pull':
+                    pull = command(['docker', 'pull', '--platform', target['platform'], reference],
+                                   home/'pull.txt', home/'pull.log', 600)
+                    row['pull'] = pull
+                    if pull['exit']:
+                        row['status'] = 'preparation_error'
+                        return row
+                archive = temp/'image.tar'
+                exported = command(['docker', 'image', 'save', '--output', str(archive), reference],
+                                   home/'save.txt', home/'save.log', 600)
+                row['export'] = exported
+                if exported['exit']:
+                    row['status'] = 'preparation_error'
+                    return row
+                verify_image_archive(archive, target)
+                platform = target['platform']
+                materialized, is_archive = archive, True
+            else:
+                source = safe_path(case['home'], target['directory'])
+                copied = temp/'input'
+                shutil.copytree(source, copied)
+                for ref in target['files']:
+                    original = safe_path(case['home'], ref['path'])
+                    need(digest(copied/original.relative_to(source)) == ref['sha256'], 'materialized input changed')
+                if target.get('layout') == 'rootfs':
+                    materialized = temp/'image.tar'
+                    platform = 'linux/arm64'
+                    rootfs_archive(copied, materialized, platform)
+                    is_archive = True
+                else:
+                    materialized, is_archive, platform = copied, False, None
+            if is_archive:
+                row['materialization'] = {'kind': 'docker-archive', 'platform': platform,
+                    'sha256': digest(materialized), 'bytes': materialized.stat().st_size,
+                    'authored_rootfs': target['kind'] == 'files'}
+            else:
+                row['materialization'] = {'kind': 'directory', 'layout': target.get('layout', 'project')}
+        except (CorpusError, OSError, subprocess.SubprocessError, tarfile.TarError, ValueError) as error:
+            row.update(status='preparation_error', error=str(error))
+            return row
+        scratch = temp/'scratch'
+        scratch.mkdir()
+        cname = 'ravel-benchmark-'+uuid.uuid4().hex
+        mount_target = '/input/image.tar' if is_archive else '/input'
+        argv = ['docker', 'run', '--rm', '--name', cname, '--network', 'none', '--read-only',
+                '--memory', '1g', '--memory-swap', '1g', '--cpus', '2', '--pids-limit', '256',
+                '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'GOMEMLIMIT=256MiB', '-e', 'GOMAXPROCS=2',
+                '-v', str(materialized)+':'+mount_target+':ro', '-v', str(scratch)+':/tmp:rw',
+                image, 'scan', mount_target, '--format', 'ravel-json']
+        if is_archive:
+            argv += ['--manager', 'oci', '--platform', platform, '--no-cache']
+        else:
+            argv += ['--all', '--recursive', '--include-test-and-vendor', '--include-archives', '--include-binaries']
+        scanned = command(argv, home/'ravel.json', home/'scan.log', timeout, container=cname)
+        row['scan'] = scanned
+        if scanned['exit']:
+            row['status'] = 'timeout' if scanned['exit'] == 124 else 'scan_error'
+            return row
+        try:
+            doc = read_json(home/'ravel.json')
+            row['populations'] = score_document(doc, case)
+            row['ravel_version'] = doc.get('metadata', {}).get('tool', {}).get('version')
+            row['output_components'] = len(doc['components'])
+            row['coverage'] = doc.get('coverage')
+            states = {p['status'] for p in row['populations']}
+            row['status'] = 'passed' if states == {'passed'} else 'unsupported' if 'unsupported' in states else 'mismatch'
+        except (CorpusError, KeyError, TypeError, ValueError) as error:
+            row.update(status='adapter_error', error=str(error))
+    return row
+
+
+def cell(value):
+    return str(value).replace('|', '\\|').replace('\n', ' ').replace('`', "'")
+
+
+def write_reports(output, metadata, rows, setup_error=None):
+    counts = dict(Counter(r['status'] for r in rows))
+    result = {'metadata': metadata, 'states': counts, 'cases': rows}
+    if setup_error:
+        result['setup_error'] = setup_error
+    dump(output/'results.json', result)
+    lines = ['# Ravel SBOMベンチマーク', '',
+             '- Corpus: `Pirikara/sbom-benchmark@'+cell(metadata.get('corpus_commit', 'unknown'))+'`',
+             '- Ravel source: `'+cell(metadata.get('ravel_commit', 'unknown'))+'`',
+             '- 実行するのはRavelのみ。対象のプログラム・oracleコマンド・corpus内のコードは実行しません。',
+             '- 走査上限: 2 CPU・RAM/swap合計1GiB。これはピークメモリの実測値ではありません。',
+             '- 判定は各populationの名前・版、指定されたedge／URL／negative assertionに限定します。',
+             '- 実イメージの既知母集団と自作fixtureを区別し、総合精度には換算しません。', '',
+             '状態: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
+    if setup_error:
+        lines += ['セットアップ失敗: '+cell(setup_error), '']
+    lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',
+              '| --- | --- | --- | ---: | ---: |']
+    for row in rows:
+        recall = [p.get('metrics', {}).get('coordinate_recall') for p in row.get('populations', [])]
+        recall = [r for r in recall if r]
+        matching = str(sum(r['matched'] for r in recall))+' / '+str(sum(r['expected'] for r in recall)) if recall else '未採点'
+        lines.append('| '+' | '.join(map(cell, [row['id'], row['category'], row['status'], matching,
+                     row.get('scan', {}).get('seconds', '-')]))+' |')
+    for row in rows:
+        if row['status'] == 'passed':
+            continue
+        lines += ['', '## '+cell(row['id']), '']
+        if row.get('error'):
+            lines.append(cell(row['error']))
+        issues = (row.get('coverage') or {}).get('issues', [])
+        if issues:
+            lines.append('- Ravel coverage issue: '+cell(sorted({issue['code'] for issue in issues})))
+        for pop in row.get('populations', []):
+            if pop['status'] == 'passed':
+                continue
+            lines.append('- '+cell(pop['id'])+': '+cell(pop['status']))
+            if pop.get('unsupported'):
+                lines.append('  - 未対応: '+cell(pop['unsupported']))
+            if pop.get('unclassified_components'):
+                lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
+            for metric, detail in pop.get('metrics', {}).items():
+                for key in ['missing', 'extra', 'found']:
+                    if detail.get(key):
+                        lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
+        if row.get('scan', {}).get('exit'):
+            lines.append('- 走査の終了コード: '+str(row['scan']['exit'])+'。詳細はケースのscan.logを参照。')
+    lines += ['', '未実行・未対応・準備失敗・走査失敗・差分を合格へ読み替えません。',
+              '入力アーカイブは一時領域から削除し、SBOM・ログ・実行条件・このレポートをArtifactに残します。']
+    (output/'report.md').write_text('\n'.join(lines)+'\n')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--corpus', required=True, type=Path)
+    parser.add_argument('--corpus-commit', default=CORPUS_COMMIT)
+    parser.add_argument('--ravel-image', required=True)
+    parser.add_argument('--ravel-commit', required=True)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--suite', choices=['all', 'contracts', 'images'], default='all')
+    parser.add_argument('--case', dest='case_id', default='')
+    parser.add_argument('--timeout-seconds', type=int, default=300)
+    parser.add_argument('--image-policy', choices=['pull','cached'], default='pull',
+                        help='cached is for explicit local replay; CI always pulls the recorded digest')
+    args = parser.parse_args()
+    corpus, output = args.corpus.resolve(), args.output.resolve()
+    if output.is_relative_to(corpus) or corpus.is_relative_to(output):
+        parser.error('output and corpus must not contain each other')
+    if not 1 <= args.timeout_seconds <= 1800:
+        parser.error('timeout must be between 1 and 1800 seconds')
+    output.mkdir(parents=True, exist_ok=False)
+    metadata = {'corpus_repository': 'Pirikara/sbom-benchmark', 'corpus_commit': args.corpus_commit,
+                'ravel_commit': args.ravel_commit, 'ravel_image': args.ravel_image,
+                'suite': args.suite, 'case_filter': args.case_id, 'scan_timeout_seconds': args.timeout_seconds,
+                'image_policy': args.image_policy, 'scanner_resources': {'cpus': 2, 'memory_swap_bytes': 1024**3,
+                'GOMEMLIMIT': '256MiB', 'network': 'none'}, 'consumer_revision': os.environ.get('GITHUB_SHA')}
+    rows = []
+    try:
+        need(re.fullmatch('[0-9a-f]{40}', args.corpus_commit), 'corpus commit must be a full immutable SHA')
+        need(re.fullmatch('[0-9a-f]{40}', args.ravel_commit), 'Ravel source commit must be a full SHA')
+        actual_commit = subprocess.check_output(['git','-C',str(corpus),'rev-parse','HEAD'], text=True, timeout=30).strip()
+        need(actual_commit == args.corpus_commit, 'corpus checkout is not at the requested commit')
+        need(subprocess.run(['git', '-C', str(corpus), 'diff', '--quiet', 'HEAD', '--'],
+                            timeout=30).returncode == 0, 'corpus has modified tracked files')
+        metadata['catalog_sha256'] = digest(corpus/'catalog.json')
+        cases = load_corpus(corpus)
+        selected = [c for c in cases if (not args.case_id or c['descriptor']['id'] == args.case_id)
+                    and (args.suite == 'all' or (c['descriptor']['category'] == 'observed-image') == (args.suite == 'images'))]
+        need(selected, 'no cases selected')
+        inspect = subprocess.check_output(['docker','image','inspect',args.ravel_image], text=True, timeout=30)
+        metadata['ravel_image_id'] = json.loads(inspect)[0]['Id']
+        metadata['ravel_version'] = subprocess.check_output(['docker','run','--rm','--network','none','--read-only',
+            '--memory','256m','--memory-swap','256m','--cpus','2',args.ravel_image,'version'], text=True, timeout=30).strip()
+        rows = [{'id': c['descriptor']['id'], 'category': c['descriptor']['category'], 'status': 'not_run'} for c in selected]
+        write_reports(output, metadata, rows)
+        for index, case in enumerate(selected):
+            rows[index]['status'] = 'running'
+            write_reports(output, metadata, rows)
+            try:
+                rows[index] = run_case(case, args.ravel_image, output/case['descriptor']['id'], args.timeout_seconds, args.image_policy)
+            except Exception as error:
+                rows[index].update(status='runner_error', error=type(error).__name__+': '+str(error))
+            write_reports(output, metadata, rows)
+            print(rows[index]['id']+': '+rows[index]['status'], flush=True)
+        return 0 if all(r['status'] == 'passed' for r in rows) else 1
+    except Exception as error:
+        message = type(error).__name__+': '+str(error)
+        write_reports(output, metadata, rows, setup_error=message)
+        print(message, flush=True)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
