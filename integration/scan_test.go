@@ -159,6 +159,7 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 		{"requirements-shared-includes", "requirements", 4, 4, "partial", "partial", []string{"shared-base", "test-tool", "docs-tool", "app-helper"}, "", ""},
 		{"requirements-conditional", "requirements", 2, 2, "partial", "partial", []string{"widget", "helper"}, "", ""},
 		{"requirements-url", "requirements", 1, 1, "partial", "complete_for_scope", []string{"direct-lib"}, "", "hidden"},
+		{"requirements-origin-delimiters", "requirements", 3, 3, "partial", "complete_for_scope", []string{"example-vcs", "example-encoded", "example-archive"}, "", ""},
 		{"requirements-constraint", "requirements", 1, 1, "partial", "partial", []string{"widget"}, "", ""},
 		{"requirements-multihash", "requirements", 1, 1, "partial", "partial", []string{"multi"}, "", ""},
 		{"nuget-assets-v3", "nuget", 2, 2, "complete_for_scope", "partial", []string{"Example.Core", "Example.Abstractions"}, "", ""},

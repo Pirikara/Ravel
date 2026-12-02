@@ -13,12 +13,12 @@ import subprocess
 import tarfile
 import tempfile
 import time
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '15c92b6a33bce77f84fd9307e60ea0fcbd1298b2'
+CORPUS_COMMIT = '5fa90482fd620048257941b00c1f2b248cff21f3'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
-           'declared_distribution_urls', 'forbidden_packages'}
+           'declared_distribution_urls', 'declared_origins', 'forbidden_packages'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
@@ -71,6 +71,30 @@ def safe_path(root, value):
         need(not current.is_symlink(), 'symlink in corpus path: '+value)
         current = current.parent
     return path
+
+
+def expected_origin_key(origin):
+    need(isinstance(origin, dict) and set(origin) <= {'kind','url','revision','subdirectory'}, 'invalid expected origin')
+    need(origin.get('kind') in {'declared_registry','download_url','vcs'}, 'invalid expected origin kind')
+    raw = origin.get('url')
+    need(isinstance(raw, str) and raw and not re.search(r'\s', raw), 'invalid expected origin URL')
+    try:
+        parsed = urlsplit(raw)
+    except ValueError as error:
+        raise CorpusError('invalid expected origin URL') from error
+    need(parsed.scheme in {'http','https','git','ssh'} and parsed.hostname and parsed.username is None
+         and parsed.password is None and not parsed.query and not parsed.fragment, 'expected origin must be a clean locator')
+    need(origin['kind'] == 'vcs' or parsed.scheme in {'http','https'}, 'invalid distribution origin scheme')
+    for field in ['revision','subdirectory']:
+        if field in origin:
+            need(origin['kind'] == 'vcs' and isinstance(origin[field],str) and origin[field], 'invalid expected VCS field')
+    revision, subdir = origin.get('revision',''), origin.get('subdirectory','')
+    need(not revision or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,127}', revision) and '..' not in revision, 'invalid expected revision')
+    if subdir:
+        path = PurePosixPath(subdir)
+        need(not path.is_absolute() and '..' not in path.parts and str(path) == subdir and subdir != '.'
+             and not re.search(r'[\\\x00\r\n]', subdir), 'invalid expected subdirectory')
+    return origin['kind'], raw, revision, subdir
 
 
 def checked_file(home, ref):
@@ -150,6 +174,10 @@ def load_corpus(root):
                 coord = (p['name'], p['version'])
                 need(p['id'] not in ids and coord not in coords, 'duplicate expected identity')
                 ids.add(p['id']); coords.add(coord)
+                if 'declared_origins' in pop['metrics']:
+                    need(isinstance(p.get('declared_origins'), list) and len(p['declared_origins']) <= 32, 'undefined expected origins')
+                    origins = [expected_origin_key(o) for o in p['declared_origins']]
+                    need(len(origins) == len(set(origins)), 'duplicate expected origin')
             for edge in pop.get('dependencies', []):
                 need(edge.get('from') in ids and edge.get('to') in ids and edge.get('relationship') == 'depends_on', 'invalid expected edge')
             need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
@@ -288,6 +316,16 @@ def score_document(doc, case):
             got = {(pairs[o['occurrence']], o.get('safeUrl', '')) for o in doc.get('origins', [])
                    if o.get('occurrence') in pairs and o.get('kind') == 'download_url' and o.get('status') == 'declared'}
             metrics['declared_distribution_urls'] = {'expected': len(want), 'matched': len(want & got),
+                'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
+        if 'declared_origins' in pop['metrics']:
+            want = {(gold_by_id[p['id']], *expected_origin_key(o))
+                    for p in pop['packages'] for o in p['declared_origins']}
+            got = {(pairs[o['occurrence']], o['kind'], o.get('safeUrl',''), o.get('revision',''),
+                    o.get('target','').removeprefix('subdirectory=') if o.get('target','').startswith('subdirectory=') else '')
+                   for o in doc.get('origins', []) if o.get('occurrence') in pairs
+                   and o.get('status') == 'declared' and o.get('kind') in {'declared_registry','download_url','vcs'}}
+            metrics['declared_origins'] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
             passed &= got == want
         if 'forbidden_packages' in pop['metrics']:

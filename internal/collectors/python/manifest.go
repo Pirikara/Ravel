@@ -3,7 +3,6 @@ package python
 import (
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"slices"
 	"sort"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
-	"github.com/Pirikara/Ravel/internal/safeurl"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -100,19 +98,12 @@ func CollectProject(file, project string) (model.Document, error) {
 			issue("missing_source", requirement.name)
 			return
 		}
-		kind, raw, revision := "download_url", source, ""
-		if strings.HasPrefix(raw, "git+") {
-			kind = "vcs"
-			raw = strings.TrimPrefix(raw, "git+")
-			if parsed, err := url.Parse(raw); err == nil {
-				if i := strings.LastIndex(parsed.Path, "@"); i >= 0 {
-					revision, parsed.Path = parsed.Path[i+1:], parsed.Path[:i]
-					parsed.RawPath = ""
-					raw = parsed.String()
-				}
-			}
+		if origin, ok := directRequirementOrigin(source); ok {
+			origin.Occurrence, origin.Evidence = ref, ev
+			doc.Origins = append(doc.Origins, origin)
+		} else {
+			issue("unsafe_or_invalid_source", requirement.name)
 		}
-		addOrigin(&doc, ref, kind, safeurl.Clean(raw), revision, ev, requirement.name, true)
 	}
 	pointerKey := func(value string) string {
 		return strings.NewReplacer("~", "~0", "/", "~1").Replace(value)
@@ -241,16 +232,12 @@ func parseProjectRequirement(text string) (installedRequirement, string, bool) {
 	source := strings.TrimSpace(after)
 	// URL requirements delimit a marker with whitespace followed by ';'. A
 	// semicolon inside a URL path is part of the locator, not a marker.
-	for i := 1; i < len(source); i++ {
-		if source[i] == ';' && (source[i-1] == ' ' || source[i-1] == '\t') {
-			parsed, valid := parseInstalledRequirement(requirement.name + ";" + source[i+1:])
-			if !valid {
-				return installedRequirement{}, "", false
-			}
-			requirement.marker = parsed.marker
-			source = strings.TrimSpace(source[:i])
-			break
+	if body, marker := requirementMarker(source, true); body != source {
+		parsed, valid := parseInstalledRequirement(requirement.name + ";" + marker)
+		if !valid {
+			return installedRequirement{}, "", false
 		}
+		requirement.marker, source = parsed.marker, body
 	}
 	if source == "" || strings.ContainsAny(source, " \t\r\n") {
 		return installedRequirement{}, "", false

@@ -89,7 +89,11 @@ Poetry-only manifests are outside this collector's automatic discovery.
 Requirements entrypoints include `requirements*.txt` and `*-requirements.txt`.
 `--all` reads each matching file in a scanned directory; a single file can also be
 specified directly. An unreferenced `constraints.txt` does not introduce packages.
-A bare artifact URL without an explicit distribution name remains unresolved.
+A bare artifact URL without an explicit distribution name remains unresolved. Named Git requirements in both requirements files and PEP 621 manifests retain
+repository URLs, declared refs, and source subdirectories separately. Percent-encoded
+`@` characters remain repository-path data; semicolons inside archive URLs remain
+part of the URL. Ref names are not resolved and do not establish a distribution
+version or immutable commit.
 
 ## Recorded distribution information
 

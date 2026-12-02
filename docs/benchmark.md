@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`15c92b6a33bce77f84fd9307e60ea0fcbd1298b2`: **45 authored metadata contracts
-and 7 observed container images**, with 59 separately scoped populations.
+`5fa90482fd620048257941b00c1f2b248cff21f3`: **51 authored metadata contracts
+and 7 observed container images**, with 65 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -91,7 +91,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/15c92b6a33bce77f84fd9307e60ea0fcbd1298b2/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/5fa90482fd620048257941b00c1f2b248cff21f3/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -99,6 +99,14 @@ declared document root. Installed populations require installed-metadata
 collectors. Python system and virtual-environment scopes use the recorded oracle
 executable and evidence paths; npm global scopes use `/usr/local/lib/node_modules`.
 Selection never filters packages by the expected names.
+
+Where a population requests `declared_origins`, the adapter compares explicit
+registry URLs, archive URLs, Git refs, and source subdirectories separately from
+package versions. Inferred defaults and development/homepage URLs do not satisfy
+these assertions. Extra explicit origins fail as well as missing ones. The metric
+checks recorded metadata; it does not authenticate downloaded bytes or an actual
+installation origin. Consumers without this optional metric must report it as
+unsupported.
 
 The documented PyPI, NuGet, SwiftPM, Composer, and serialization normalization
 rules apply. A missing version maps to unknown, while the literal `UNKNOWN`
