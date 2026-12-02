@@ -84,14 +84,15 @@ func collectResolved(file, project string, fetch remoteFetcher) (model.Document,
 	for _, edge := range doc.Edges {
 		edges[edge.From+"\x00"+edge.To] = true
 	}
-	lockEvidence := common.Evidence(file, "deno-lock", "/specifiers", data)
+	lockSource := common.NewEvidenceSource(file, "deno-lock", data)
+	lockEvidence := lockSource.At("/specifiers")
 	var visitLockedPackage func(string)
 	visitLockedPackage = func(key string) {
 		entry, ok := items[key]
 		if !ok || present[entry.ref] {
 			return
 		}
-		addLockedPackage(&doc, file, data, lock, key, entry)
+		addLockedPackage(&doc, lock, key, entry, lockSource)
 		present[entry.ref] = true
 		for _, dep := range entry.deps {
 			childKey := resolveLockedSpec(dep, lock, items, byName)
