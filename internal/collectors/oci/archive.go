@@ -97,71 +97,42 @@ func collectPlainArchive(archive, project, platform string) (model.Document, err
 		return model.Document{}, err
 	}
 	defer file.Close()
+	docker, _, err := walkPlainArchive(file, nil)
+	if err != nil {
+		return model.Document{}, err
+	}
+	if docker {
+		return collectLegacyDockerArchive(archive, project, platform)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return model.Document{}, err
+	}
 	temp, err := os.MkdirTemp("", "ravel-oci-layout-")
 	if err != nil {
 		return model.Document{}, err
 	}
 	defer os.RemoveAll(temp)
-	reader := tar.NewReader(file)
-	seen := map[string]bool{}
-	dockerManifestPresent := false
-	var extracted int64
-	for entries := 0; ; entries++ {
-		if entries >= maxArchiveEntries {
-			return model.Document{}, errors.New("OCI archive has too many entries")
-		}
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return model.Document{}, err
-		}
-		name, err := cleanTarPath(header.Name)
-		if err != nil {
-			return model.Document{}, err
-		}
-		if header.Typeflag == tar.TypeDir {
-			continue
-		}
-		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
-			return model.Document{}, fmt.Errorf("unsupported OCI archive entry: %s", name)
-		}
-		if name == "manifest.json" {
-			dockerManifestPresent = true
-			continue // A Docker save manifest names the blobs actually stored in the archive.
-		}
-		if name != "oci-layout" && name != "index.json" && !archiveBlobName.MatchString(name) {
-			continue // optional layout files are not needed for this scan
-		}
-		if seen[name] {
-			return model.Document{}, fmt.Errorf("duplicate OCI archive entry: %s", name)
-		}
-		seen[name] = true
-		limit := int64(maxLayerBytes)
-		if name == "oci-layout" || name == "index.json" {
-			limit = maxMetadataBytes
-		}
-		if header.Size < 0 || header.Size > limit || extracted > maxExtractedBytes-header.Size {
-			return model.Document{}, errors.New("OCI archive extraction limit exceeded")
-		}
-		extracted += header.Size
+	dockerManifestPresent, seen, err := walkPlainArchive(file, func(name string, reader io.Reader, size int64) error {
 		path := filepath.Join(temp, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return model.Document{}, err
+			return err
 		}
 		target, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			return model.Document{}, err
+			return err
 		}
-		_, copyErr := io.CopyN(target, reader, header.Size)
+		_, copyErr := io.CopyN(target, reader, size)
 		closeErr := target.Close()
 		if copyErr != nil {
-			return model.Document{}, copyErr
+			return copyErr
 		}
 		if closeErr != nil {
-			return model.Document{}, closeErr
+			return closeErr
 		}
+		return nil
+	})
+	if err != nil {
+		return model.Document{}, err
 	}
 	if dockerManifestPresent {
 		return collectLegacyDockerArchive(archive, project, platform)
@@ -179,4 +150,61 @@ func collectPlainArchive(archive, project, platform string) (model.Document, err
 	doc.Source = archive
 	doc.Sources = []string{archive}
 	return doc, nil
+}
+
+// walkPlainArchive validates headers and optionally consumes referenced layout data.
+// A metadata-only pass chooses the Docker path before allocating an OCI staging
+// directory, so hybrid docker-save archives are not extracted twice.
+func walkPlainArchive(file io.Reader, consume func(string, io.Reader, int64) error) (bool, map[string]bool, error) {
+	reader := tar.NewReader(file)
+	seen := map[string]bool{}
+	dockerManifestPresent := false
+	var extracted int64
+	for entries := 0; ; entries++ {
+		if entries >= maxArchiveEntries {
+			return false, nil, errors.New("OCI archive has too many entries")
+		}
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return false, nil, err
+		}
+		name, err := cleanTarPath(header.Name)
+		if err != nil {
+			return false, nil, err
+		}
+		if header.Typeflag == tar.TypeDir {
+			continue
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+			return false, nil, fmt.Errorf("unsupported OCI archive entry: %s", name)
+		}
+		if name == "manifest.json" {
+			dockerManifestPresent = true
+			continue // A Docker save manifest names the blobs actually stored in the archive.
+		}
+		if name != "oci-layout" && name != "index.json" && !archiveBlobName.MatchString(name) {
+			continue // optional layout files are not needed for this scan
+		}
+		if seen[name] {
+			return false, nil, fmt.Errorf("duplicate OCI archive entry: %s", name)
+		}
+		seen[name] = true
+		limit := int64(maxLayerBytes)
+		if name == "oci-layout" || name == "index.json" {
+			limit = maxMetadataBytes
+		}
+		if header.Size < 0 || header.Size > limit || extracted > maxExtractedBytes-header.Size {
+			return false, nil, errors.New("OCI archive extraction limit exceeded")
+		}
+		extracted += header.Size
+		if consume != nil {
+			if err := consume(name, reader, header.Size); err != nil {
+				return false, nil, err
+			}
+		}
+	}
+	return dockerManifestPresent, seen, nil
 }
