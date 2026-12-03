@@ -35,7 +35,6 @@ jobs:
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
       GOMAXPROCS: '2'
       GOMEMLIMIT: 512MiB
-      TMPDIR: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -79,6 +78,7 @@ jobs:
       - name: Run and score the selected cases
         timeout-minutes: 35
         run: |
+          export TMPDIR="$RUNNER_TEMP"
           df -hT /tmp "$TMPDIR"
           python3 scripts/benchmark_corpus.py \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
