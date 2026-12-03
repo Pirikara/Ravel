@@ -16,7 +16,7 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = 'cdd279f588041a91f1694e3122b76dbdf052e60e'
+CORPUS_COMMIT = '30fdb62dcdc8b90b037ecfa3a2106a93ed929c23'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'forbidden_packages'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
