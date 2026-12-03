@@ -1,0 +1,673 @@
+{
+  "schema_version": 1,
+  "source_document": "docs/supported-inputs.md",
+  "source_sha256": "77add61a161afcd27850d93d9203018d2cd2da50afd02d45d192dc4ea54bd686",
+  "corpus_repository": "Pirikara/sbom-benchmark",
+  "corpus_commit": "cdd279f588041a91f1694e3122b76dbdf052e60e",
+  "review_status": "incomplete",
+  "internal_tests": "not audited in this shared-corpus assessment",
+  "notes": [
+    "A missing shared contract is not evidence that Ravel lacks support or internal tests.",
+    "Represented rows remain partial; no row certifies release readiness.",
+    "All current shared metrics omit full PURLs, directness, conditions, licenses, hashes and standard-export equivalence."
+  ],
+  "additional_claims": [
+    {
+      "claim": "Repository runtime requirement declarations",
+      "assessment": "No shared runtime-requirement oracle; runtime components are outside existing external package populations."
+    },
+    {
+      "claim": "Git acquisition, submodules, LFS and checkout provenance",
+      "assessment": "Fixture directories are copied outside Git; acquisition/provenance modes are not evaluated by those scans."
+    },
+    {
+      "claim": "Installed/source correlation and standard source serialization",
+      "assessment": "No joint correlation or standard-export oracle in the shared metrics."
+    },
+    {
+      "claim": "CLI discovery, execution/network opt-ins and completeness signals",
+      "assessment": "The workflow selects fixed flags. It does not validate the complete CLI mode/discovery/error matrix."
+    }
+  ],
+  "capability_findings": [
+    {
+      "input": "Go module-to-module graph",
+      "status": "explicitly unavailable in current Go resolver output",
+      "evidence": "internal/collectors/gomod/resolved.go",
+      "marker": "transitive_graph_unavailable",
+      "implication": "This is distinct from unasserted go.mod direct/indirect annotations and from the module inventory verified by go list."
+    }
+  ],
+  "rows": [
+    {
+      "section": "formats",
+      "label": "Ruby",
+      "declared_input": "`Gemfile.lock`, `Gemfile.<variant>.lock`, source `.gemspec`; `.gem` archives",
+      "case_ids": [
+        "bundler-registry-contract",
+        "bundler-platform-variants-contract",
+        "gemspec-unknown-root-version-contract"
+      ],
+      "shared_scope": "Bundler GEM records and one unresolved source-gemspec root",
+      "missing_or_unasserted": [
+        "GIT/PATH sources, variant filenames and .gem archives",
+        "Platform/source association and gemspec dependencies"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "JavaScript",
+      "declared_input": "npm lockfiles v1\u2013v4; pnpm v6/v9; Yarn Classic and Berry; Bun text `bun.lock` v0\u2013v2; npm `.tgz` archives",
+      "case_ids": [
+        "npm-alias-lock-contract",
+        "npm-v1-nested-versions-contract",
+        "npm-dev-optional-records-contract",
+        "npm-shrinkwrap-contract",
+        "npm-installed-scoped-package-contract",
+        "npm-v3-declared-origins-contract",
+        "npm-v1-git-origins-contract",
+        "pnpm-v9-snapshots-contract",
+        "pnpm-peer-contexts-contract",
+        "pnpm-v6-scoped-key-contract",
+        "yarn-classic-selector-union-contract",
+        "yarn-berry-npm-contract",
+        "yarn-classic-two-versions-contract",
+        "bun-text-registry-contract",
+        "bun-text-scoped-contract"
+      ],
+      "shared_scope": "npm v1/v3, pnpm v6/v9, Classic/Berry, Bun text v1, one installed tree",
+      "missing_or_unasserted": [
+        "npm v2/v4, Bun v0/v2 and .tgz archive inputs",
+        "Workspace/peer/source interactions and occurrence-preserving graphs"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Deno",
+      "declared_input": "`deno.lock` v2\u2013v5, `deno.json` / `deno.jsonc`, local import maps, JS/TS imports",
+      "case_ids": [
+        "deno-v4-npm-contract",
+        "deno-v4-jsr-contract",
+        "deno-v4-two-npm-versions-contract"
+      ],
+      "shared_scope": "Standalone v4 npm/JSR coordinate populations",
+      "missing_or_unasserted": [
+        "Lock v2/v3/v5, configuration/import-map/source entrypoints and remote resolution",
+        "Reachability, dependency edges and type-only exclusions"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "WordPress plugins",
+      "declared_input": "Main `.php` file or source plugin directory; conventional `wp-content/plugins` and `wp-content/mu-plugins` trees with `--all --recursive`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Plugin headers, unknown versions, conventional/MU layouts and plugin links"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Python",
+      "declared_input": "`uv.lock` v1; `pylock.toml` 1.0; Poetry, Pipenv, PDM, static PEP 621/735 `pyproject.toml`, and requirements; `.whl` archives",
+      "case_ids": [
+        "uv-registry-dependency-contract",
+        "uv-environment-forks-contract",
+        "poetry-v2-groups-contract",
+        "poetry-marker-forks-contract",
+        "poetry-declared-origins-contract",
+        "pipenv-default-develop-contract",
+        "pipenv-declared-origins-contract",
+        "pdm-declared-origins-contract",
+        "pdm-locked-groups-contract",
+        "pyproject-static-declarations-contract",
+        "pyproject-dependency-groups-contract",
+        "pyproject-direct-origins-contract",
+        "requirements-includes-constraints-contract",
+        "requirements-named-entrypoints-contract",
+        "requirements-direct-origins-contract",
+        "python-installed-metadata-contract",
+        "python-legacy-egg-info-contract"
+      ],
+      "shared_scope": "Selected Python locks/declarations and installed metadata",
+      "missing_or_unasserted": [
+        "pylock.toml and .whl archives",
+        "Group/marker/extras association and installed direct_url.json source evidence"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": ".NET",
+      "declared_input": "NuGet `packages.lock.json`, `project.assets.json`, legacy `packages.config`, `.nupkg` archives",
+      "case_ids": [
+        "nuget-lock-frameworks-contract",
+        "nuget-assets-project-boundary-contract",
+        "nuget-lock-origins-edges-contract",
+        "nuget-assets-origins-edges-contract",
+        "nuget-packages-config-origins-contract"
+      ],
+      "shared_scope": "NuGet lock v1, assets v3 and legacy packages.config",
+      "missing_or_unasserted": [
+        ".nupkg archives and positive per-package installation source metadata",
+        "Framework-specific edge/source association"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Swift",
+      "declared_input": "`Package.resolved` v1\u2013v3",
+      "case_ids": [
+        "swift-v3-pins-contract",
+        "swift-v1-declared-origins-contract",
+        "swift-v2-declared-origins-contract",
+        "swift-v3-registry-origin-boundary-contract"
+      ],
+      "shared_scope": "Package.resolved v1-v3 coordinates and selected origin assertions",
+      "missing_or_unasserted": [
+        "Selected resolver graph mode and resolver failure signals",
+        "Pin graph-unavailable annotation and complete PURL semantics"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Java / Scala",
+      "declared_input": "Maven `pom.xml` and dependency tree JSON; Gradle lockfiles; sbt `*.sbt.lock` v1; JAR/WAR archives",
+      "case_ids": [
+        "maven-property-version-contract",
+        "maven-version-requirements-contract"
+      ],
+      "shared_scope": "Static POM coordinate declarations",
+      "missing_or_unasserted": [
+        "Maven tree JSON/resolver, Gradle locks, sbt locks and JAR/WAR inputs",
+        "Scope, inheritance, module and plugin boundaries"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Debian / RPM archives",
+      "declared_input": "`.deb`, `.udeb`, `.ddeb`, and `.rpm` files",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        ".deb/.udeb/.ddeb/.rpm archive interpretation and hashes"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Go",
+      "declared_input": "`go.mod` declarations or `vendor/modules.txt` with `go.mod`; Go ELF, Mach-O, and Windows PE executables with `--include-binaries`",
+      "case_ids": [
+        "go-direct-indirect-contract",
+        "go-pseudo-version-contract"
+      ],
+      "shared_scope": "Static go.mod coordinate declarations",
+      "missing_or_unasserted": [
+        "vendor/modules.txt and Go ELF/Mach-O/PE inputs",
+        "Root/direct/indirect and replace semantics; optional resolver behavior"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "GitHub Actions",
+      "declared_input": "`.github/workflows/*.yml` and `*.yaml`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "uses refs, reusable workflows, subpaths and unresolved local/dynamic references"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Rust",
+      "declared_input": "Cargo.lock v3/v4",
+      "case_ids": [
+        "cargo-v4-git-contract",
+        "cargo-v3-two-versions-contract",
+        "cargo-alternate-origins-contract",
+        "cargo-qualified-source-edges-contract"
+      ],
+      "shared_scope": "Cargo.lock v3/v4 coordinates, edges and selected origins",
+      "missing_or_unasserted": [
+        "Selected cargo metadata host graph and feature/target association"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "PHP",
+      "declared_input": "`composer.lock`",
+      "case_ids": [
+        "composer-lock-dev-contract",
+        "composer-installed-runtime-contract"
+      ],
+      "shared_scope": "composer.lock and object-style installed.json",
+      "missing_or_unasserted": [
+        "Source/dist assertion completeness, installed v1 arrays and custom vendor layouts"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "C/C++",
+      "declared_input": "Conan 1 and 2 `conan.lock`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Conan 1/2 representation and graph differences"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Elixir",
+      "declared_input": "`mix.lock` literal map",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Hex/Git/path sources, aliases, checksums and uncertainty"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Erlang",
+      "declared_input": "Rebar3 `rebar.lock` v1.1/v1.2 and the empty `[].` form",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Rebar v1.1/v1.2/empty locks, Git refs and checksum roles"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Crystal",
+      "declared_input": "Shards `shard.lock` v1/v2 with optional `shard.yml`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Shards v1/v2, paired manifest and VCS/local sources"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Haskell",
+      "declared_input": "Cabal `cabal.project.freeze` / `*.project.freeze`; Stack `stack.yaml.lock` / `*.yaml.lock`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Cabal freeze/Stack locks, index-only records and hash roles"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Julia",
+      "declared_input": "`Manifest.toml`, `JuliaManifest.toml`, versioned `Manifest-vX.Y.toml` variants, paired project file",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Manifest v1/v2/versioned filenames, UUID identity and weak dependency conditions"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "R",
+      "declared_input": "`renv.lock`",
+      "case_ids": [
+        "renv-source-records-contract"
+      ],
+      "shared_scope": "renv lock coordinate declarations",
+      "missing_or_unasserted": [
+        "Explicit source equality and dependency/category/constraint assertions"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Conda environments",
+      "declared_input": "Unified `conda-lock.yml` / `.conda-lock.yml` v1",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Unified conda-lock v1, Conda/Pip populations and multi-platform links"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Pixi",
+      "declared_input": "`pixi.lock` v6/v7 with optional `pixi.toml` or Pixi-enabled `pyproject.toml`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Pixi v6/v7, manifests, source variants and selected environment/platform graphs"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Apple",
+      "declared_input": "CocoaPods `Podfile.lock`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "CocoaPods subspec and target choices"
+      ]
+    },
+    {
+      "section": "formats",
+      "label": "Dart/Flutter",
+      "declared_input": "`pubspec.lock`",
+      "case_ids": [],
+      "shared_scope": "No shared contract",
+      "missing_or_unasserted": [
+        "Hosted/Git/path/SDK sources and dependency roles"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Debian rootfs",
+      "declared_input": "Installed packages from `var/lib/dpkg/status`; declared `Depends` and `Pre-Depends`.",
+      "case_ids": [
+        "debian-bookworm-arm64",
+        "dpkg-epoch-status-contract"
+      ],
+      "shared_scope": "Installed coordinate populations; one inactive-status exclusion",
+      "missing_or_unasserted": [
+        "Dependency/alternative/version-selection oracles"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Alpine rootfs",
+      "declared_input": "APK text v2 `lib/apk/db/installed` and binary v3 `lib/apk/db/installed.adb` (plain, deflate, or zstd); installed names and supported virtual providers.",
+      "case_ids": [
+        "alpine-3.23-arm64",
+        "apk-v2-installed-records-contract"
+      ],
+      "shared_scope": "Installed coordinates and one text-v2 edge contract",
+      "missing_or_unasserted": [
+        "Binary-v3 formats, providers, compression and graph selection"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "RPM rootfs",
+      "declared_input": "SQLite `rpmdb.sqlite`, NDB `Packages.db`, and Berkeley DB `Packages`; name, epoch, version, release, architecture, capability links verified where the dependency tags settle the constraint, and exact file-path requirements linked through database ownership.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Installed Conda in OCI",
+      "declared_input": "`conda-meta/<name>-<version>-<build>.json` under any environment prefix; package identity and build are checked against the filename after final layer whiteouts. An HTTPS archive URL is recorded when its filename and platform match the installed record and its path is safe to disclose. Dependency constraints, package archive bytes, and actual download origin remain unverified.",
+      "case_ids": [
+        "conda-installed-prefix-contract"
+      ],
+      "shared_scope": "One authored prefix interpreted through a Docker archive",
+      "missing_or_unasserted": [
+        "Recorded-source status, graph, build/platform qualifiers and filename agreement"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "OCI image",
+      "declared_input": "Registry `image:tag` / `image@sha256:...`, local Docker daemon image with `--image-source docker`, OCI layout, or OCI/Docker save tar archive, including gzip-compressed tar; final Debian, APK, or RPM database, JAR/WAR files, Go ELF build information, and Rust cargo-auditable ELF sections after layer whiteouts. Debian/Ubuntu and Alpine package PURLs use the final `os-release` ID and version only when they agree with the package database; they are marked `ecosystem_inferred` and do not assert a registry URL. Apache httpd, Bun, Deno, HAProxy, Memcached, micromamba, PHP CLI/FPM, PostgreSQL, and Redis identities are read from final ELF executables.",
+      "case_ids": [
+        "alpine-3.23-arm64",
+        "debian-bookworm-arm64",
+        "python-3.13-arm64",
+        "ruby-3.3-arm64",
+        "node-24-arm64",
+        "composer-2.8-arm64",
+        "pggb-0.7.4-amd64"
+      ],
+      "shared_scope": "Docker-archive scans of fixed images and authored rootfs wrappers",
+      "missing_or_unasserted": [
+        "Direct registry references, local daemon, OCI layout, compressed and multi-platform inputs",
+        "Controlled whiteout/opaque-layer and origin-correlation interactions"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Installed Python in OCI",
+      "declared_input": "`.dist-info/METADATA`, directory `.egg-info/PKG-INFO`, and legacy single-file `.egg-info` records; `Requires-Dist` and legacy `requires.txt` links when identifiable; packages explicitly listed in pip's installed `_vendor/vendor.txt`; distributions with metadata inside setuptools' `_vendor` directory, linked as embedded packages. These distributions receive normalized PyPI PURLs marked `ecosystem_inferred`; distribution origin remains unverified. CPython versions are read from `/usr/local/lib/libpython*.so*` ELF files.",
+      "case_ids": [
+        "python-3.13-arm64",
+        "python-installed-metadata-contract",
+        "python-legacy-egg-info-contract"
+      ],
+      "shared_scope": "Scoped installed names/versions and a README exclusion",
+      "missing_or_unasserted": [
+        "Installed dependency constraints/markers, vendor layouts and origin sidecars"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Installed Composer in OCI",
+      "declared_input": "`composer/installed.json` below the default or a configured vendor directory, from Composer 1 and 2; recorded package names and versions, with same-registry requirement links when identifiable. A package-owned `composer.json` at a conventional `install-path` adds file evidence when its name matches. Other package files are not verified.",
+      "case_ids": [
+        "composer-lock-dev-contract",
+        "composer-installed-runtime-contract"
+      ],
+      "shared_scope": "One installed.json layout plus lock declarations",
+      "missing_or_unasserted": [
+        "Composer v1/custom vendor layouts, source/dist and install-path evidence"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": ".NET runtime manifests in OCI",
+      "declared_input": "`*.deps.json` files; the selected runtime target's NuGet packages, project references, package hashes, and dependency links. Non-root entries with no path to a runtime asset are omitted. The manifest does not verify that each referenced assembly is present.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Standalone .NET assemblies in OCI",
+      "declared_input": "Managed DLLs absent from a valid `.deps.json` runtime asset list, when a bounded PE VERSIONINFO resource provides an internal filename, matching file description, and product version that agree with the DLL path. The file SHA-256 is recorded; a NuGet origin or dependency graph is not inferred. Localized `*.resources.dll` files are not separate packages.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Installed Node in OCI",
+      "declared_input": "Conventional `node_modules/*/package.json` records and dependency links when identifiable; Debian system modules under `/usr/share/nodejs`; pnpm virtual-store packages reached by package symlinks in the final image; versioned Yarn installations under `/opt/yarn-v*/package.json`; Node.js runtime versions embedded in `/usr/local/bin/node` ELF executables, checked against `node_version.h` when installed.",
+      "case_ids": [
+        "node-24-arm64",
+        "npm-installed-scoped-package-contract"
+      ],
+      "shared_scope": "Global npm and one conventional installed tree",
+      "missing_or_unasserted": [
+        "Debian nodejs/pnpm/Yarn layouts and origin/graph oracles"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Installed R in OCI",
+      "declared_input": "Final-layer `DESCRIPTION` files under conventional `lib/R/library` and `lib/R/site-library` paths, plus literal absolute library roots declared by `R_LIBS`, `R_LIBS_USER`, `R_LIBS_SITE`, or `R_HOME` in the image config. Explicit absolute `R_ENVIRON` files can supply literal `R_LIBS*` assignments, and explicit absolute `R_PROFILE` files can add one literal `.libPaths(c(\"/path\", .libPaths()))` call when the file has no other active code. Final-layer file content and the selecting image config are recorded as evidence. Dynamic R startup code, expansions, relative paths, and runtime-mounted libraries remain unresolved. `Package`, `Version`, and `Built` establish installed identity. `Depends` and `Imports` link to a unique installed package when numeric version constraints agree; `LinkingTo` is recorded as a conditional build dependency when its target is installed. `Suggests` and `Enhances` are not asserted as installed dependency edges. A `Repository` label or package URL does not prove the downloaded distribution origin.",
+      "case_ids": [
+        "pggb-0.7.4-amd64"
+      ],
+      "shared_scope": "Recorded installed R coordinate population",
+      "missing_or_unasserted": [
+        "Config-selected roots, category/constraint graphs and source uncertainty"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Installed Ruby in OCI",
+      "declared_input": "Generated gemspecs under conventional Ruby gem homes and `/usr/local/bundle`, including default gems, versioned Bundler paths such as `vendor/bundle/ruby/<ABI>`, Debian `/var/lib/gems/<ABI>` and RPM `/usr/share/gems` homes. Identity comes from matching stub, literal name/version, and filename. RubyGems PURLs are marked `ecosystem_inferred`, with a platform qualifier for native gems. Runtime dependency calls are linked when a numeric version requirement selects one gem in the same home, or a matching default gem when one verified CRuby runtime is present and the source home has no candidate. Linux native gem platforms are checked against the matching generated `rbconfig.rb`; activation and distribution origin remain unknown. CRuby versions are read from the exported `ruby_version` symbol in `/usr/local/lib/libruby.so.*` ELF libraries.",
+      "case_ids": [
+        "ruby-3.3-arm64"
+      ],
+      "shared_scope": "Recorded installed/default gem coordinate populations",
+      "missing_or_unasserted": [
+        "Gem home/platform/ABI association, activation and conditional links"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Java archives in OCI",
+      "declared_input": "JAR/WAR files and identifiable nested JARs, with archive hashes and embedded Maven metadata.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Stripped Debian images",
+      "declared_input": "Package control fragments directly under `/var/lib/dpkg/status.d`, including dependencies across fragments. Per-file evidence is retained without inventing an omitted `Status` field. An active `/var/lib/dpkg/status` takes precedence; `.md5sums` companions are not package records.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Java runtime metadata in OCI",
+      "declared_input": "Literal `JAVA_VERSION` / `JAVA_RUNTIME_VERSION` and implementor information from `release`, with a matching final ELF launcher carrying the `JLI_Launch` marker. Supported homes are `/opt/java/openjdk`, `/usr/local/openjdk-*`, and immediate `/usr/lib/jvm/*` directories. The generic Java PURL retains the build version; `SOURCE_REPO` supplies a declared development repository, separately from build tooling. This records installation metadata, not independently verified executable version or distribution contents.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Composer PHARs in OCI",
+      "declared_input": "Native PHAR v1.x archives named `*.phar`, `/usr/bin/composer`, or `/usr/local/bin/composer`, with embedded `vendor/composer/installed.json`. Keeps package identities, license declarations, sources, and available links. A literal Composer application version can identify the enclosing tool. Stored, DEFLATE, and bzip2 members are supported; selected members' CRCs and supported checksum footers are checked without PHP execution or metadata deserialization. Archives are limited to 32 MiB, manifests to 1 MiB, and selected metadata to 8 MiB per member. ZIP/TAR-based PHARs and OpenSSL signature footers remain unsupported. Checksums do not authenticate a publisher or verify individual bundled library contents.",
+      "case_ids": [
+        "composer-2.8-arm64"
+      ],
+      "shared_scope": "Recorded PHAR-bundled package coordinate population",
+      "missing_or_unasserted": [
+        "Compression/footer/hash variants, application identity and complete source/graph semantics"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Go binaries in OCI",
+      "declared_input": "Embedded Go toolchain and module versions from Linux ELF files, tied to the executable's SHA-256 and image layer. The module-to-module dependency graph is not reconstructed.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Go binaries in repositories",
+      "declared_input": "Go ELF, Mach-O, and Windows PE files with `--all --recursive --include-binaries`; embedded toolchain and module versions tied to the executable's SHA-256. Windows `.exe` files do not require Unix executable permission bits. Unversioned module dependencies retain their names and versionless PURLs when identifiable. Test and vendor trees require `--include-test-and-vendor` as well.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Rust binaries in OCI",
+      "declared_input": "Format 1 or newer [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable/blob/master/PARSING.md) `.dep-v0` sections in Linux ELF files; the runtime crate graph and executable SHA-256, with build-only crates excluded.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "PostgreSQL server in OCI",
+      "declared_input": "`/usr/local/bin/postgres` ELF files with agreeing embedded version and build strings; the server application is tied to the executable's SHA-256 and final image layer. Package-managed paths are left to the OS database.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Redis server in OCI",
+      "declared_input": "`/usr/local/bin/redis-server` ELF files with agreeing INFO and build version strings plus a server version banner template; the application is tied to the executable's SHA-256 and final image layer. Package-managed paths are left to the OS database.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Bun runtime in OCI",
+      "declared_input": "`/usr/local/bin/bun` ELF files with agreeing Linux banner and user-agent versions, tied to the executable's SHA-256 and final image layer. Large files are streamed through a temporary file.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Deno runtime in OCI",
+      "declared_input": "`/bin/deno` ELF files with agreeing release and user-agent versions and revision strings, tied to the executable's SHA-256 and final image layer. The ELF architecture must match the image. Large files are streamed through a temporary file.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Apache httpd in OCI",
+      "declared_input": "`/usr/local/apache2/bin/httpd` ELF files with agreeing full and short server versions in read-only data and the server version output template, tied to the executable's SHA-256 and final image layer.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "HAProxy in OCI",
+      "declared_input": "`/usr/local/sbin/haproxy` ELF files with agreeing version and revision strings in read-only data, tied to the executable's SHA-256 and final image layer.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "Memcached in OCI",
+      "declared_input": "`/usr/local/bin/memcached` ELF files with agreeing command-line, usage, and wire-protocol versions in read-only data, tied to the executable's SHA-256 and final image layer.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "PHP CLI in OCI",
+      "declared_input": "`/usr/local/bin/php` ELF files with agreeing PHP 8 and Zend Engine versions and a CLI banner template, tied to the executable's SHA-256 and final image layer.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    },
+    {
+      "section": "installed",
+      "label": "PHP FPM in OCI",
+      "declared_input": "`/usr/local/sbin/php-fpm` ELF files with agreeing PHP 8 and Zend Engine versions, FPM markers, and a version banner template. CLI and FPM executables are identified separately.",
+      "case_ids": [],
+      "shared_scope": "No dedicated shared assertion for this declared capability",
+      "missing_or_unasserted": [
+        "Identity, field, negative and interaction contracts for the declared input/mode"
+      ]
+    }
+  ]
+}

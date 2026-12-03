@@ -7,11 +7,17 @@ Ravel owns the scanner invocation, output adapter, scoring, and reports. The
 corpus supplies fixed inputs, expectations, and independent evidence; its code
 and recorded oracle commands are not executed by this workflow.
 
+This workflow is a regression replay, not a specification-completeness or release
+gate. The [declaration audit](benchmark-coverage.md) maps Ravel's stated inputs to
+shared assertions and records missing representations and metrics. The corpus's
+specification inventory is still open. Internal Ravel tests provide separate
+evidence and have not been credited by this shared-corpus audit.
+
 ## Start a run
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`30fdb62dcdc8b90b037ecfa3a2106a93ed929c23`: **61 authored metadata contracts
+`cdd279f588041a91f1694e3122b76dbdf052e60e`: **61 authored metadata contracts
 and 7 observed container images**, with 75 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
@@ -21,7 +27,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/30fdb62dcdc8b90b037ecfa3a2106a93ed929c23/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/cdd279f588041a91f1694e3122b76dbdf052e60e/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem.
 
 | Input | Default | Meaning |
@@ -97,7 +103,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/30fdb62dcdc8b90b037ecfa3a2106a93ed929c23/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/cdd279f588041a91f1694e3122b76dbdf052e60e/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
