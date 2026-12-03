@@ -16,9 +16,9 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = 'cdd279f588041a91f1694e3122b76dbdf052e60e'
+CORPUS_COMMIT = 'cb6a143ee335ccff7b6ea7ca6440f30caa65f654'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
-           'declared_distribution_urls', 'declared_origins', 'forbidden_packages'}
+           'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
@@ -174,10 +174,12 @@ def load_corpus(root):
                 coord = (p['name'], p['version'])
                 need(p['id'] not in ids and coord not in coords, 'duplicate expected identity')
                 ids.add(p['id']); coords.add(coord)
-                if 'declared_origins' in pop['metrics']:
-                    need(isinstance(p.get('declared_origins'), list) and len(p['declared_origins']) <= 32, 'undefined expected origins')
-                    origins = [expected_origin_key(o) for o in p['declared_origins']]
-                    need(len(origins) == len(set(origins)), 'duplicate expected origin')
+                for metric in ['declared_origins', 'recorded_origins']:
+                    if metric in pop['metrics']:
+                        need(metric != 'recorded_origins' or pop.get('lifecycle') in {'installed','installed-metadata'}, 'recorded origins require installed metadata')
+                        need(isinstance(p.get(metric), list) and len(p[metric]) <= 32, 'undefined expected origins')
+                        origins = [expected_origin_key(o) for o in p[metric]]
+                        need(len(origins) == len(set(origins)), 'duplicate expected origin')
             for edge in pop.get('dependencies', []):
                 need(edge.get('from') in ids and edge.get('to') in ids and edge.get('relationship') == 'depends_on', 'invalid expected edge')
             need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
@@ -318,14 +320,16 @@ def score_document(doc, case):
             metrics['declared_distribution_urls'] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
             passed &= got == want
-        if 'declared_origins' in pop['metrics']:
+        for metric, status in [('declared_origins','declared'), ('recorded_origins','recorded_in_install_metadata')]:
+            if metric not in pop['metrics']:
+                continue
             want = {(gold_by_id[p['id']], *expected_origin_key(o))
-                    for p in pop['packages'] for o in p['declared_origins']}
+                    for p in pop['packages'] for o in p[metric]}
             got = {(pairs[o['occurrence']], o['kind'], o.get('safeUrl',''), o.get('revision',''),
                     o.get('target','').removeprefix('subdirectory=') if o.get('target','').startswith('subdirectory=') else '')
                    for o in doc.get('origins', []) if o.get('occurrence') in pairs
-                   and o.get('status') == 'declared' and o.get('kind') in {'declared_registry','download_url','vcs'}}
-            metrics['declared_origins'] = {'expected': len(want), 'matched': len(want & got),
+                   and o.get('status') == status and o.get('kind') in {'declared_registry','download_url','vcs'}}
+            metrics[metric] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
             passed &= got == want
         if 'forbidden_packages' in pop['metrics']:

@@ -46,6 +46,9 @@ func TestInstalledMetadataRecordedURL(t *testing.T) {
 	validURL := "https://repo.example.test/main/linux-aarch64/tokenizers-1.2.3-py314_0.conda"
 	for _, tc := range []struct{ name, url, channel, want string }{
 		{"matching archive", validURL + "?token=secret", "https://repo.example.test/main/linux-aarch64", validURL},
+		{"channel without platform", validURL, "https://repo.example.test/main", validURL},
+		{"channel base trailing slash", validURL, "https://repo.example.test/main/", validURL},
+		{"channel parent is not a match", validURL, "https://repo.example.test", ""},
 		{"wrong identity", "https://repo.example.test/main/linux-aarch64/other-1.2.3-py314_0.conda", "https://repo.example.test/main/linux-aarch64", ""},
 		{"secret parent", "https://repo.example.test/token/secret/tokenizers-1.2.3-py314_0.conda", "https://repo.example.test/token/secret", ""},
 		{"wrong subdir", "https://repo.example.test/main/noarch/tokenizers-1.2.3-py314_0.conda", "https://repo.example.test/main/noarch", ""},

@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      CORPUS_COMMIT: cdd279f588041a91f1694e3122b76dbdf052e60e
+      CORPUS_COMMIT: cb6a143ee335ccff7b6ea7ca6440f30caa65f654
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: Pirikara/sbom-benchmark
-          ref: cdd279f588041a91f1694e3122b76dbdf052e60e
+          ref: cb6a143ee335ccff7b6ea7ca6440f30caa65f654
           path: .benchmark-corpus
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0
@@ -78,6 +78,8 @@ jobs:
       - name: Run and score the selected cases
         timeout-minutes: 35
         run: |
+          export TMPDIR="$RUNNER_TEMP"
+          df -hT /tmp "$TMPDIR"
           python3 scripts/benchmark_corpus.py \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
             --corpus-commit "$CORPUS_COMMIT" \

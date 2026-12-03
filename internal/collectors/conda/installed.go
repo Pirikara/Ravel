@@ -35,6 +35,14 @@ type installedMetadata struct {
 	Depends []string `json:"depends"`
 }
 
+// InstalledRecord carries validated dependency declarations for joining only
+// after all final-layer records from the same environment have been collected.
+type InstalledRecord struct {
+	id, name, environment string
+	depends               []string
+	evidence              model.Evidence
+}
+
 // IsInstalledMetadataPath accepts a package record immediately below a
 // conda-meta directory at any environment prefix. Package identity is checked
 // against the filename after parsing the record.
@@ -43,19 +51,24 @@ func IsInstalledMetadataPath(filename string) bool {
 }
 
 func CollectInstalledMetadata(data []byte, source, project, filename string) (model.Document, error) {
+	doc, _, err := CollectInstalledRecord(data, source, project, filename)
+	return doc, err
+}
+
+func CollectInstalledRecord(data []byte, source, project, filename string) (model.Document, InstalledRecord, error) {
 	if !IsInstalledMetadataPath(filename) || len(data) == 0 || len(data) > MaxInstalledMetadataBytes {
-		return model.Document{}, errors.New("invalid Conda metadata path or size")
+		return model.Document{}, InstalledRecord{}, errors.New("invalid Conda metadata path or size")
 	}
 	var record installedMetadata
 	if err := json.Unmarshal(data, &record); err != nil {
-		return model.Document{}, errors.New("invalid Conda metadata JSON")
+		return model.Document{}, InstalledRecord{}, errors.New("invalid Conda metadata JSON")
 	}
 	if !packageName.MatchString(record.Name) || !packageVersion.MatchString(record.Version) || !packageVersion.MatchString(record.Build) || path.Base(filename) != record.Name+"-"+record.Version+"-"+record.Build+".json" || len(record.Depends) > 4096 || record.Subdir != "" && !packageSubdir.MatchString(record.Subdir) {
-		return model.Document{}, errors.New("invalid Conda package identity or metadata")
+		return model.Document{}, InstalledRecord{}, errors.New("invalid Conda package identity or metadata")
 	}
 	for _, dependency := range record.Depends {
 		if dependency == "" || len(dependency) > 512 || strings.ContainsAny(dependency, "\r\n\x00") {
-			return model.Document{}, errors.New("invalid Conda dependency declaration")
+			return model.Document{}, InstalledRecord{}, errors.New("invalid Conda dependency declaration")
 		}
 	}
 	digest := sha256.Sum256(data)
@@ -87,17 +100,20 @@ func CollectInstalledMetadata(data []byte, source, project, filename string) (mo
 				continue
 			}
 			if clean := safeurl.CleanCondaArtifact(record.URL, filename, record.Subdir); clean != "" {
-				if strings.HasPrefix(record.Channel, "https://") &&
-					strings.TrimRight(safeurl.Clean(record.Channel), "/") != strings.TrimSuffix(clean, "/"+filename) {
-					continue
+				parent := strings.TrimSuffix(clean, "/"+filename)
+				channel := parent
+				if record.Subdir != "" {
+					channel = strings.TrimSuffix(parent, "/"+record.Subdir)
+				}
+				if strings.HasPrefix(record.Channel, "https://") {
+					declared := strings.TrimRight(safeurl.Clean(record.Channel), "/")
+					if declared != parent && declared != channel {
+						continue
+					}
 				}
 				originEvidence := evidence
 				originEvidence.Pointer = "/url"
 				doc.Origins = append(doc.Origins, model.Origin{Occurrence: id, Kind: "download_url", SafeURL: clean, Status: "recorded_in_install_metadata", Evidence: originEvidence})
-				channel := strings.TrimSuffix(clean, "/"+filename)
-				if record.Subdir != "" {
-					channel = strings.TrimSuffix(channel, "/"+record.Subdir)
-				}
 				qualifiers = append(qualifiers, packageurl.Qualifier{Key: "channel", Value: channel})
 				doc.Components[0].PURL = packageurl.NewPackageURL("conda", "", record.Name, record.Version, qualifiers, "").ToString()
 				break
@@ -105,5 +121,5 @@ func CollectInstalledMetadata(data []byte, source, project, filename string) (mo
 		}
 	}
 	common.Finalize(&doc)
-	return doc, nil
+	return doc, InstalledRecord{id: id, name: record.Name, environment: environment, depends: record.Depends, evidence: evidence}, nil
 }

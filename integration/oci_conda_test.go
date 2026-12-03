@@ -32,7 +32,7 @@ func TestOCICondaInstalledMetadata(t *testing.T) {
 	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: entries}}))
 	for _, input := range []string{layout, ociTestArchive(t, layout, "conda.oci.tar")} {
 		doc, output, code := ociTestScan(t, input)
-		if code != 0 || doc.Coverage.Packages != 5 || doc.Coverage.Edges != 5 || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || !dotnetIssue(doc, "conda_dependency_graph_unavailable") || !dotnetIssue(doc, "conda_distribution_origin_unverified") {
+		if code != 0 || doc.Coverage.Packages != 5 || doc.Coverage.Edges != 8 || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || !dotnetIssue(doc, "conda_installed_dependency_constraints_unverified") || !dotnetIssue(doc, "conda_distribution_origin_unverified") {
 			t.Fatalf("Conda OCI scan failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 		}
 		for _, tc := range []struct{ name, version, filename string }{
@@ -42,6 +42,26 @@ func TestOCICondaInstalledMetadata(t *testing.T) {
 			digest := sha256.Sum256(condaFixture(t, tc.filename))
 			if component.Version != tc.version || component.PURL == "" || !strings.HasPrefix(component.Context, "environment=/opt/conda;build=") || len(component.Evidence) != 1 || component.Evidence[0].InputDigest != "sha256:"+hex.EncodeToString(digest[:]) || !strings.HasSuffix(component.Evidence[0].InputPath, "!/"+prefix+tc.filename) {
 				t.Fatalf("Conda package evidence incorrect: %#v", component)
+			}
+		}
+		wantEdges := map[string]bool{"python->zlib": false, "pip->python": false, "_openmp_mutex->_libgcc_mutex": false}
+		names := map[string]string{}
+		for _, component := range doc.Components {
+			names[component.ID] = component.Name
+		}
+		for _, edge := range doc.Edges {
+			if edge.Kind != "depends_on" {
+				continue
+			}
+			key := names[edge.From] + "->" + names[edge.To]
+			if _, ok := wantEdges[key]; !ok || edge.Condition == "" || !strings.HasPrefix(edge.Evidence.Pointer, "/depends/") {
+				t.Fatalf("incorrect Conda declaration edge: %#v", edge)
+			}
+			wantEdges[key] = true
+		}
+		for key, found := range wantEdges {
+			if !found {
+				t.Fatalf("missing Conda dependency %s", key)
 			}
 		}
 	}
@@ -94,7 +114,7 @@ func TestOCICondaRecordedArchiveURL(t *testing.T) {
 	}
 	record["url"] = archiveURL + "?token=secret"
 	record["fn"] = "python-3.12.7-h123_0.conda"
-	record["channel"] = "https://repo.example.test/main/linux-aarch64"
+	record["channel"] = "https://repo.example.test/main"
 	data, err := json.Marshal(record)
 	if err != nil {
 		t.Fatal(err)
