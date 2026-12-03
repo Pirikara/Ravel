@@ -183,6 +183,21 @@ class ScoringTests(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaises(benchmark.CorpusError):
                 benchmark.expected_origin_key({**valid, **patch})
 
+    def test_recorded_install_origins_keep_their_evidence_status(self):
+        url = 'https://packages.example.invalid/example-1.0.zip'
+        gold = [{'id':'a','name':'example-package','version':'1.0',
+                 'recorded_origins':[{'kind':'download_url','url':url}]}]
+        c = case_for(gold, ['coordinate_recall','coordinate_precision','recorded_origins'])
+        native = [package('x','example-package')]
+        origin = {'occurrence':'x','kind':'download_url','safeUrl':url,'status':'recorded_in_install_metadata'}
+        self.assertEqual(score(native,c,origins=[origin])['status'],'passed')
+        for patch in [{'status':'declared'},{'status':'inferred'},{'occurrence':'other'},
+                      {'safeUrl':'https://other.example.invalid/example-1.0.zip'}]:
+            with self.subTest(patch=patch):
+                self.assertEqual(score(native,c,origins=[{**origin,**patch}])['status'],'mismatch')
+        self.assertEqual(score(native,c,origins=[])['status'],'mismatch')
+        self.assertEqual(score(native,c,origins=[origin,{**origin,'safeUrl':url+'.extra'}])['status'],'mismatch')
+
     def test_swift_registry_without_purl_remains_in_declared_population(self):
         gold = [{'id': 'a', 'name': 'benchmark.core', 'version': '1.2.3',
                  'declared_origins': []}]

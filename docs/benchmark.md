@@ -114,6 +114,11 @@ checks recorded metadata; it does not authenticate downloaded bytes or an actual
 installation origin. Consumers without this optional metric must report it as
 unsupported.
 
+Installed populations may request `recorded_origins` instead. This compares
+locators explicitly recorded in installation metadata, preserving that status
+separately from declared lock sources and inferred defaults. It does not attest
+that the package was acquired from that endpoint.
+
 The documented PyPI, NuGet, SwiftPM, Composer, and serialization normalization
 rules apply. A missing version maps to unknown, while the literal `UNKNOWN`
 remains a different version string. Multiple placements of a coordinate count

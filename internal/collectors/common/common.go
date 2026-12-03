@@ -264,7 +264,7 @@ func Finalize(doc *model.Document) {
 			doc.Coverage.GraphState = "partial"
 		case "conan_distribution_origin_unverified":
 			doc.Coverage.OriginState = "partial"
-		case "conda_dependency_graph_unavailable":
+		case "conda_dependency_graph_unavailable", "conda_installed_dependency_constraints_unverified", "conda_installed_dependency_invalid", "conda_installed_dependency_limit":
 			doc.Coverage.GraphState = "partial"
 		case "conda_distribution_origin_unverified":
 			doc.Coverage.OriginState = "partial"

@@ -1127,26 +1127,27 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		condaNames = append(condaNames, name)
 	}
 	sort.Strings(condaNames)
-	condaFound := false
+	var condaRecords []conda.InstalledRecord
 	for _, name := range condaNames {
 		state := condaMetadata[name]
 		if state.status != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conda_installed_metadata_" + state.status, Name: name})
 			continue
 		}
-		installed, err := conda.CollectInstalledMetadata(state.data, "oci:"+state.layer+"!/"+name, project, name)
+		installed, record, err := conda.CollectInstalledRecord(state.data, "oci:"+state.layer+"!/"+name, project, name)
 		if err != nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conda_installed_metadata_invalid", Name: name})
 			continue
 		}
-		condaFound = true
+		condaRecords = append(condaRecords, record)
 		doc.Components = append(doc.Components, installed.Components...)
 		doc.Edges = append(doc.Edges, installed.Edges...)
 		doc.Origins = append(doc.Origins, installed.Origins...)
 	}
-	if condaFound {
+	if len(condaRecords) > 0 {
+		conda.LinkInstalledDependencies(&doc, condaRecords)
 		doc.Coverage.Issues = append(doc.Coverage.Issues,
-			model.Issue{Code: "conda_dependency_graph_unavailable"},
+			model.Issue{Code: "conda_installed_dependency_constraints_unverified"},
 			model.Issue{Code: "conda_distribution_origin_unverified"})
 	}
 	pythonNames := make([]string, 0, len(pythonMetadata))
