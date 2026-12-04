@@ -176,77 +176,111 @@ revision; the workflow itself builds and supplies the checked-out revision.
 ## Reproduce the three-tool coordinate comparison
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
-runs Ravel, Syft 1.57.2 and Trivy 0.77.0 on the same **20 authored contracts**:
-the eight language-format contracts added in corpus PR #10 and twelve
-ecosystem/artifact contracts added in PR #11. This is a scoped comparison of
-distinct names and versions, not the full 88-case benchmark or a tool ranking.
-The corpus remains data-only; execution and adaptation live in Ravel.
+runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
+The default `all-contracts` suite selects **all 81 authored contracts** and their
+81 closed populations. The seven observed container images remain outside this
+comparison. `reviewed20` retains the previous 20-case selection from corpus
+PRs #10 and #11. Neither selection represents a random project sample or supports
+an overall tool ranking.
 
 ```sh
 gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main
 gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
+  -f suite=reviewed20
+gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
   -f case_id=jar-bundled-inventory-contract
 ```
 
-The optional `case_id` selects one of those 20 contracts; `timeout_seconds`
-defaults to 300 per scan (1–1800). The job runs natively on Linux ARM64. Corpus,
-Syft/Trivy manifests and Trivy's Java DB are pinned by immutable digests.
-Ravel is built from the selected workflow revision. Tools and the approximately
-1 GB compressed Java DB are acquired before scanning. The consumer verifies
-the unpacked DB's SHA-256; it never substitutes a newer snapshot on failure.
-Scans run sequentially and offline with the same 1 GiB memory/swap limit.
-The scan step has a 25-minute limit and the whole job a 40-minute limit;
-raising a per-scan timeout does not extend these batch limits.
+The optional `case_id` selects a contract within the selected suite;
+`timeout_seconds` defaults to 300 per scan (1–1800). The job runs natively on
+Linux ARM64. Corpus, Syft/Trivy manifests and Trivy's Java DB are pinned by
+immutable digests. Ravel is built from the selected workflow revision. Tools
+and the approximately 1 GB compressed Java DB are acquired before scanning.
+The consumer verifies the unpacked DB's SHA-256; it never substitutes a newer
+snapshot on failure. Scans run sequentially and offline with a 1 GiB combined
+memory/swap limit. The scan step has a 25-minute limit and the whole job a
+40-minute limit; increasing a per-scan timeout does not extend those limits.
 
-Both external tools use development dependencies and broad cataloging options.
 Syft uses all built-in package catalogers, with bounded nested archive handling
-for Wheel and NuGet. Trivy uses CycloneDX output, rootfs mode for package
-artifacts, and its experimental RPM archive analyzer. The exact commands,
-image IDs, tool versions, DB hash and input hashes accompany every result.
+for Wheel and NuGet. Available development-dependency options are enabled;
+Trivy's flag applies to npm, yarn and Gradle, not every ecosystem. Trivy uses
+CycloneDX output, rootfs mode for package artifacts, and its experimental RPM
+archive analyzer. Exact commands, image IDs, tool versions, DB and input hashes
+accompany every result. Docker image IDs can use different digest representations
+across storage backends; the pinned manifest reference identifies the external
+producer image across environments.
 
-The [consumer](../scripts/compare_benchmark.py) has explicit schema checks and
-normalizations: Maven group/artifact and Hex package aliases use PURL identity;
-RPM/DEB epochs and releases are retained. Syft's Rebar `UNKNOWN` sentinel maps
-to an unknown version only when that cataloger also lacks a metadata version.
-Actual Git revisions are never normalized to release versions or discarded.
-Trivy's explicitly marked language-result scope nodes are excluded. When an
-isolated RPM database lacks OS identification and package PURLs, its explicit
-`rpm-sigmd5` digest provenance still identifies RPM records; expected names or
-the expected ecosystem never supply a missing classification.
-Unknown output classes produce `scope_unresolved`, not a clean match. Expected
-package names never filter the output. Conan 2 scores all recorded candidates;
-Julia scores a standalone Manifest; artifact cases score physical inventory.
-Differences in these scopes require interpretation, not a blanket claim that
-a tool lacks an ecosystem.
+### Common coordinate projection
 
-The Japanese summary separates `execution_state` from `coordinate_state`.
-`exact` means the scoped coordinate sets match. **A green workflow means all
-three tools completed and Ravel matched; it does not mean Syft and Trivy matched.**
-External-tool differences remain visible without failing the job. Setup,
+All three adapters convert their output into the same records: identifier,
+ecosystem, name, version, role and source evidence. The same set comparison
+then selects package records for the population's ecosystem, or project records
+for an explicit `declared-project` population. It never selects records by
+expected names. Runtime and document-scope nodes are excluded. Declared,
+installed and artifact lifecycles are **not independently scored or filtered**
+in this cross-tool projection: it compares package coordinates across the
+whole isolated fixture. These results are not full lifecycle-contract passes.
+
+Source-specific interpretation is explicit and reviewable. Maven and Hex names
+use PURL identity; RPM/DEB epochs and releases are retained. Syft's Rebar and
+gemspec `UNKNOWN` sentinels map to unknown versions only with the corresponding
+cataloger and missing metadata version. Actual Git revisions remain versions
+when a producer reports them that way. Syft POM project metadata, source
+package.json records and matching lock roots identify projects. Trivy's explicit
+language-result scopes are excluded; POM/go.mod graph links identify project
+nodes, and its reserved Go `stdlib` identity is treated as runtime. An RPM
+`rpm-sigmd5` digest source can classify a package even when OS identification
+and its PURL are absent. Unclassifiable records or missing names remain visible
+as `scope_unresolved`; they are never repaired using the expected ecosystem.
+
+Ravel's existing lifecycle-specific scorer also runs as an **audit**, recorded
+in `native_lifecycle_audit`. A difference between that audit and the common
+projection is reported; the audit cannot replace the primary result. Adapter
+tests feed equivalent logical records through all three producers and exercise
+scope, roots, aliases, unknown versions and incomplete output. These tests make
+assumptions inspectable; they do not constitute independent review.
+
+### Read the comparison
+
+The Japanese summary separates execution from coordinate matching. `exact`
+means the scoped coordinate sets match. **A green workflow means all three
+tools completed and Ravel matched; it does not mean Syft and Trivy matched.**
+External-tool differences stay visible without failing the job. Setup,
 execution, timeout or adapter failures fail the run; Ravel differences also fail.
-Origins, dependency edges, PURL correctness, hashes, placement and runtime
-activation are explicitly unscored for all three tools in this comparison.
+Conan 2 scores all recorded candidates; Julia scores a standalone Manifest;
+artifact cases score physical inventory. Scope differences need interpretation,
+not a blanket claim that a tool lacks an ecosystem.
+
+The report includes per-case differences, exact-case counts, and micro precision,
+recall and F1 over case-coordinate observations. A coordinate repeated in another
+case counts again. A full-suite micro average is unavailable if any selected case
+is unfinished or has unresolved classification; such cases are not silently
+omitted. Their missing/extra lists are provisional classified-only differences,
+not confirmed false-negative/false-positive counts. Origins, dependency edges,
+PURL correctness, hashes, lifecycle, placement and runtime activation remain
+explicitly unscored for all three producers.
 
 Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,
-the report, every native output and stderr log, and setup metadata. Results are
-checkpointed before and after every scan. Artifacts are attempted after failure,
-retained for 14 days, and never committed. The report also appears in the job
-log and summary. Artifact downloads may require GitHub sign-in; anyone can fork
-the public repository and rerun this read-only workflow without repository secrets.
-Reproducibility does not constitute third-party verification of the expectations.
+converted records with classification evidence, the report, every native output
+and stderr log, and setup metadata. Checkpoints occur before and after every
+scan. Artifact upload is attempted after failure and retains data for 14 days;
+results are never committed. The report also appears in the job log and summary.
+Artifact downloads may require GitHub sign-in. Anyone can fork the repository
+and rerun this read-only workflow without repository secrets. Reproducibility
+is distinct from third-party verification of the expectations.
 
 For local replay, use native Linux ARM64 Docker images (including Docker on
 Apple Silicon), Python 3.11+, the pinned corpus checkout, and a Ravel container
 whose `version` includes the full source SHA. Pull the pinned producer images
-and download the pinned Java DB using the acquisition step in the workflow, then:
+and download the pinned Java DB using the workflow's acquisition step, then:
 
 ```sh
 python3 scripts/compare_benchmark.py \
   --corpus /path/to/sbom-benchmark --ravel-image ravel-comparison:local \
   --ravel-commit FULL_RAVEL_COMMIT_SHA --java-cache /path/to/java-cache \
-  --output /path/to/new-comparison-directory
+  --suite all-contracts --output /path/to/new-comparison-directory
 ```
 
-Review changes to producer versions, schemas, normalizations, cases and DB
-snapshots together through a pull request. These settings define the experiment;
-changing them can change the result without a scanner regression.
+Review changes to versions, schemas, normalizations, case selection and DB
+snapshots together through a pull request. These define the experiment;
+changing them can change results without a scanner regression.

@@ -24,6 +24,87 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_equivalent_package_outputs_share_scoring_across_ecosystems(self):
+        for family in sorted(compare.corpus.FAMILIES):
+            with self.subTest(family=family):
+                pop = population(family)
+                pop['lifecycle'] = 'resolved-declaration'
+                purl = 'pkg:'+family+'/example@1.0'
+                outputs = [compare.adapt_syft(syft({'id': 's', 'name': 'example', 'version': '1.0', 'purl': purl}), pop),
+                           compare.adapt_trivy(trivy({'bom-ref': 't', 'type': 'library', 'name': 'example',
+                                                     'version': '1.0', 'purl': purl}), pop),
+                           compare.adapt_ravel({'schemaVersion': '0.1', 'components': [
+                               package('r', 'example', family=family, collector='source-record')], 'edges': []},
+                               case_for(pop['packages'], family=family, lifecycle='resolved-declaration'))]
+                for field in ['coordinate_state', 'matched', 'expected', 'emitted', 'missing', 'extra']:
+                    self.assertEqual([r[field] for r in outputs], [outputs[0][field]]*3)
+                self.assertEqual(outputs[0]['coordinate_state'], 'exact')
+
+    def test_extras_and_unknown_records_are_symmetric(self):
+        pop = population('pypi')
+        case = case_for(pop['packages'])
+        ravel = {'schemaVersion': '0.1', 'components': [package('r1', 'example'), package('r2', 'extra')], 'edges': []}
+        sdoc = syft(*[{'name': n, 'version': '1.0', 'purl': 'pkg:pypi/'+n} for n in ['example', 'extra']])
+        tdoc = trivy(*[{'type': 'library', 'name': n, 'version': '1.0', 'purl': 'pkg:pypi/'+n} for n in ['example', 'extra']])
+        for unknown in [False, True]:
+            if unknown:
+                ravel['components'].append(package('r3', 'mystery', family='', collector='new-reader'))
+                sdoc['artifacts'].append({'name': 'mystery', 'type': 'new-kind'})
+                tdoc['components'].append({'type': 'library', 'name': 'mystery'})
+            results = [compare.adapt_ravel(ravel, case), compare.adapt_syft(sdoc, pop), compare.adapt_trivy(tdoc, pop)]
+            for result in results:
+                self.assertEqual(result['extra'], [('extra', '1.0')])
+                self.assertEqual(result['coordinate_state'], 'scope_unresolved' if unknown else 'mismatch')
+                self.assertEqual(result['difference_status'], 'provisional' if unknown else 'final')
+
+    def test_versionless_project_gemspec_is_not_literal_unknown(self):
+        case = case_for([{'id': 'root', 'name': 'example', 'version': None}], family='gem', lifecycle='declared-project')
+        record = {'name': 'example', 'version': 'UNKNOWN', 'type': 'gem', 'foundBy': 'ruby-gemspec-cataloger',
+                  'metadata': {'version': ''}, 'locations': [{'path': '/example.gemspec'}]}
+        self.assertEqual(compare.adapt_syft(syft(record), case['expected']['populations'][0])['coordinate_state'], 'exact')
+        native = {'schemaVersion': '0.1', 'components': [package('root', 'example', version='',
+                   family='gem', collector='ruby-gemspec')], 'edges': []}
+        self.assertEqual(compare.adapt_ravel(native, case)['coordinate_state'], 'exact')
+        record['metadata']['version'] = 'UNKNOWN'
+        self.assertEqual(compare.adapt_syft(syft(record), case['expected']['populations'][0])['coordinate_state'], 'mismatch')
+
+    def test_ravel_lifecycle_filter_cannot_improve_primary_comparison(self):
+        case = case_for([{'id': 'a', 'name': 'example', 'version': '1.0'}])
+        native = {'schemaVersion': '0.1', 'components': [package('a', 'example'),
+                   package('b', 'declared-only', collector='uv-lock')], 'edges': []}
+        ravel = compare.adapt_ravel(native, case)
+        syft_result = compare.adapt_syft(syft(*[{'name': n, 'version': '1.0', 'purl': 'pkg:pypi/'+n}
+                                              for n in ['example', 'declared-only']]), case['expected']['populations'][0])
+        self.assertEqual(ravel['coordinate_state'], 'mismatch')
+        self.assertEqual(ravel['extra'], syft_result['extra'])
+        self.assertTrue(ravel['native_lifecycle_audit']['differs'])
+        self.assertEqual(ravel['native_lifecycle_audit']['status'], 'passed')
+
+    def test_project_roots_are_selected_from_output_evidence_not_gold_names(self):
+        pom = {'name': 'different-root', 'version': '9.0', 'purl': 'pkg:maven/group/different-root@9.0',
+               'foundBy': 'java-pom-cataloger', 'metadata': {'pomProject': {'artifactId': 'different-root'}}}
+        dep = {'name': 'example', 'version': '1.0', 'purl': 'pkg:maven/group/example@1.0'}
+        pop = population('maven')
+        pop['packages'][0]['name'] = 'group:example'
+        result = compare.adapt_syft(syft(pom, dep), pop)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertEqual(result['records'][0]['role'], 'project')
+        # The same POM-like metadata inside a physical archive must remain package inventory.
+        result = compare.adapt_syft(syft({**pom, 'foundBy': 'java-archive-cataloger'}, dep), pop)
+        self.assertEqual(result['extra'], [('group:different-root', '9.0')])
+
+    def test_trivy_project_graph_and_stdlib_are_not_dependencies(self):
+        scope = {'bom-ref': 'scope', 'type': 'application', 'name': 'go.mod', 'properties': [
+            {'name': 'aquasecurity:trivy:Class', 'value': 'lang-pkgs'},
+            {'name': 'aquasecurity:trivy:Type', 'value': 'gomod'}]}
+        doc = trivy(scope, {'bom-ref': 'root', 'type': 'library', 'name': 'my-project', 'purl': 'pkg:golang/my-project'},
+                    {'bom-ref': 'dep', 'type': 'library', 'name': 'example', 'version': '1.0', 'purl': 'pkg:golang/example'},
+                    {'bom-ref': 'runtime', 'type': 'library', 'name': 'stdlib', 'version': '1.23', 'purl': 'pkg:golang/stdlib'})
+        doc['dependencies'] = [{'ref': 'scope', 'dependsOn': ['root']}, {'ref': 'root', 'dependsOn': ['dep', 'runtime']}]
+        self.assertEqual(compare.adapt_trivy(doc, population('golang'))['coordinate_state'], 'exact')
+        del doc['dependencies']
+        self.assertEqual(compare.adapt_trivy(doc, population('golang'))['coordinate_state'], 'mismatch')
+
     def test_empty_valid_output_is_missing_and_invalid_schema_is_error(self):
         for adapter, empty in [(compare.adapt_syft, syft()), (compare.adapt_trivy, trivy())]:
             with self.subTest(adapter=adapter.__name__):
@@ -100,6 +181,31 @@ class AdapterTests(unittest.TestCase):
 
 
 class ExecutionTests(unittest.TestCase):
+    def test_aggregate_requires_all_results_and_does_not_drop_unknowns(self):
+        def row(state='exact', matched=1, missing=(), extra=()):
+            return {'tools': {'syft': {'execution_state': 'completed', 'coordinates': {
+                'coordinate_state': state, 'matched': matched, 'missing': list(missing), 'extra': list(extra)}}}}
+        total = compare.aggregate([row(), row('mismatch', 1, ['a'], ['b'])], 'syft')
+        self.assertEqual(total['micro_state'], 'available')
+        self.assertEqual((total['matched'], total['missing'], total['extra']), (2, 1, 1))
+        self.assertAlmostEqual(total['f1'], 2/3)
+        for rows in [[row(), row('scope_unresolved')], [row(), {'tools': {}}], []]:
+            total = compare.aggregate(rows, 'syft')
+            self.assertEqual(total['micro_state'], 'incomplete')
+            self.assertNotIn('precision', total)
+
+    def test_selection_includes_all_authored_cases_and_excludes_observed_images(self):
+        with tempfile.TemporaryDirectory() as td:
+            c = self.make_case(Path(td))
+            image = copy.deepcopy(c)
+            image['descriptor']['category'] = 'observed-image'
+            cases = {'test-contract': c, 'image': image}
+            self.assertEqual(compare.select_cases(cases, 'all-contracts'), ['test-contract'])
+            with self.assertRaises(compare.corpus.CorpusError):
+                compare.select_cases(cases, 'all-contracts', 'image')
+            with self.assertRaises(compare.corpus.CorpusError):
+                compare.select_cases(cases, 'all-contracts', 'typo')
+
     def make_case(self, root):
         source = root/'input'
         source.mkdir()
