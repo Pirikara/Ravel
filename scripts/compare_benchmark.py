@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Reproduce a scoped, coordinate-only comparison of three SBOM producers."""
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from urllib.parse import parse_qs, unquote
+import uuid
+
+import benchmark_corpus as corpus
+
+PLATFORM = 'linux/arm64'
+SYFT_IMAGE = 'anchore/syft@sha256:b4f44300227f1b89572cfbf3acef26497085d5928b9604a634db683ab1c5a070'
+TRIVY_IMAGE = 'aquasec/trivy@sha256:a4bff869dd4bc1594b33a0ace89c28b6ece891ace12dc150eadea325cbc16f4f'
+JAVA_DB_REFERENCE = 'ghcr.io/aquasecurity/trivy-java-db@sha256:2a59c15ad540cf7ae6e0e1852609e12ae91a69fd57dccd638a854d35c2cd140d'
+JAVA_DB_SHA256 = 'edcee0a5ddc6a69f398a22a9fc90efa461ddb43644dc60bad5dd7ee92d05db38'
+CASES = (
+    'conan-v1-host-build-contract', 'conan-v2-candidate-set-contract',
+    'gradle-configurations-contract', 'pub-hosted-git-path-contract',
+    'pub-legacy-hosted-contract', 'julia-v1-sources-contract',
+    'julia-v2-uuid-dependencies-contract', 'mix-hex-git-contract',
+    'cocoapods-subspec-sources-contract', 'rebar-v1.1-git-contract',
+    'rebar-v1.2-git-subdir-contract', 'cabal-freeze-constraints-contract',
+    'stack-completed-hackage-contract', 'jar-bundled-inventory-contract',
+    'war-provided-inventory-contract', 'wheel-artifact-identity-contract',
+    'nuget-artifact-identity-contract', 'deb-artifact-epoch-contract',
+    'rpm-artifact-epoch-contract', 'rpm-sqlite-capability-contract',
+)
+SYFT_TYPES = {'java-archive': 'maven', 'dart-pub': 'pub', 'hex': 'hex',
+              'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
+              'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
+UNSCORED = ['dependency_edges', 'declared_origins', 'recorded_origins',
+            'purls', 'hashes', 'placements', 'runtime_activation']
+
+
+def purl(value):
+    if not isinstance(value, str) or not value.startswith('pkg:'):
+        return None, None, {}
+    main, _, query = value[4:].split('#', 1)[0].partition('?')
+    family, slash, name = main.partition('/')
+    if not slash or not family or not name:
+        return None, None, {}
+    if '@' in name[1:]:
+        name = name.rsplit('@', 1)[0]
+    return family, unquote(name), parse_qs(query)
+
+
+def identity(family, name, version, locator='', epoch=None, release=None):
+    pf, pn, qualifiers = purl(locator)
+    if pf == family and pn and family in {'maven', 'npm', 'hex', 'hackage'}:
+        name = pn.replace('/', ':', 1) if family == 'maven' else pn
+    if family in {'rpm', 'deb'}:
+        if release and not (version or '').endswith('-'+release):
+            version = (version or '')+'-'+release
+        epoch = epoch or (qualifiers.get('epoch') or [None])[0]
+        if epoch and str(epoch) != '0' and ':' not in (version or ''):
+            version = str(epoch)+':'+(version or '')
+    return corpus.normalize(name, version, family)
+
+
+def compare_coordinates(actual, pop, unknown=(), notes=()):
+    expected = {corpus.normalize(p['name'], p['version'], pop['ecosystem']) for p in pop['packages']}
+    missing, extra = expected-actual, actual-expected
+    state = 'scope_unresolved' if unknown else 'mismatch' if missing or extra else 'exact'
+    return {'coordinate_state': state, 'matched': len(actual & expected),
+            'expected': len(expected), 'emitted': len(actual),
+            'missing': corpus.sorted_values(missing), 'extra': corpus.sorted_values(extra),
+            'unclassified': list(unknown), 'normalization_notes': list(notes),
+            'unscored': UNSCORED}
+
+
+def adapt_syft(doc, pop):
+    corpus.need(isinstance(doc, dict) and isinstance(doc.get('artifacts'), list)
+                and doc.get('schema', {}).get('version') == '16.1.13', 'unsupported Syft JSON schema')
+    actual, unknown, notes = set(), [], []
+    for item in doc['artifacts']:
+        family = purl(item.get('purl', ''))[0] or SYFT_TYPES.get(item.get('type'))
+        if family is None:
+            unknown.append({k: item.get(k) for k in ['name', 'version', 'type', 'foundBy']})
+            continue
+        if family != pop['ecosystem']:
+            continue
+        version, meta = item.get('version'), item.get('metadata') or {}
+        if (version == 'UNKNOWN' and item.get('foundBy') == 'erlang-rebar-lock-cataloger'
+                and meta.get('version') in {'', None, 'UNKNOWN'}):
+            version = None
+            notes.append('Rebar UNKNOWN sentinel with missing metadata version -> unknown')
+        actual.add(identity(family, item['name'], version, item.get('purl', ''),
+                            meta.get('epoch'), meta.get('release')))
+    return compare_coordinates(actual, pop, unknown, notes)
+
+
+def adapt_trivy(doc, pop):
+    corpus.need(isinstance(doc, dict) and doc.get('bomFormat') == 'CycloneDX'
+                and doc.get('specVersion') == '1.7', 'unsupported Trivy CycloneDX schema')
+    corpus.need(isinstance(doc.get('components', []), list), 'invalid CycloneDX components')
+    actual, unknown, notes = set(), [], []
+
+    def visit(items, depth=0):
+        corpus.need(isinstance(items, list) and depth <= 32 and len(items) <= 100000,
+                    'invalid component hierarchy')
+        for item in items:
+            corpus.need(isinstance(item, dict), 'invalid component record')
+            props = {p['name']: p.get('value') for p in item.get('properties', [])}
+            scope_node = (item.get('type') == 'application' and not item.get('purl')
+                          and not item.get('version') and props.get('aquasecurity:trivy:Class') == 'lang-pkgs'
+                          and props.get('aquasecurity:trivy:Type')
+                          and not props.get('aquasecurity:trivy:PkgID')
+                          and not props.get('aquasecurity:trivy:PkgType'))
+            if scope_node:
+                notes.append('Trivy language-result scope node excluded: '+item.get('name', ''))
+            elif item.get('type') not in {'operating-system', 'file', 'device'}:
+                family = purl(item.get('purl', ''))[0]
+                if family is None and any(p.get('name') == 'aquasecurity:trivy:SourcedDigest'
+                                          and re.fullmatch(r'rpm-sigmd5:md5:[0-9a-f]{32}', p.get('value', ''))
+                                          for p in item.get('properties', [])):
+                    family = 'rpm'
+                    notes.append('RPM classification from explicit Trivy rpm-sigmd5 source: '+item['name'])
+                if family is None:
+                    unknown.append({k: item.get(k) for k in ['name', 'version', 'type', 'bom-ref']})
+                elif family == pop['ecosystem']:
+                    actual.add(identity(family, item['name'], item.get('version'), item.get('purl', '')))
+            visit(item.get('components', []), depth+1)
+
+    visit(doc.get('components', []))
+    return compare_coordinates(actual, pop, unknown, notes)
+
+
+def adapt_ravel(doc, case):
+    scoped = copy.deepcopy(case)
+    pop = scoped['expected']['populations'][0]
+    pop['metrics'] = ['coordinate_recall', 'coordinate_precision']
+    scored = corpus.score_document(doc, scoped)[0]
+    recall, precision = scored['metrics']['coordinate_recall'], scored['metrics']['coordinate_precision']
+    unknown = scored['unclassified_components']
+    state = 'scope_unresolved' if unknown else 'exact' if scored['status'] == 'passed' else 'mismatch'
+    return {'coordinate_state': state, 'matched': recall['matched'], 'expected': recall['expected'],
+            'emitted': precision['emitted'], 'missing': recall['missing'], 'extra': precision['extra'],
+            'unclassified': unknown, 'normalization_notes': [], 'unscored': UNSCORED}
+
+
+def profile(case):
+    descriptor = case['descriptor']
+    corpus.need(descriptor['category'] == 'authored-contract'
+                and descriptor['target']['kind'] == 'files', 'comparison requires authored files')
+    pops = case['expected']['populations']
+    corpus.need(len(pops) == 1 and pops[0]['closed_world'], 'comparison scope is not a single closed population')
+    corpus.need(pops[0]['lifecycle'] in {'resolved-declaration', 'artifact', 'installed-metadata'},
+                'unsupported comparison lifecycle')
+    suffixes = {Path(ref['path']).suffix.lower() for ref in descriptor['target']['files']}
+    return {'rootfs': descriptor['target'].get('layout') == 'rootfs',
+            'artifact': pops[0]['lifecycle'] == 'artifact',
+            'syft_nested': bool(suffixes & {'.whl', '.nupkg'}), 'rpm_archive': '.rpm' in suffixes}
+
+
+def scan_arguments(tool, image, mount, options):
+    if tool == 'ravel':
+        args = [image, 'scan', mount, '--format', 'ravel-json']
+        return args + (['--manager', 'oci', '--platform', PLATFORM, '--no-cache'] if options['rootfs'] else
+                       ['--all', '--recursive', '--include-test-and-vendor', '--include-archives', '--include-binaries'])
+    if tool == 'syft':
+        env = ['-e', 'SYFT_CHECK_FOR_APP_UPDATE=false', '-e', 'SYFT_JAVA_USE_NETWORK=false',
+               '-e', 'SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES=true']
+        if options['syft_nested']:
+            env += ['-e', 'SYFT_PACKAGE_NESTED_ARCHIVE_MAX_DEPTH=2',
+                    '-e', 'SYFT_PACKAGE_NESTED_ARCHIVE_MAX_MEMORY_BYTES=33554432',
+                    '-e', 'SYFT_PACKAGE_NESTED_ARCHIVE_MAX_DISK_BYTES=67108864']
+        args = env+[image, 'scan', ('docker-archive:' if options['rootfs'] else 'dir:')+mount,
+                    '-o', 'syft-json', '--parallelism', '2', '--override-default-catalogers', 'all']
+        return args+(['--platform', PLATFORM] if options['rootfs'] else [])
+    corpus.need(tool == 'trivy', 'unknown producer')
+    args = ['-e', 'TRIVY_EXPERIMENTAL_RPM_ARCHIVE=true'] if options['rpm_archive'] else []
+    args += [image]
+    if options['rootfs']:
+        args += ['image', '--input', mount, '--platform', PLATFORM]
+    else:
+        args += ['rootfs' if options['artifact'] and not options['rpm_archive'] else 'fs', mount]
+    args += ['--format', 'cyclonedx', '--offline-scan', '--skip-db-update', '--skip-java-db-update',
+             '--skip-version-check', '--disable-telemetry', '--parallel', '1', '--cache-dir', '/tmp/trivy',
+             '--no-progress', '--detection-priority', 'comprehensive']
+    if not options['rootfs'] and not options['artifact']:
+        args += ['--include-dev-deps']
+    return args
+
+
+def verify_java_cache(cache, expected=JAVA_DB_SHA256):
+    db = cache/'java-db/trivy-java.db'
+    corpus.need(db.is_file() and 0 < db.stat().st_size <= 3*1024**3, 'missing or oversized Java DB')
+    corpus.need(corpus.digest(db) == expected, 'Java DB snapshot hash mismatch')
+    metadata = cache/'java-db/metadata.json'
+    corpus.need(corpus.read_json(metadata).get('Version') == 1, 'unsupported Java DB version')
+    return {'reference': JAVA_DB_REFERENCE, 'database_sha256': expected,
+            'bytes': db.stat().st_size, 'metadata_sha256': corpus.digest(metadata)}
+
+
+def run_case(case, images, cache, output, timeout, checkpoint=lambda: None, row=None):
+    options = profile(case)
+    if row is None:
+        row = {}
+    row.update(id=case['descriptor']['id'], descriptor_sha256=case['descriptor_sha256'],
+               input_files=case['descriptor']['target']['files'], profile=options,
+               state='running', tools={t: {'execution_state': 'not_run'} for t in images})
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='ravel-compare-') as td:
+        td = Path(td)
+        source = corpus.safe_path(case['home'], case['descriptor']['target']['directory'])
+        copied = td/'input'
+        shutil.copytree(source, copied)
+        for ref in row['input_files']:
+            original = corpus.safe_path(case['home'], ref['path'])
+            corpus.need(corpus.digest(copied/original.relative_to(source)) == ref['sha256'], 'materialized input changed')
+        materialized = td/'image.tar' if options['rootfs'] else copied
+        if options['rootfs']:
+            corpus.rootfs_archive(copied, materialized, PLATFORM)
+        row['materialization'] = {'kind': 'docker-archive' if options['rootfs'] else 'directory',
+                                  'sha256': corpus.digest(materialized) if options['rootfs'] else None}
+        for tool, image in images.items():
+            row['tools'][tool] = {'execution_state': 'running'}
+            checkpoint()
+            scratch = td/tool
+            scratch.mkdir()
+            if tool == 'trivy':
+                (scratch/'trivy/java-db').mkdir(parents=True)
+            cname = 'ravel-compare-'+uuid.uuid4().hex
+            mount = '/input/image.tar' if options['rootfs'] else '/input'
+            args = ['docker', 'run', '--rm', '--name', cname, '--network', 'none', '--read-only',
+                    '--memory', '1g', '--memory-swap', '1g', '--cpus', '2', '--pids-limit', '256',
+                    '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'GOMEMLIMIT=256MiB', '-e', 'GOMAXPROCS=2',
+                    '-v', str(materialized)+':'+mount+':ro', '-v', str(scratch)+':/tmp:rw']
+            if tool == 'trivy':
+                args += ['-v', str(cache/'java-db')+':/tmp/trivy/java-db:ro']
+            args += scan_arguments(tool, image, mount, options)
+            result = corpus.command(args, output/(tool+'.json'), output/(tool+'.log'), timeout, container=cname)
+            state = 'timeout' if result['exit'] == 124 else 'scan_error' if result['exit'] else 'completed'
+            record = {'execution_state': state, 'scan': result}
+            if not result['exit']:
+                try:
+                    doc = corpus.read_json(output/(tool+'.json'))
+                    record['coordinates'] = (adapt_ravel(doc, case) if tool == 'ravel' else
+                                             adapt_syft(doc, case['expected']['populations'][0]) if tool == 'syft' else
+                                             adapt_trivy(doc, case['expected']['populations'][0]))
+                except (corpus.CorpusError, KeyError, TypeError, ValueError) as error:
+                    record.update(execution_state='adapter_error', error=str(error))
+            row['tools'][tool] = record
+            corpus.dump(output/'case-results.json', row)
+            print(row['id'], tool, record['execution_state'], record.get('coordinates', {}).get('coordinate_state', ''), flush=True)
+            checkpoint()
+    row['state'] = 'completed'
+    return row
+
+
+def write_reports(output, metadata, rows, error=None):
+    data = {'schema_version': 1, 'scope': 'coordinate-only; 20 authored contracts maximum',
+            'metadata': metadata, 'unscored': UNSCORED, 'cases': rows}
+    if error:
+        data['setup_error'] = error
+    corpus.dump(output/'results.json', data)
+    lines = ['# SBOMツールの座標比較', '',
+             '**workflowの成功は処理の完走を示します。全ツールの座標一致を意味しません。**',
+             '人工fixture内の名前・版のみを比較します。実プロジェクトの精度・総合順位・外部レビュー結果には換算しません。',
+             '取得元・依存辺・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
+             '- Corpus: `'+metadata.get('corpus_commit', 'unknown')+'`',
+             '- Ravel source: `'+metadata.get('ravel_commit', 'unknown')+'`',
+             '- 逐次走査・オフライン・2 CPU・RAM/swap合計1 GiB。入力やoracleコードは実行しません。', '',
+             '| ケース | Ravel | Syft | Trivy |', '| --- | --- | --- | --- |']
+    for row in rows:
+        cells = []
+        for tool in ['ravel', 'syft', 'trivy']:
+            r = row.get('tools', {}).get(tool, {'execution_state': 'not_run'})
+            if r['execution_state'] != 'completed':
+                cells.append(r['execution_state'])
+            else:
+                c = r['coordinates']
+                cells.append(f"{c['coordinate_state']}: {c['matched']}/{c['expected']}、余 {len(c['extra'])}")
+        lines.append('| '+row['id']+' | '+' | '.join(cells)+' |')
+    lines += ['', 'exact=座標一致、mismatch=欠落／余分あり、scope_unresolved=分類できない出力あり。',
+              '分母はケース内の異なる名前・版です。未実行や実行エラーは座標0件と区別します。',
+              '全cataloger／開発依存、Wheel/NuGetの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
+              'Conan 2は全候補の棚卸し、JuliaはManifest単体、成果物は含有パッケージの棚卸しです。',
+              'これらの契約との不一致を、ツール全体の言語未対応や実プロジェクトの誤検出率とは扱いません。']
+    if error:
+        lines += ['', 'セットアップエラー: '+corpus.cell(error)]
+    lines += ['', '## 差分', '']
+    for row in rows:
+        for tool, record in row.get('tools', {}).items():
+            c = record.get('coordinates')
+            if c and c['coordinate_state'] != 'exact':
+                lines += [f"- {row['id']} / {tool}: 欠落 `{json.dumps(c['missing'], ensure_ascii=False)}`、"
+                          f"余分 `{json.dumps(c['extra'], ensure_ascii=False)}`、分類不能 `{json.dumps(c['unclassified'], ensure_ascii=False)}`"]
+    (output/'report.md').write_text('\n'.join(lines)+'\n')
+
+
+def exit_code(rows, setup_error=None):
+    if setup_error or not rows or any(row['state'] != 'completed' or any(
+            row.get('tools', {}).get(t, {}).get('execution_state') != 'completed'
+            for t in ['ravel', 'syft', 'trivy']) for row in rows):
+        return 2
+    if any(row['tools']['ravel']['coordinates']['coordinate_state'] != 'exact' for row in rows):
+        return 1
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--corpus', type=Path, required=True)
+    parser.add_argument('--corpus-commit', default=corpus.CORPUS_COMMIT)
+    parser.add_argument('--ravel-image', required=True)
+    parser.add_argument('--ravel-commit', required=True)
+    parser.add_argument('--java-cache', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--case', default='', choices=['', *CASES])
+    parser.add_argument('--timeout-seconds', type=int, default=300)
+    args = parser.parse_args()
+    output, root, cache = args.output.resolve(), args.corpus.resolve(), args.java_cache.resolve()
+    if output.is_relative_to(root) or root.is_relative_to(output):
+        parser.error('output and corpus must not contain each other')
+    output.mkdir(parents=True, exist_ok=False)
+    metadata = {'corpus_commit': args.corpus_commit, 'ravel_commit': args.ravel_commit,
+                'platform': PLATFORM, 'adapter_sha256': corpus.digest(Path(__file__)),
+                'corpus_consumer_sha256': corpus.digest(Path(corpus.__file__)),
+                'scan_timeout_seconds': args.timeout_seconds}
+    rows, setup_error = [], None
+    try:
+        corpus.need(1 <= args.timeout_seconds <= 1800, 'invalid timeout')
+        for value in [args.corpus_commit, args.ravel_commit]:
+            corpus.need(re.fullmatch('[0-9a-f]{40}', value), 'full source commits required')
+        actual = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True, timeout=30).strip()
+        corpus.need(actual == args.corpus_commit, 'corpus checkout is not at requested commit')
+        corpus.need(subprocess.run(['git', '-C', str(root), 'diff', '--quiet', 'HEAD', '--'], timeout=30).returncode == 0,
+                    'corpus has modified tracked data')
+        cases = {c['descriptor']['id']: c for c in corpus.load_corpus(root)}
+        wanted = [args.case] if args.case else list(CASES)
+        corpus.need(all(cid in cases for cid in wanted), 'comparison cases missing from corpus')
+        rows = [{'id': cid, 'state': 'not_run', 'tools': {t: {'execution_state': 'not_run'} for t in ['ravel', 'syft', 'trivy']}}
+                for cid in wanted]
+        metadata['catalog_sha256'] = corpus.digest(root/'catalog.json')
+        metadata['java_db'] = verify_java_cache(cache)
+        images, metadata['tools'] = {}, {}
+        for tool, image in [('ravel', args.ravel_image), ('syft', SYFT_IMAGE), ('trivy', TRIVY_IMAGE)]:
+            info = json.loads(subprocess.check_output(['docker', 'image', 'inspect', image], text=True, timeout=30))[0]
+            corpus.need(info.get('Architecture') == 'arm64' and info.get('Os') == 'linux', 'native Linux arm64 images required')
+            images[tool] = info['Id']
+            version = subprocess.check_output(['docker', 'run', '--rm', '--network', 'none', '--read-only',
+                                              '--memory', '256m', '--memory-swap', '256m', '--cpus', '2',
+                                              '-e', 'SYFT_CHECK_FOR_APP_UPDATE=false', info['Id'], 'version'],
+                                             text=True, timeout=30).strip()
+            if tool == 'ravel':
+                corpus.need(args.ravel_commit in version, 'Ravel version does not match source commit')
+            metadata['tools'][tool] = {'reference': image, 'image_id': info['Id'], 'version': version}
+        write_reports(output, metadata, rows)
+        for i, cid in enumerate(wanted):
+            try:
+                rows[i]['state'] = 'running'
+                write_reports(output, metadata, rows)
+                run_case(cases[cid], images, cache, output/cid, args.timeout_seconds,
+                         checkpoint=lambda: write_reports(output, metadata, rows), row=rows[i])
+            except (corpus.CorpusError, OSError, ValueError, subprocess.SubprocessError) as error:
+                rows[i].update(state='preparation_error', error=str(error))
+            write_reports(output, metadata, rows)
+    except (corpus.CorpusError, OSError, ValueError, subprocess.SubprocessError) as error:
+        setup_error = str(error)
+    write_reports(output, metadata, rows, setup_error)
+    return exit_code(rows, setup_error)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

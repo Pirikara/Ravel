@@ -150,7 +150,7 @@ Observed images have open populations: extra coordinates are retained for
 review and are not scored as false positives. Authored contracts check specific
 metadata interpretations. Neither suite establishes universal inventory
 completeness, a tool ranking, or an overall accuracy percentage. The current
-runner invokes Ravel only; it does not run Syft or Trivy.
+runner invokes Ravel only. A separate coordinate comparison below runs Syft and Trivy.
 
 ## Replay locally
 
@@ -172,3 +172,81 @@ that requires those exact images to exist in Docker already; it does not fall
 back to mutable tags. The report records the chosen policy and the supplied
 source identity. Local users are responsible for building the specified Ravel
 revision; the workflow itself builds and supplies the checked-out revision.
+
+## Reproduce the three-tool coordinate comparison
+
+The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
+runs Ravel, Syft 1.57.2 and Trivy 0.77.0 on the same **20 authored contracts**:
+the eight language-format contracts added in corpus PR #10 and twelve
+ecosystem/artifact contracts added in PR #11. This is a scoped comparison of
+distinct names and versions, not the full 88-case benchmark or a tool ranking.
+The corpus remains data-only; execution and adaptation live in Ravel.
+
+```sh
+gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main
+gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
+  -f case_id=jar-bundled-inventory-contract
+```
+
+The optional `case_id` selects one of those 20 contracts; `timeout_seconds`
+defaults to 300 per scan (1–1800). The job runs natively on Linux ARM64. Corpus,
+Syft/Trivy manifests and Trivy's Java DB are pinned by immutable digests.
+Ravel is built from the selected workflow revision. Tools and the approximately
+1 GB compressed Java DB are acquired before scanning. The consumer verifies
+the unpacked DB's SHA-256; it never substitutes a newer snapshot on failure.
+Scans run sequentially and offline with the same 1 GiB memory/swap limit.
+The scan step has a 25-minute limit and the whole job a 40-minute limit;
+raising a per-scan timeout does not extend these batch limits.
+
+Both external tools use development dependencies and broad cataloging options.
+Syft uses all built-in package catalogers, with bounded nested archive handling
+for Wheel and NuGet. Trivy uses CycloneDX output, rootfs mode for package
+artifacts, and its experimental RPM archive analyzer. The exact commands,
+image IDs, tool versions, DB hash and input hashes accompany every result.
+
+The [consumer](../scripts/compare_benchmark.py) has explicit schema checks and
+normalizations: Maven group/artifact and Hex package aliases use PURL identity;
+RPM/DEB epochs and releases are retained. Syft's Rebar `UNKNOWN` sentinel maps
+to an unknown version only when that cataloger also lacks a metadata version.
+Actual Git revisions are never normalized to release versions or discarded.
+Trivy's explicitly marked language-result scope nodes are excluded. When an
+isolated RPM database lacks OS identification and package PURLs, its explicit
+`rpm-sigmd5` digest provenance still identifies RPM records; expected names or
+the expected ecosystem never supply a missing classification.
+Unknown output classes produce `scope_unresolved`, not a clean match. Expected
+package names never filter the output. Conan 2 scores all recorded candidates;
+Julia scores a standalone Manifest; artifact cases score physical inventory.
+Differences in these scopes require interpretation, not a blanket claim that
+a tool lacks an ecosystem.
+
+The Japanese summary separates `execution_state` from `coordinate_state`.
+`exact` means the scoped coordinate sets match. **A green workflow means all
+three tools completed and Ravel matched; it does not mean Syft and Trivy matched.**
+External-tool differences remain visible without failing the job. Setup,
+execution, timeout or adapter failures fail the run; Ravel differences also fail.
+Origins, dependency edges, PURL correctness, hashes, placement and runtime
+activation are explicitly unscored for all three tools in this comparison.
+
+Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,
+the report, every native output and stderr log, and setup metadata. Results are
+checkpointed before and after every scan. Artifacts are attempted after failure,
+retained for 14 days, and never committed. The report also appears in the job
+log and summary. Artifact downloads may require GitHub sign-in; anyone can fork
+the public repository and rerun this read-only workflow without repository secrets.
+Reproducibility does not constitute third-party verification of the expectations.
+
+For local replay, use native Linux ARM64 Docker images (including Docker on
+Apple Silicon), Python 3.11+, the pinned corpus checkout, and a Ravel container
+whose `version` includes the full source SHA. Pull the pinned producer images
+and download the pinned Java DB using the acquisition step in the workflow, then:
+
+```sh
+python3 scripts/compare_benchmark.py \
+  --corpus /path/to/sbom-benchmark --ravel-image ravel-comparison:local \
+  --ravel-commit FULL_RAVEL_COMMIT_SHA --java-cache /path/to/java-cache \
+  --output /path/to/new-comparison-directory
+```
+
+Review changes to producer versions, schemas, normalizations, cases and DB
+snapshots together through a pull request. These settings define the experiment;
+changing them can change the result without a scanner regression.

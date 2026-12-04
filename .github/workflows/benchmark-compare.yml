@@ -1,0 +1,120 @@
+name: SBOM coordinate comparison
+
+on:
+  workflow_dispatch:
+    inputs:
+      case_id:
+        description: Optional exact case ID (empty runs the 20 reviewed contracts)
+        type: string
+        default: ''
+      timeout_seconds:
+        description: Per-producer scan timeout in seconds (1-1800)
+        type: number
+        default: 300
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbom-coordinate-comparison
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      CORPUS_COMMIT: 5d3afef8ab5a2745db3c75e4b34f77102fb26c67
+      BENCHMARK_CASE: ${{ inputs.case_id }}
+      BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: 512MiB
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate request and export immutable producer references
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, 'scripts')
+          import compare_benchmark as comparison
+          case = os.environ['BENCHMARK_CASE']
+          assert not case or case in comparison.CASES, 'unsupported comparison case'
+          assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800, 'invalid timeout'
+          refs = dict(SYFT_IMAGE=comparison.SYFT_IMAGE, TRIVY_IMAGE=comparison.TRIVY_IMAGE,
+                      JAVA_DB_REFERENCE=comparison.JAVA_DB_REFERENCE)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              for key, value in refs.items():
+                  f.write(key+'='+value+'\n')
+          request = {key: os.environ[key] for key in (
+              'GITHUB_SHA', 'CORPUS_COMMIT', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT')}
+          request.update(refs)
+          (pathlib.Path(os.environ['RUNNER_TEMP'])/'comparison-request.json').write_text(json.dumps(request, indent=2)+'\n')
+          PY
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: Pirikara/sbom-benchmark
+          ref: 5d3afef8ab5a2745db3c75e4b34f77102fb26c67
+          path: .benchmark-corpus
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the selected Ravel revision
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/comparison-runner"
+          CGO_ENABLED=0 go build -p 2 -trimpath -ldflags "-X main.version=benchmark-$GITHUB_SHA" \
+            -o "$RUNNER_TEMP/comparison-runner/ravel" ./cmd/ravel \
+            2>&1 | tee "$RUNNER_TEMP/comparison-build.log"
+          printf 'FROM scratch\nCOPY ravel /ravel\nENTRYPOINT ["/ravel"]\n' \
+            > "$RUNNER_TEMP/comparison-runner/Dockerfile"
+          docker build --tag ravel-comparison:local "$RUNNER_TEMP/comparison-runner"
+      - name: Test output adapters
+        run: python3 -m unittest discover -s scripts -p 'test_*benchmark*.py' -v
+      - name: Acquire pinned tools and Java metadata database
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          docker pull --platform linux/arm64 "$SYFT_IMAGE"
+          docker pull --platform linux/arm64 "$TRIVY_IMAGE"
+          mkdir -p "$RUNNER_TEMP/comparison-java-cache"
+          docker run --rm --memory 1g --memory-swap 1g --cpus 2 --pids-limit 256 \
+            --user "$(id -u):$(id -g)" -e GOMEMLIMIT=256MiB -e GOMAXPROCS=2 \
+            -v "$RUNNER_TEMP/comparison-java-cache:/cache:rw" \
+            "$TRIVY_IMAGE" image --download-java-db-only \
+            --java-db-repository "$JAVA_DB_REFERENCE" --cache-dir /cache \
+            --skip-version-check --disable-telemetry --no-progress \
+            2>&1 | tee "$RUNNER_TEMP/comparison-java-db-download.log"
+      - name: Compare coordinates offline
+        timeout-minutes: 25
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          python3 scripts/compare_benchmark.py \
+            --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" --corpus-commit "$CORPUS_COMMIT" \
+            --ravel-image ravel-comparison:local --ravel-commit "$GITHUB_SHA" \
+            --java-cache "$RUNNER_TEMP/comparison-java-cache" \
+            --output "$RUNNER_TEMP/comparison-results" \
+            --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT"
+      - name: Publish coordinate differences
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/comparison-results/report.md"; then
+            cat "$RUNNER_TEMP/comparison-results/report.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Comparison did not reach scanning; inspect setup/build logs.\n' \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: sbom-coordinate-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/comparison-results
+            ${{ runner.temp }}/comparison-request.json
+            ${{ runner.temp }}/comparison-build.log
+            ${{ runner.temp }}/comparison-java-db-download.log
+          retention-days: 14
+          if-no-files-found: warn
