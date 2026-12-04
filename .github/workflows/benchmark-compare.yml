@@ -3,8 +3,13 @@ name: SBOM coordinate comparison
 on:
   workflow_dispatch:
     inputs:
+      suite:
+        description: Authored fixture selection
+        type: choice
+        options: [all-contracts, reviewed20]
+        default: all-contracts
       case_id:
-        description: Optional exact case ID (empty runs the 20 reviewed contracts)
+        description: Optional exact case ID within the selected suite
         type: string
         default: ''
       timeout_seconds:
@@ -25,6 +30,7 @@ jobs:
     timeout-minutes: 40
     env:
       CORPUS_COMMIT: 5d3afef8ab5a2745db3c75e4b34f77102fb26c67
+      BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
       GOMAXPROCS: '2'
@@ -40,7 +46,9 @@ jobs:
           sys.path.insert(0, 'scripts')
           import compare_benchmark as comparison
           case = os.environ['BENCHMARK_CASE']
-          assert not case or case in comparison.CASES, 'unsupported comparison case'
+          import re
+          assert not case or re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}', case), 'invalid case ID'
+          assert os.environ['BENCHMARK_SUITE'] in {'all-contracts', 'reviewed20'}, 'invalid suite'
           assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800, 'invalid timeout'
           refs = dict(SYFT_IMAGE=comparison.SYFT_IMAGE, TRIVY_IMAGE=comparison.TRIVY_IMAGE,
                       JAVA_DB_REFERENCE=comparison.JAVA_DB_REFERENCE)
@@ -48,7 +56,7 @@ jobs:
               for key, value in refs.items():
                   f.write(key+'='+value+'\n')
           request = {key: os.environ[key] for key in (
-              'GITHUB_SHA', 'CORPUS_COMMIT', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT')}
+              'GITHUB_SHA', 'CORPUS_COMMIT', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT')}
           request.update(refs)
           (pathlib.Path(os.environ['RUNNER_TEMP'])/'comparison-request.json').write_text(json.dumps(request, indent=2)+'\n')
           PY
@@ -97,7 +105,7 @@ jobs:
             --ravel-image ravel-comparison:local --ravel-commit "$GITHUB_SHA" \
             --java-cache "$RUNNER_TEMP/comparison-java-cache" \
             --output "$RUNNER_TEMP/comparison-results" \
-            --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT"
+            --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT"
       - name: Publish coordinate differences
         if: always()
         run: |

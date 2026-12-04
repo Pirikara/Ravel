@@ -31,10 +31,12 @@ CASES = (
     'nuget-artifact-identity-contract', 'deb-artifact-epoch-contract',
     'rpm-artifact-epoch-contract', 'rpm-sqlite-capability-contract',
 )
-SYFT_TYPES = {'java-archive': 'maven', 'dart-pub': 'pub', 'hex': 'hex',
+SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate': 'cargo',
+              'go-module': 'golang', 'php-composer': 'composer', 'swift': 'swift',
+              'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
-UNSCORED = ['dependency_edges', 'declared_origins', 'recorded_origins',
+UNSCORED = ['package_lifecycle', 'dependency_edges', 'declared_origins', 'recorded_origins',
             'purls', 'hashes', 'placements', 'runtime_activation']
 
 
@@ -63,43 +65,79 @@ def identity(family, name, version, locator='', epoch=None, release=None):
     return corpus.normalize(name, version, family)
 
 
-def compare_coordinates(actual, pop, unknown=(), notes=()):
+def record(identifier, family, name, version, role='package', evidence=None):
+    return {'id': identifier, 'ecosystem': 'r' if family == 'cran' else family,
+            'name': name, 'version': version, 'role': role, 'evidence': evidence or {}}
+
+
+def compare_coordinates(records, pop, notes=()):
+    """All producers use this projection; expected names never select records.
+
+    Package lifecycle is retained as source evidence but is not filtered here.
+    Only a declared-project population selects project identities instead of packages.
+    """
+    wanted_role = 'project' if pop['lifecycle'] == 'declared-project' else 'package'
+    selected = [r for r in records if r['role'] == wanted_role and r['ecosystem'] == pop['ecosystem'] and r['name']]
+    unknown = [r for r in records if r['role'] == wanted_role and (r['ecosystem'] is None or not r['name'])]
+    actual = {corpus.normalize(r['name'], r['version'], pop['ecosystem']) for r in selected}
     expected = {corpus.normalize(p['name'], p['version'], pop['ecosystem']) for p in pop['packages']}
     missing, extra = expected-actual, actual-expected
     state = 'scope_unresolved' if unknown else 'mismatch' if missing or extra else 'exact'
     return {'coordinate_state': state, 'matched': len(actual & expected),
             'expected': len(expected), 'emitted': len(actual),
             'missing': corpus.sorted_values(missing), 'extra': corpus.sorted_values(extra),
-            'unclassified': list(unknown), 'normalization_notes': list(notes),
-            'unscored': UNSCORED}
+            'unclassified': unknown, 'normalization_notes': list(notes),
+            'unscored': UNSCORED, 'records': records,
+            'difference_status': 'provisional' if unknown else 'final',
+            'projection': 'project identity' if wanted_role == 'project' else 'whole-fixture package coordinates; lifecycle unscored'}
 
 
 def adapt_syft(doc, pop):
     corpus.need(isinstance(doc, dict) and isinstance(doc.get('artifacts'), list)
                 and doc.get('schema', {}).get('version') == '16.1.13', 'unsupported Syft JSON schema')
-    actual, unknown, notes = set(), [], []
+    records, notes = [], []
     for item in doc['artifacts']:
-        family = purl(item.get('purl', ''))[0] or SYFT_TYPES.get(item.get('type'))
-        if family is None:
-            unknown.append({k: item.get(k) for k in ['name', 'version', 'type', 'foundBy']})
-            continue
-        if family != pop['ecosystem']:
-            continue
+        family = purl(item.get('purl', ''))[0]
+        if family not in corpus.FAMILIES | {'cran'}:
+            family = SYFT_TYPES.get(item.get('type'))
         version, meta = item.get('version'), item.get('metadata') or {}
         if (version == 'UNKNOWN' and item.get('foundBy') == 'erlang-rebar-lock-cataloger'
                 and meta.get('version') in {'', None, 'UNKNOWN'}):
             version = None
             notes.append('Rebar UNKNOWN sentinel with missing metadata version -> unknown')
-        actual.add(identity(family, item['name'], version, item.get('purl', ''),
-                            meta.get('epoch'), meta.get('release')))
-    return compare_coordinates(actual, pop, unknown, notes)
+        if (version == 'UNKNOWN' and item.get('foundBy') == 'ruby-gemspec-cataloger'
+                and meta.get('version') in {'', None}):
+            version = None
+            notes.append('Gemspec UNKNOWN sentinel with missing metadata version -> unknown')
+        name, version = identity(family, item['name'], version, item.get('purl', ''),
+                                 meta.get('epoch'), meta.get('release'))
+        installed_gemspec = any('/specifications/' in '/'+loc.get('path', '').lstrip('/')
+                                for loc in item.get('locations', []))
+        role = 'project' if item.get('foundBy') == 'ruby-gemspec-cataloger' and not installed_gemspec else 'package'
+        if item.get('foundBy') == 'java-pom-cataloger' and meta.get('pomProject'):
+            role = 'project'
+        if (item.get('foundBy') == 'javascript-package-cataloger' and any(
+                '/node_modules/' not in '/'+loc.get('path', '').lstrip('/') for loc in item.get('locations', []))):
+            role = 'project'
+        records.append(record(item.get('id'), family, name, version, role,
+                              {k: item.get(k) for k in ['type', 'foundBy', 'locations', 'metadataType']}))
+    projects = {(r['ecosystem'], r['name'], r['version'], str(Path(loc['path']).parent))
+                for r in records if r['role'] == 'project'
+                for loc in (r['evidence'].get('locations') or [])}
+    for item, r in zip(doc['artifacts'], records):
+        if (item.get('metadataType') == 'javascript-npm-package-lock-entry'
+                and not (item.get('metadata') or {}).get('resolved')
+                and any((r['ecosystem'], r['name'], r['version'], str(Path(loc['path']).parent)) in projects
+                        for loc in item.get('locations', []))):
+            r['role'] = 'project'
+    return compare_coordinates(records, pop, notes)
 
 
 def adapt_trivy(doc, pop):
     corpus.need(isinstance(doc, dict) and doc.get('bomFormat') == 'CycloneDX'
                 and doc.get('specVersion') == '1.7', 'unsupported Trivy CycloneDX schema')
     corpus.need(isinstance(doc.get('components', []), list), 'invalid CycloneDX components')
-    actual, unknown, notes = set(), [], []
+    records, notes = [], []
 
     def visit(items, depth=0):
         corpus.need(isinstance(items, list) and depth <= 32 and len(items) <= 100000,
@@ -112,36 +150,79 @@ def adapt_trivy(doc, pop):
                           and props.get('aquasecurity:trivy:Type')
                           and not props.get('aquasecurity:trivy:PkgID')
                           and not props.get('aquasecurity:trivy:PkgType'))
+            role = 'scope' if scope_node or item.get('type') in {'operating-system', 'file', 'device'} else 'package'
             if scope_node:
                 notes.append('Trivy language-result scope node excluded: '+item.get('name', ''))
-            elif item.get('type') not in {'operating-system', 'file', 'device'}:
+            family = None
+            if role == 'package':
                 family = purl(item.get('purl', ''))[0]
+                if family not in corpus.FAMILIES | {'cran'}:
+                    family = None
+                if family is None and props.get('aquasecurity:trivy:PkgType') == 'swift':
+                    family = 'swift'
                 if family is None and any(p.get('name') == 'aquasecurity:trivy:SourcedDigest'
                                           and re.fullmatch(r'rpm-sigmd5:md5:[0-9a-f]{32}', p.get('value', ''))
                                           for p in item.get('properties', [])):
                     family = 'rpm'
                     notes.append('RPM classification from explicit Trivy rpm-sigmd5 source: '+item['name'])
-                if family is None:
-                    unknown.append({k: item.get(k) for k in ['name', 'version', 'type', 'bom-ref']})
-                elif family == pop['ecosystem']:
-                    actual.add(identity(family, item['name'], item.get('version'), item.get('purl', '')))
+            name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))
+            records.append(record(item.get('bom-ref'), family, name, version, role,
+                                  {'type': item.get('type'), 'properties': item.get('properties', [])}))
             visit(item.get('components', []), depth+1)
 
     visit(doc.get('components', []))
-    return compare_coordinates(actual, pop, unknown, notes)
+    # Trivy POM/go.mod result scopes point to the project node, not directly to dependencies.
+    # This follows emitted graph structure; it never compares names to an expectation.
+    graph = {d['ref']: d.get('dependsOn', []) for d in doc.get('dependencies', [])}
+    project_ids = {child for r in records if r['role'] == 'scope'
+                   and any(p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'pom', 'gomod'}
+                           for p in r['evidence'].get('properties', []))
+                   and len(graph.get(r['id'], [])) == 1
+                   for child in graph.get(r['id'], [])}
+    for r in records:
+        if r['id'] in project_ids:
+            r['role'] = 'project'
+        if r['ecosystem'] == 'golang' and r['name'] == 'stdlib':
+            r['role'] = 'runtime'
+    return compare_coordinates(records, pop, notes)
 
 
 def adapt_ravel(doc, case):
+    corpus.need(isinstance(doc, dict) and doc.get('schemaVersion') == '0.1'
+                and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list),
+                'unsupported Ravel schema')
+    pop = case['expected']['populations'][0]
+    records = []
+    for item in doc['components']:
+        artifact = any(e.get('collector') in corpus.ARTIFACTS for e in item.get('evidence', []))
+        kind = item.get('kind')
+        role = ('package' if kind in {'package', 'module'} or artifact and kind in {'application', 'file'}
+                else 'runtime' if kind == 'runtime' else 'scope')
+        if any(e.get('collector') == 'ruby-gemspec' for e in item.get('evidence', [])):
+            role = 'project'
+        elif kind == 'application' and not artifact and any(
+                e.get('method') in {'manifest-analysis', 'source-analysis'} for e in item.get('evidence', [])):
+            role = 'project'
+        family = corpus.family_of(item)
+        name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))
+        records.append(record(item.get('id'), family, name, version, role,
+                              {'kind': kind, 'evidence': item.get('evidence', [])}))
+    root = doc.get('root')
+    if root and root.get('evidence', {}).get('method') == 'declared':
+        # The native root carries a manager rather than a PURL; collector evidence identifies its ecosystem.
+        family = corpus.family_of({'evidence': [root.get('evidence', {})]})
+        records.append(record('@document-root', family, root['name'], root.get('version'), 'project', root.get('evidence')))
+    result = compare_coordinates(records, pop)
+    # This is an audit only. It cannot replace the common primary projection.
     scoped = copy.deepcopy(case)
-    pop = scoped['expected']['populations'][0]
-    pop['metrics'] = ['coordinate_recall', 'coordinate_precision']
-    scored = corpus.score_document(doc, scoped)[0]
-    recall, precision = scored['metrics']['coordinate_recall'], scored['metrics']['coordinate_precision']
-    unknown = scored['unclassified_components']
-    state = 'scope_unresolved' if unknown else 'exact' if scored['status'] == 'passed' else 'mismatch'
-    return {'coordinate_state': state, 'matched': recall['matched'], 'expected': recall['expected'],
-            'emitted': precision['emitted'], 'missing': recall['missing'], 'extra': precision['extra'],
-            'unclassified': unknown, 'normalization_notes': [], 'unscored': UNSCORED}
+    scoped['expected']['populations'][0]['metrics'] = ['coordinate_recall', 'coordinate_precision']
+    native = corpus.score_document(doc, scoped)[0]
+    result['native_lifecycle_audit'] = {
+        'status': native['status'], 'missing': native['metrics']['coordinate_recall']['missing'],
+        'extra': native['metrics']['coordinate_precision']['extra'],
+        'differs': native['metrics']['coordinate_recall']['missing'] != result['missing']
+                   or native['metrics']['coordinate_precision']['extra'] != result['extra']}
+    return result
 
 
 def profile(case):
@@ -150,7 +231,7 @@ def profile(case):
                 and descriptor['target']['kind'] == 'files', 'comparison requires authored files')
     pops = case['expected']['populations']
     corpus.need(len(pops) == 1 and pops[0]['closed_world'], 'comparison scope is not a single closed population')
-    corpus.need(pops[0]['lifecycle'] in {'resolved-declaration', 'artifact', 'installed-metadata'},
+    corpus.need(pops[0]['lifecycle'] in {'declared', 'declared-project', 'resolved-declaration', 'artifact', 'installed-metadata'},
                 'unsupported comparison lifecycle')
     suffixes = {Path(ref['path']).suffix.lower() for ref in descriptor['target']['files']}
     return {'rootfs': descriptor['target'].get('layout') == 'rootfs',
@@ -254,20 +335,56 @@ def run_case(case, images, cache, output, timeout, checkpoint=lambda: None, row=
     return row
 
 
+def aggregate(rows, tool):
+    records = [r.get('tools', {}).get(tool, {'execution_state': 'not_run'}) for r in rows]
+    completed = [r['coordinates'] for r in records if r['execution_state'] == 'completed']
+    unresolved = sum(c['coordinate_state'] == 'scope_unresolved' for c in completed)
+    totals = {'selected': len(rows), 'completed': len(completed),
+              'exact': sum(c['coordinate_state'] == 'exact' for c in completed),
+              'mismatch': sum(c['coordinate_state'] == 'mismatch' for c in completed),
+              'scope_unresolved': unresolved,
+              'micro_state': 'available' if rows and len(completed) == len(rows) and not unresolved else 'incomplete'}
+    # Never drop unresolved/error cases and present the remainder as a full-suite micro average.
+    if totals['micro_state'] == 'available':
+        tp = sum(c['matched'] for c in completed)
+        fn = sum(len(c['missing']) for c in completed)
+        fp = sum(len(c['extra']) for c in completed)
+        totals.update(expected=tp+fn, matched=tp, missing=fn, extra=fp,
+                      precision=tp/(tp+fp) if tp+fp else None,
+                      recall=tp/(tp+fn) if tp+fn else None,
+                      f1=2*tp/(2*tp+fp+fn) if 2*tp+fp+fn else None)
+    return totals
+
+
 def write_reports(output, metadata, rows, error=None):
-    data = {'schema_version': 1, 'scope': 'coordinate-only; 20 authored contracts maximum',
-            'metadata': metadata, 'unscored': UNSCORED, 'cases': rows}
+    totals = {t: aggregate(rows, t) for t in ['ravel', 'syft', 'trivy']}
+    data = {'schema_version': 1, 'scope': 'whole-fixture coordinates; authored contracts only; lifecycle unscored',
+            'metadata': metadata, 'unscored': UNSCORED, 'cases': rows, 'totals': totals}
     if error:
         data['setup_error'] = error
     corpus.dump(output/'results.json', data)
     lines = ['# SBOMツールの座標比較', '',
              '**workflowの成功は処理の完走を示します。全ツールの座標一致を意味しません。**',
              '人工fixture内の名前・版のみを比較します。実プロジェクトの精度・総合順位・外部レビュー結果には換算しません。',
-             '取得元・依存辺・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
+             'ライフサイクル・取得元・依存辺・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
              '- Corpus: `'+metadata.get('corpus_commit', 'unknown')+'`',
              '- Ravel source: `'+metadata.get('ravel_commit', 'unknown')+'`',
              '- 逐次走査・オフライン・2 CPU・RAM/swap合計1 GiB。入力やoracleコードは実行しません。', '',
-             '| ケース | Ravel | Syft | Trivy |', '| --- | --- | --- | --- |']
+             '| ツール | 完走 | 座標一致 | 分類不能 | 一致/欠落/余分 | Precision / Recall / F1 |',
+             '| --- | --- | --- | --- | --- | --- |']
+    for tool, total in totals.items():
+        counts, rates = '未集計', '未集計（未完走／分類不能あり）'
+        if total['micro_state'] == 'available':
+            counts = f"{total['matched']} / {total['missing']} / {total['extra']}"
+            rates = ' / '.join(f"{100*total[k]:.1f}%" if total[k] is not None else '未定義'
+                               for k in ['precision', 'recall', 'f1'])
+        lines.append(f"| {tool} | {total['completed']}/{total['selected']} | {total['exact']} | "
+                     f"{total['scope_unresolved']} | {counts} | {rates} |")
+    lines += ['', 'マイクロ平均はケース別の異なる座標を合算します。同じ座標が別ケースにあれば別の観測として数えます。',
+              '3ツールとも同じ中間レコードと集合比較を使用します。期待名による出力の選別は行いません。',
+              'ライフサイクルでは絞り込まず、fixture全体のパッケージ座標を比較します。project母集団のみ宣言されたプロジェクト識別子を比較します。',
+              'Ravelの従来のライフサイクル別採点は監査用の別結果です。主比較の結果を置き換えません。', '',
+              '| ケース | Ravel | Syft | Trivy |', '| --- | --- | --- | --- |']
     for row in rows:
         cells = []
         for tool in ['ravel', 'syft', 'trivy']:
@@ -276,9 +393,12 @@ def write_reports(output, metadata, rows, error=None):
                 cells.append(r['execution_state'])
             else:
                 c = r['coordinates']
-                cells.append(f"{c['coordinate_state']}: {c['matched']}/{c['expected']}、余 {len(c['extra'])}")
+                cells.append(f"scope_unresolved: 未採点、分類不能 {len(c['unclassified'])}件"
+                             if c['coordinate_state'] == 'scope_unresolved' else
+                             f"{c['coordinate_state']}: {c['matched']}/{c['expected']}、余 {len(c['extra'])}")
         lines.append('| '+row['id']+' | '+' | '.join(cells)+' |')
     lines += ['', 'exact=座標一致、mismatch=欠落／余分あり、scope_unresolved=分類できない出力あり。',
+              'scope_unresolvedの差分リストは分類済みレコードだけの暫定値で、検出漏れ・誤検出の確定数ではありません。',
               '分母はケース内の異なる名前・版です。未実行や実行エラーは座標0件と区別します。',
               '全cataloger／開発依存、Wheel/NuGetの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
               'Conan 2は全候補の棚卸し、JuliaはManifest単体、成果物は含有パッケージの棚卸しです。',
@@ -292,6 +412,8 @@ def write_reports(output, metadata, rows, error=None):
             if c and c['coordinate_state'] != 'exact':
                 lines += [f"- {row['id']} / {tool}: 欠落 `{json.dumps(c['missing'], ensure_ascii=False)}`、"
                           f"余分 `{json.dumps(c['extra'], ensure_ascii=False)}`、分類不能 `{json.dumps(c['unclassified'], ensure_ascii=False)}`"]
+            if c and c.get('native_lifecycle_audit', {}).get('differs'):
+                lines.append(f"- {row['id']} / {tool}: ライフサイクル別採点と主比較に差があります。results.jsonの監査結果を確認してください。")
     (output/'report.md').write_text('\n'.join(lines)+'\n')
 
 
@@ -305,6 +427,17 @@ def exit_code(rows, setup_error=None):
     return 0
 
 
+def select_cases(cases, suite, case_id=''):
+    allowed = list(CASES) if suite == 'reviewed20' else [cid for cid, c in cases.items()
+              if c['descriptor']['category'] == 'authored-contract']
+    wanted = [case_id] if case_id else allowed
+    corpus.need(bool(wanted) and all(cid in allowed and cid in cases for cid in wanted),
+                'comparison case missing or outside selected suite')
+    for cid in wanted:
+        profile(cases[cid])
+    return wanted
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
@@ -313,7 +446,8 @@ def main():
     parser.add_argument('--ravel-commit', required=True)
     parser.add_argument('--java-cache', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--case', default='', choices=['', *CASES])
+    parser.add_argument('--case', default='')
+    parser.add_argument('--suite', choices=['all-contracts', 'reviewed20'], default='all-contracts')
     parser.add_argument('--timeout-seconds', type=int, default=300)
     args = parser.parse_args()
     output, root, cache = args.output.resolve(), args.corpus.resolve(), args.java_cache.resolve()
@@ -334,8 +468,8 @@ def main():
         corpus.need(subprocess.run(['git', '-C', str(root), 'diff', '--quiet', 'HEAD', '--'], timeout=30).returncode == 0,
                     'corpus has modified tracked data')
         cases = {c['descriptor']['id']: c for c in corpus.load_corpus(root)}
-        wanted = [args.case] if args.case else list(CASES)
-        corpus.need(all(cid in cases for cid in wanted), 'comparison cases missing from corpus')
+        wanted = select_cases(cases, args.suite, args.case)
+        metadata['suite'] = args.suite
         rows = [{'id': cid, 'state': 'not_run', 'tools': {t: {'execution_state': 'not_run'} for t in ['ravel', 'syft', 'trivy']}}
                 for cid in wanted]
         metadata['catalog_sha256'] = corpus.digest(root/'catalog.json')
