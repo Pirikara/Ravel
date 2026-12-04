@@ -114,6 +114,35 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(result['status'], 'mismatch')
         self.assertEqual(len(result['unclassified_components']), 1)
 
+    def test_new_ecosystems_can_be_classified_without_purls(self):
+        for family, collector in [('conan', 'conan-lock'), ('pub', 'pub-lock'),
+                                  ('julia', 'julia-manifest'), ('hex', 'mix-lock')]:
+            with self.subTest(family=family):
+                c = case_for([{'id': 'a', 'name': 'example', 'version': '1.0'}],
+                             family=family, lifecycle='resolved-declaration')
+                p = package('x', 'example', family='', collector=collector)
+                self.assertEqual(score([p], c)['status'], 'passed')
+                p['evidence'][0]['collector'] = 'unrecognized'
+                self.assertEqual(score([p], c)['status'], 'mismatch')
+
+    def test_versionless_manifest_modules_are_not_dropped(self):
+        c = case_for([{'id': 'a', 'name': 'Example', 'version': None}],
+                     family='julia', lifecycle='resolved-declaration')
+        p = {**package('x', 'Example', '', family='julia', collector='julia-manifest'),
+             'kind': 'module'}
+        self.assertEqual(score([p], c)['status'], 'passed')
+        self.assertEqual(score([{**p, 'version': '1.0'}], c)['status'], 'mismatch')
+        self.assertEqual(score([{**p, 'kind': 'runtime'}], c)['status'], 'mismatch')
+
+    def test_hex_package_coordinate_is_separate_from_application_alias(self):
+        c = case_for([{'id': 'a', 'name': 'actual_package', 'version': '1.0'}],
+                     family='hex', lifecycle='resolved-declaration')
+        p = package('x', 'app_alias', family='hex', collector='mix-lock')
+        p['purl'] = 'pkg:hex/actual_package@1.0'
+        self.assertEqual(score([p], c)['status'], 'passed')
+        p['purl'] = 'pkg:hex/other_package@1.0'
+        self.assertEqual(score([p], c)['status'], 'mismatch')
+
     def test_edge_direction_and_extra_edges_are_scored(self):
         c = case_for(self.gold+[{'id': 'b', 'name': 'leaf', 'version': '1.0'}],
                      ['coordinate_recall', 'dependency_edges'])
@@ -121,6 +150,10 @@ class ScoringTests(unittest.TestCase):
         records = [package('x', 'example-package'), package('y', 'leaf')]
         edges = [{'from': 'x', 'to': 'y', 'kind': 'depends_on'}]
         self.assertEqual(score(records, c, edges=edges)['status'], 'passed')
+        requires = [{'from': 'x', 'to': 'y', 'kind': 'requires'},
+                    {'from': 'root', 'to': 'x', 'kind': 'requires'}]
+        self.assertEqual(score(records, c, edges=requires)['status'], 'passed')
+        self.assertEqual(score(records, c, edges=[{'from': 'x', 'to': 'y', 'kind': 'installed'}])['status'], 'mismatch')
         self.assertEqual(score(records, c, edges=[{'from': 'y', 'to': 'x', 'kind': 'depends_on'}])['status'], 'mismatch')
         self.assertEqual(score(records, c, edges=edges+[{'from': 'y', 'to': 'x', 'kind': 'depends_on'}])['status'], 'mismatch')
 

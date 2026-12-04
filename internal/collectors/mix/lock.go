@@ -95,9 +95,16 @@ func Collect(filename, project string) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "mix_lock_entry_invalid", Name: key.value, Line: key.line})
 				continue
 			}
-			component.Version = value.elems[2].value
+			// The Git lock stores a commit, not a distribution version.
+			revision := value.elems[2].value
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "version_unresolved", Name: key.value})
 			if clean := safeurl.Clean(value.elems[1].value); clean != "" {
-				doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "vcs", VCSType: "git", SafeURL: clean, Revision: component.Version, Status: "declared", Evidence: evidence})
+				target, valid := gitSubdirectory(value)
+				if valid {
+					doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "vcs", VCSType: "git", SafeURL: clean, Revision: revision, Target: target, Status: "declared", Evidence: evidence})
+				} else {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "source_unresolved", Name: key.value})
+				}
 			} else {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsafe_or_invalid_source", Name: key.value})
 			}
@@ -160,4 +167,29 @@ func Collect(filename, project string) (model.Document, error) {
 
 func validLiteralVersion(value string) bool {
 	return value != "" && len(value) <= 128 && strings.IndexFunc(value, unicode.IsControl) < 0
+}
+
+func gitSubdirectory(value term) (string, bool) {
+	if len(value.elems) < 4 {
+		return "", true
+	}
+	if value.elems[3].kind != "list" {
+		return "", false
+	}
+	target, found := "", false
+	for _, option := range value.elems[3].elems {
+		if option.kind != "keyword" || option.value != "subdir" {
+			continue
+		}
+		if found || len(option.elems) != 1 || option.elems[0].kind != "string" {
+			return "", false
+		}
+		var valid bool
+		target, valid = common.VCSSubdirectoryTarget(option.elems[0].value)
+		if !valid {
+			return "", false
+		}
+		found = true
+	}
+	return target, true
 }

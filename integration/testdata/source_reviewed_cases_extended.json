@@ -379,7 +379,7 @@
         },
         {
           "name": "my_git",
-          "version": "abcdef0123456789",
+          "version": "",
           "sourceSnippets": [
             "\"my_git\": {:git",
             "\"abcdef0123456789\""
@@ -708,324 +708,324 @@
       ],
       "edges": []
     },
-  {
-    "fixture": "npm-v1",
-    "sourceFile": "package-lock.json",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "alpha",
-        "version": "1.0.0",
-        "sourceSnippets": [
-          "\"alpha\": {\"version\": \"1.0.0\"}"
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "npm-v4-generated-12",
-    "sourceFile": "package-lock.json",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "is-number",
-        "version": "7.0.0",
-        "sourceSnippets": [
-          "\"node_modules/is-number\": {",
-          "\"version\": \"7.0.0\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "pnpm-v6-generated-8",
-    "sourceFile": "pnpm-lock.yaml",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "is-odd",
-        "version": "3.0.1",
-        "sourceSnippets": [
-          "/is-odd@3.0.1:"
-        ]
-      },
-      {
-        "name": "is-number",
-        "version": "6.0.0",
-        "sourceSnippets": [
-          "/is-number@6.0.0:"
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "yarn-classic-basic",
-    "sourceFile": "yarn.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "alpha",
-        "version": "1.1.0",
-        "sourceSnippets": [
-          "alpha@^1.0.0, alpha@~1.0.0:",
-          "version \"1.1.0\""
-        ]
-      },
-      {
-        "name": "beta",
-        "version": "2.0.0",
-        "sourceSnippets": [
-          "beta@^2.0.0:",
-          "version \"2.0.0\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "yarn-berry-basic",
-    "sourceFile": "yarn.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "alpha",
-        "version": "1.1.0",
-        "sourceSnippets": [
-          "\"alpha@npm:^1.0.0\":",
-          "version: 1.1.0"
-        ]
-      },
-      {
-        "name": "beta",
-        "version": "2.0.0",
-        "sourceSnippets": [
-          "\"beta@npm:^2.0.0\":",
-          "version: 2.0.0"
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "bun-v0-generated-1_1",
-    "sourceFile": "bun.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "is-odd",
-        "version": "3.0.1",
-        "sourceSnippets": [
-          "\"is-odd\": [\"is-odd@3.0.1\""
-        ]
-      },
-      {
-        "name": "is-number",
-        "version": "7.0.0",
-        "sourceSnippets": [
-          "\"is-number\": [\"is-number@7.0.0\""
-        ]
-      },
-      {
-        "name": "is-number",
-        "version": "6.0.0",
-        "sourceSnippets": [
-          "\"is-odd/is-number\": [\"is-number@6.0.0\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "bun-v1-generated-1_2",
-    "sourceFile": "bun.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "is-odd",
-        "version": "3.0.1",
-        "sourceSnippets": [
-          "\"is-odd\": [\"is-odd@3.0.1\""
-        ]
-      },
-      {
-        "name": "is-number",
-        "version": "7.0.0",
-        "sourceSnippets": [
-          "\"is-number\": [\"is-number@7.0.0\""
-        ]
-      },
-      {
-        "name": "is-number",
-        "version": "6.0.0",
-        "sourceSnippets": [
-          "\"is-odd/is-number\": [\"is-number@6.0.0\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "bun-v2-alias-generated-1_4",
-    "sourceFile": "bun.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "is-number",
-        "version": "7.0.0",
-        "sourceSnippets": [
-          "\"alias\": [\"is-number@7.0.0\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "deno-v4",
-    "sourceFile": "deno.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "@std/path",
-        "version": "1.0.1",
-        "sourceSnippets": [
-          "\"@std/path@1.0.1\""
-        ]
-      },
-      {
-        "name": "https://cdn.example.test/lib/mod.ts",
-        "version": "",
-        "sourceSnippets": [
-          "\"https://cdn.example.test/lib/mod.ts\":"
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "swift-v1",
-    "sourceFile": "Package.resolved",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "swift-collections",
-        "version": "1.0.4",
-        "sourceSnippets": [
-          "\"package\": \"swift-collections\"",
-          "\"version\": \"1.0.4\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "swift-v2",
-    "sourceFile": "Package.resolved",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "swift-algorithms",
-        "version": "1.0.0",
-        "sourceSnippets": [
-          "\"identity\": \"swift-algorithms\"",
-          "\"version\": \"1.0.0\""
-        ]
-      },
-      {
-        "name": "swift-atomics",
-        "version": "1.1.0",
-        "sourceSnippets": [
-          "\"identity\": \"swift-atomics\"",
-          "\"version\": \"1.1.0\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "cargo-git",
-    "sourceFile": "Cargo.lock",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "git-lib",
-        "version": "1.0.0",
-        "sourceSnippets": [
-          "name = \"git-lib\"",
-          "version = \"1.0.0\""
-        ]
-      }
-    ],
-    "edges": []
-    },
-  {
-    "fixture": "npm-v2",
-    "sourceFile": "package-lock.json",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "one",
-        "version": "1.2.3",
-        "sourceSnippets": [
-          "\"node_modules/one\": {",
-          "\"version\": \"1.2.3\""
-        ]
-      }
-    ],
-    "edges": []
-  },
-  {
-    "fixture": "nuget-packages-config-basic",
-    "sourceFile": "packages.config",
-    "completePackages": true,
-    "packages": [
-      {
-        "name": "Newtonsoft.Json",
-        "version": "13.0.3",
-        "sourceSnippets": [
-          "id=\"Newtonsoft.Json\" version=\"13.0.3\""
-        ]
-      },
-      {
-        "name": "NLog",
-        "version": "5.2.0",
-        "sourceSnippets": [
-          "id=\"NLog\" version=\"5.2.0\""
-        ]
-      },
-      {
-        "name": "Microsoft.Net.Compilers",
-        "version": "4.1.0",
-        "sourceSnippets": [
-          "id=\"Microsoft.Net.Compilers\" version=\"4.1.0\""
-        ]
-      }
-    ],
-    "edges": []
-    },
-{
-  "fixture": "requirements-conditional",
-  "sourceFile": "requirements.txt",
-  "completePackages": true,
-  "packages": [
     {
-      "name": "widget",
-      "version": "1.2.0",
-      "sourceSnippets": [
-        "widget[fast]==1.2.0 ; python_version >= \"3.11\""
-      ]
+      "fixture": "npm-v1",
+      "sourceFile": "package-lock.json",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "alpha",
+          "version": "1.0.0",
+          "sourceSnippets": [
+            "\"alpha\": {\"version\": \"1.0.0\"}"
+          ]
+        }
+      ],
+      "edges": []
     },
     {
-      "name": "helper",
-      "version": "",
-      "sourceSnippets": [
-        "helper>=2.0"
-      ]
+      "fixture": "npm-v4-generated-12",
+      "sourceFile": "package-lock.json",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "is-number",
+          "version": "7.0.0",
+          "sourceSnippets": [
+            "\"node_modules/is-number\": {",
+            "\"version\": \"7.0.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "pnpm-v6-generated-8",
+      "sourceFile": "pnpm-lock.yaml",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "is-odd",
+          "version": "3.0.1",
+          "sourceSnippets": [
+            "/is-odd@3.0.1:"
+          ]
+        },
+        {
+          "name": "is-number",
+          "version": "6.0.0",
+          "sourceSnippets": [
+            "/is-number@6.0.0:"
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "yarn-classic-basic",
+      "sourceFile": "yarn.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "alpha",
+          "version": "1.1.0",
+          "sourceSnippets": [
+            "alpha@^1.0.0, alpha@~1.0.0:",
+            "version \"1.1.0\""
+          ]
+        },
+        {
+          "name": "beta",
+          "version": "2.0.0",
+          "sourceSnippets": [
+            "beta@^2.0.0:",
+            "version \"2.0.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "yarn-berry-basic",
+      "sourceFile": "yarn.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "alpha",
+          "version": "1.1.0",
+          "sourceSnippets": [
+            "\"alpha@npm:^1.0.0\":",
+            "version: 1.1.0"
+          ]
+        },
+        {
+          "name": "beta",
+          "version": "2.0.0",
+          "sourceSnippets": [
+            "\"beta@npm:^2.0.0\":",
+            "version: 2.0.0"
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "bun-v0-generated-1_1",
+      "sourceFile": "bun.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "is-odd",
+          "version": "3.0.1",
+          "sourceSnippets": [
+            "\"is-odd\": [\"is-odd@3.0.1\""
+          ]
+        },
+        {
+          "name": "is-number",
+          "version": "7.0.0",
+          "sourceSnippets": [
+            "\"is-number\": [\"is-number@7.0.0\""
+          ]
+        },
+        {
+          "name": "is-number",
+          "version": "6.0.0",
+          "sourceSnippets": [
+            "\"is-odd/is-number\": [\"is-number@6.0.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "bun-v1-generated-1_2",
+      "sourceFile": "bun.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "is-odd",
+          "version": "3.0.1",
+          "sourceSnippets": [
+            "\"is-odd\": [\"is-odd@3.0.1\""
+          ]
+        },
+        {
+          "name": "is-number",
+          "version": "7.0.0",
+          "sourceSnippets": [
+            "\"is-number\": [\"is-number@7.0.0\""
+          ]
+        },
+        {
+          "name": "is-number",
+          "version": "6.0.0",
+          "sourceSnippets": [
+            "\"is-odd/is-number\": [\"is-number@6.0.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "bun-v2-alias-generated-1_4",
+      "sourceFile": "bun.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "is-number",
+          "version": "7.0.0",
+          "sourceSnippets": [
+            "\"alias\": [\"is-number@7.0.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "deno-v4",
+      "sourceFile": "deno.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "@std/path",
+          "version": "1.0.1",
+          "sourceSnippets": [
+            "\"@std/path@1.0.1\""
+          ]
+        },
+        {
+          "name": "https://cdn.example.test/lib/mod.ts",
+          "version": "",
+          "sourceSnippets": [
+            "\"https://cdn.example.test/lib/mod.ts\":"
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "swift-v1",
+      "sourceFile": "Package.resolved",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "swift-collections",
+          "version": "1.0.4",
+          "sourceSnippets": [
+            "\"package\": \"swift-collections\"",
+            "\"version\": \"1.0.4\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "swift-v2",
+      "sourceFile": "Package.resolved",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "swift-algorithms",
+          "version": "1.0.0",
+          "sourceSnippets": [
+            "\"identity\": \"swift-algorithms\"",
+            "\"version\": \"1.0.0\""
+          ]
+        },
+        {
+          "name": "swift-atomics",
+          "version": "1.1.0",
+          "sourceSnippets": [
+            "\"identity\": \"swift-atomics\"",
+            "\"version\": \"1.1.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "cargo-git",
+      "sourceFile": "Cargo.lock",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "git-lib",
+          "version": "1.0.0",
+          "sourceSnippets": [
+            "name = \"git-lib\"",
+            "version = \"1.0.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "npm-v2",
+      "sourceFile": "package-lock.json",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "one",
+          "version": "1.2.3",
+          "sourceSnippets": [
+            "\"node_modules/one\": {",
+            "\"version\": \"1.2.3\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "nuget-packages-config-basic",
+      "sourceFile": "packages.config",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "Newtonsoft.Json",
+          "version": "13.0.3",
+          "sourceSnippets": [
+            "id=\"Newtonsoft.Json\" version=\"13.0.3\""
+          ]
+        },
+        {
+          "name": "NLog",
+          "version": "5.2.0",
+          "sourceSnippets": [
+            "id=\"NLog\" version=\"5.2.0\""
+          ]
+        },
+        {
+          "name": "Microsoft.Net.Compilers",
+          "version": "4.1.0",
+          "sourceSnippets": [
+            "id=\"Microsoft.Net.Compilers\" version=\"4.1.0\""
+          ]
+        }
+      ],
+      "edges": []
+    },
+    {
+      "fixture": "requirements-conditional",
+      "sourceFile": "requirements.txt",
+      "completePackages": true,
+      "packages": [
+        {
+          "name": "widget",
+          "version": "1.2.0",
+          "sourceSnippets": [
+            "widget[fast]==1.2.0 ; python_version >= \"3.11\""
+          ]
+        },
+        {
+          "name": "helper",
+          "version": "",
+          "sourceSnippets": [
+            "helper>=2.0"
+          ]
+        }
+      ],
+      "edges": []
     }
-  ],
-  "edges": []
-}
   ]
 }

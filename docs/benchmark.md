@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`cb6a143ee335ccff7b6ea7ca6440f30caa65f654`: **61 authored metadata contracts
-and 7 observed container images**, with 75 separately scoped populations.
+`9034e0581a629ae4044595f518a92fd326d12308`: **69 authored metadata contracts
+and 7 observed container images**, with 83 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,8 +21,13 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/cb6a143ee335ccff7b6ea7ca6440f30caa65f654/docs/coverage.md#scored-fields-by-ecosystem)
-shows the asserted fields and remaining gaps by ecosystem.
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/9034e0581a629ae4044595f518a92fd326d12308/docs/coverage.md#scored-fields-by-ecosystem)
+shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
+Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
+unrepresented input families. The adapter accepts native `requires` and
+`depends_on` package links, includes versionless manifest modules, and resolves
+Hex application aliases through their package PURLs. Root and runtime records
+remain outside dependency populations.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -97,7 +102,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/cb6a143ee335ccff7b6ea7ca6440f30caa65f654/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/9034e0581a629ae4044595f518a92fd326d12308/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a

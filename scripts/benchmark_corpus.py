@@ -16,11 +16,11 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = 'cb6a143ee335ccff7b6ea7ca6440f30caa65f654'
+CORPUS_COMMIT = '9034e0581a629ae4044595f518a92fd326d12308'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
-            'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr'}
+            'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
@@ -222,6 +222,8 @@ def family_of(component):
             ('nuget', ('nuget-',)), ('swift', ('swift-', 'swiftpm-')), ('maven', ('maven-', 'gradle-', 'java-archive')),
             ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
             ('conda', ('conda-',)),
+            ('conan', ('conan-',)), ('pub', ('pub-',)),
+            ('julia', ('julia-',)), ('hex', ('mix-',)),
         ]:
             if collector.startswith(prefixes):
                 return family
@@ -231,8 +233,8 @@ def family_of(component):
 def coordinate(component, family):
     name = component.get('name', '')
     purl = component.get('purl', '')
-    if family == 'npm' and purl.startswith('pkg:npm/'):
-        name = purl[len('pkg:npm/'):].split('?', 1)[0].split('#', 1)[0]
+    if family in {'npm', 'hex'} and purl.startswith('pkg:'+family+'/'):
+        name = purl[len('pkg:'+family+'/'):].split('?', 1)[0].split('#', 1)[0]
         if '@' in name[1:]:
             name = name.rsplit('@', 1)[0]
         name = unquote(name)
@@ -286,7 +288,9 @@ def score_document(doc, case):
             results.append({'id': pop['id'], 'status': 'unsupported', 'unsupported': unsupported})
             continue
         family = pop['ecosystem']
-        packages = [p for p in doc['components'] if p.get('kind') == 'package']
+        # A manifest dependency can lack a distribution version and be emitted
+        # as a module. Runtime/application records remain outside this population.
+        packages = [p for p in doc['components'] if p.get('kind') in {'package', 'module'}]
         selected = [p for p in packages if in_population(p, pop, case['evidence'])]
         if pop['lifecycle'] == 'declared-project':
             root = doc.get('root')
@@ -309,7 +313,7 @@ def score_document(doc, case):
         if 'dependency_edges' in pop['metrics']:
             want = {(gold_by_id[e['from']], gold_by_id[e['to']]) for e in pop.get('dependencies', [])}
             got = {(pairs[e['from']], pairs[e['to']]) for e in doc['edges']
-                   if e.get('kind') == 'depends_on' and e.get('from') in pairs and e.get('to') in pairs}
+                   if e.get('kind') in {'depends_on', 'requires'} and e.get('from') in pairs and e.get('to') in pairs}
             metrics['dependency_edges'] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
             passed &= got == want

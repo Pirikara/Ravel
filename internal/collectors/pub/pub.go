@@ -126,12 +126,17 @@ func Collect(file, project string) (model.Document, error) {
 			}
 		case "git":
 			if clean := safeurl.Clean(desc.URL); clean != "" {
+				target, valid := common.VCSSubdirectoryTarget(desc.Path)
+				if !valid {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "source_unresolved", Name: name})
+					break
+				}
 				revision := desc.ResolvedRef
 				if !gitRevision.MatchString(revision) {
 					revision = ""
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "source_unresolved", Name: name})
 				}
-				doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "vcs", VCSType: "git", SafeURL: clean, Revision: revision, Status: "declared", Evidence: ev})
+				doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "vcs", VCSType: "git", SafeURL: clean, Revision: revision, Target: target, Status: "declared", Evidence: ev})
 			} else {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsafe_or_invalid_source", Name: name})
 			}
