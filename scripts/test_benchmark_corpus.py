@@ -73,6 +73,22 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(score([package('x', 'example-package', collector='uv-lock')], c)['status'], 'mismatch')
         self.assertEqual(score([package('x', 'example-package')], c)['status'], 'passed')
 
+    def test_artifact_metadata_does_not_satisfy_installed_or_declaration_population(self):
+        p = package('x', 'example-package', collector='python-wheel')
+        for lifecycle in ['installed', 'installed-metadata', 'resolved-declaration']:
+            with self.subTest(lifecycle=lifecycle):
+                self.assertEqual(score([p], case_for(self.gold, lifecycle=lifecycle))['status'], 'mismatch')
+        c = case_for(self.gold, lifecycle='artifact')
+        self.assertEqual(score([p], c)['status'], 'passed')
+        self.assertEqual(score([package('x', 'example-package')], c)['status'], 'mismatch')
+
+    def test_artifact_enclosing_archive_is_scored_but_scope_label_is_not(self):
+        c = case_for([{'id': 'a', 'name': 'example', 'version': '1.0'}], family='maven', lifecycle='artifact')
+        outer = {**package('x', 'example', family='maven', collector='java-archive'), 'kind': 'application'}
+        scope = {**package('root', 'scope', family='', collector='scope-label'), 'kind': 'application'}
+        self.assertEqual(score([outer, scope], c)['status'], 'passed')
+        self.assertEqual(score([{**outer, 'version': '2.0'}], c)['status'], 'mismatch')
+
     def test_unknown_native_schema_is_not_silently_interpreted(self):
         with self.assertRaisesRegex(benchmark.CorpusError, 'schema version'):
             score([package('x', 'example-package')], case_for(self.gold), schemaVersion='next')

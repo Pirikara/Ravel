@@ -16,15 +16,17 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '9034e0581a629ae4044595f518a92fd326d12308'
+CORPUS_COMMIT = '5d3afef8ab5a2745db3c75e4b34f77102fb26c67'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
-            'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex'}
+            'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
+            'rpm', 'cocoapods', 'hackage'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
-             'r-installed-description'}
+             'r-installed-description', 'rpmdb'}
+ARTIFACTS = {'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'nuget-archive'}
 MAX_JSON = 32 * 1024**2
 
 
@@ -136,13 +138,16 @@ def load_corpus(root):
             directory = safe_path(home, target.get('directory'))
             need(directory.is_dir(), 'missing fixture input')
             declared, size = set(), 0
+            binary_input = False
             for ref in target.get('files', []):
                 f = checked_file(home, ref)
                 need(f.is_relative_to(directory) and f not in declared, 'invalid fixture inventory')
-                need(f.stat().st_size <= 8192, 'fixture file exceeds 8 KiB')
+                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm'} or f.name == 'rpmdb.sqlite'
+                binary_input |= binary
+                need(f.stat().st_size <= (65536 if binary else 8192), 'fixture file exceeds its text/binary size limit')
                 size += f.stat().st_size
                 declared.add(f)
-            need(0 < len(declared) <= 16 and size <= 32768, 'fixture is not minimized')
+            need(0 < len(declared) <= 16 and size <= (131072 if binary_input else 32768), 'fixture is not minimized')
             need(not any(f.is_symlink() for f in directory.rglob('*')), 'symlink in fixture')
             need(declared == {f for f in directory.rglob('*') if f.is_file()}, 'unregistered fixture input')
             registered.update(declared)
@@ -224,6 +229,9 @@ def family_of(component):
             ('conda', ('conda-',)),
             ('conan', ('conan-',)), ('pub', ('pub-',)),
             ('julia', ('julia-',)), ('hex', ('mix-',)),
+            ('hex', ('rebar-',)), ('hackage', ('cabal-', 'stack-')),
+            ('cocoapods', ('cocoapods-',)), ('rpm', ('rpmdb', 'rpm-')),
+            ('deb', ('deb-archive',)),
         ]:
             if collector.startswith(prefixes):
                 return family
@@ -248,6 +256,11 @@ def evidence_paths(component):
 def in_population(component, pop, evidence):
     """Use reported ecosystem, lifecycle and locations, never expected names."""
     if family_of(component) != pop['ecosystem']:
+        return False
+    artifact = any(e.get('collector') in ARTIFACTS for e in component.get('evidence', []))
+    if pop['lifecycle'] == 'artifact':
+        return artifact
+    if artifact:
         return False
     installed = any(e.get('collector') in INSTALLED for e in component.get('evidence', []))
     if pop['lifecycle'] not in {'installed', 'installed-metadata'}:
@@ -282,7 +295,7 @@ def score_document(doc, case):
         unsupported = sorted(set(pop.get('metrics', []))-METRICS)
         if pop.get('ecosystem') not in FAMILIES:
             unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
-        if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project'}:
+        if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project','artifact'}:
             unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
         if unsupported:
             results.append({'id': pop['id'], 'status': 'unsupported', 'unsupported': unsupported})
@@ -290,7 +303,9 @@ def score_document(doc, case):
         family = pop['ecosystem']
         # A manifest dependency can lack a distribution version and be emitted
         # as a module. Runtime/application records remain outside this population.
-        packages = [p for p in doc['components'] if p.get('kind') in {'package', 'module'}]
+        packages = [p for p in doc['components'] if p.get('kind') in {'package', 'module'}
+                    or pop['lifecycle'] == 'artifact' and p.get('kind') in {'application', 'file'}
+                    and any(e.get('collector') in ARTIFACTS for e in p.get('evidence', []))]
         selected = [p for p in packages if in_population(p, pop, case['evidence'])]
         if pop['lifecycle'] == 'declared-project':
             root = doc.get('root')

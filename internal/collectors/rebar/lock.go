@@ -91,8 +91,13 @@ func CollectLock(filename, project string) (model.Document, error) {
 			if alias != component.Name {
 				component.Context += "; lock-alias=" + alias
 			}
-		case "git":
-			if len(source.items) != 3 || source.at(1).kind != 's' || source.at(2).kind != '{' || len(source.at(2).items) != 2 || source.at(2).at(0).kind != 'a' || source.at(2).at(0).text() != "ref" || !gitRevision.MatchString(source.at(2).at(1).text()) {
+		case "git", "git_subdir":
+			subdir := source.at(0).text() == "git_subdir"
+			count := 3
+			if subdir {
+				count = 4
+			}
+			if len(source.items) != count || source.at(1).kind != 's' || source.at(2).kind != '{' || len(source.at(2).items) != 2 || source.at(2).at(0).kind != 'a' || source.at(2).at(0).text() != "ref" || !gitRevision.MatchString(source.at(2).at(1).text()) || subdir && source.at(3).kind != 's' {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "rebar_lock_entry_invalid", Name: alias})
 				continue
 			}
@@ -101,9 +106,19 @@ func CollectLock(filename, project string) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsafe_or_invalid_source", Name: alias})
 				continue
 			}
-			component.Version = strings.ToLower(source.at(2).at(1).text())
+			// A lock ref identifies source bytes, not a distribution release.
+			revision := strings.ToLower(source.at(2).at(1).text())
 			component.Context += "; source=git"
-			doc.Origins = append(doc.Origins, model.Origin{Occurrence: id, Kind: "vcs", VCSType: "git", SafeURL: clean, Revision: component.Version, Status: "declared", Evidence: evidence})
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "version_unresolved", Name: alias})
+			target, valid := "", true
+			if subdir {
+				target, valid = common.VCSSubdirectoryTarget(source.at(3).text())
+			}
+			if valid {
+				doc.Origins = append(doc.Origins, model.Origin{Occurrence: id, Kind: "vcs", VCSType: "git", SafeURL: clean, Revision: revision, Target: target, Status: "declared", Evidence: evidence})
+			} else {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "source_unresolved", Name: alias})
+			}
 		default:
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "rebar_lock_source_unhandled", Name: alias})
 			continue
