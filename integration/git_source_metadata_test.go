@@ -27,6 +27,7 @@ func TestGitSourceSubdirectoryExports(t *testing.T) {
       path: packages/core
 `, "1.2.3"},
 		{"mix.lock", `%{"benchmark_core": {:git, "https://code.example.invalid/team/library.git", "` + revision + `", [tag: "v1.2.3", subdir: "packages/core"]}}`, ""},
+		{"rebar.lock", `{"1.2.0", [{<<"benchmark_core">>, {git_subdir, "https://code.example.invalid/team/library.git", {ref, "` + revision + `"}, "packages/core"}, 0}]}.`, ""},
 	} {
 		t.Run(test.filename, func(t *testing.T) {
 			input := filepath.Join(t.TempDir(), test.filename)

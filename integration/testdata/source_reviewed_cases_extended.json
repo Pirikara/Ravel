@@ -409,7 +409,7 @@
         },
         {
           "name": "bson",
-          "version": "14308ab927cfa69324742c3de720578094e0bb19",
+          "version": "",
           "sourceSnippets": [
             "<<\"bson\">>,{git,",
             "14308ab927cfa69324742c3de720578094e0bb19"

@@ -38,14 +38,14 @@ func TestRebarLockCLI(t *testing.T) {
 				t.Fatalf("rebar Hex package: %#v", pkg)
 			}
 		case "bson":
-			if pkg.Version != "14308ab927cfa69324742c3de720578094e0bb19" || pkg.PURL != "" || pkg.Context != "lock-depth=1; source=git" {
+			if pkg.Version != "" || pkg.PURL != "" || pkg.Context != "lock-depth=1; source=git" {
 				t.Fatalf("rebar Git package: %#v", pkg)
 			}
 		default:
 			t.Fatalf("unexpected rebar package: %#v", pkg)
 		}
 	}
-	if len(basic.Origins) != 1 || basic.Origins[0].SafeURL != "https://example.com/org/bson-erlang.git" {
+	if len(basic.Origins) != 1 || basic.Origins[0].SafeURL != "https://example.com/org/bson-erlang.git" || basic.Origins[0].Revision != "14308ab927cfa69324742c3de720578094e0bb19" {
 		t.Fatalf("rebar Git origin: %#v", basic.Origins)
 	}
 	encoded, err := json.Marshal(basic)
