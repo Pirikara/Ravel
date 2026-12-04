@@ -379,7 +379,7 @@
         },
         {
           "name": "my_git",
-          "version": "abcdef0123456789",
+          "version": "",
           "sourceSnippets": [
             "\"my_git\": {:git",
             "\"abcdef0123456789\""
