@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`5cd98058fc67e1fa29a1ce0ae8aff174f049cd99`: **117 authored metadata contracts
-and 7 observed container images**, with 134 separately scoped populations.
+`b9829a2695d32552f3d20b5445b19396a03e540e`: **127 authored metadata contracts
+and 7 observed container images**, with 144 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/5cd98058fc67e1fa29a1ce0ae8aff174f049cd99/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/b9829a2695d32552f3d20b5445b19396a03e540e/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -105,7 +105,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/5cd98058fc67e1fa29a1ce0ae8aff174f049cd99/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/b9829a2695d32552f3d20b5445b19396a03e540e/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -148,7 +148,7 @@ Only metrics explicitly declared by each population are scored:
   cover npm `packages` and Cargo/uv/Poetry/PDM `package` records. A swapped origin, collapsed
   record or extra record fails even when the coordinate-wide origin union matches.
 - Root dependency declarations compare potential project targets under base,
-  named extra/group, or Maven declaration scopes. This metric does not
+  named extra/group, Maven declaration scopes, or NuGet target records. This metric does not
   evaluate Boolean marker equivalence or current-environment activation.
 - Empty inventories explicitly assert no package in a closed population. They
   have no invented precision/recall values; errors and unsupported inputs do not pass.
@@ -186,8 +186,8 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 117 authored contracts** and their
-120 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **all 127 authored contracts** and their
+130 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
 comparison. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
@@ -281,7 +281,7 @@ case or another named population counts again. A case is exact only if every
 population matches. Empty populations contribute no coordinates to these averages. A full-suite micro average is unavailable if any selected case
 is unfinished or has unresolved classification; such cases are not silently
 omitted. Their missing/extra lists are provisional classified-only differences,
-not confirmed false-negative/false-positive counts. Origins,
+not confirmed false-negative/false-positive counts.
 PURL correctness, hashes, named root scopes, source-record preservation, lifecycle, placement and runtime activation remain
 explicitly unscored for all three producers.
 
@@ -324,7 +324,38 @@ Python/Maven scopes separately.
 Relation states and population counts are separate from the primary coordinate
 case totals. Missing native graph fields are unsupported, and dangling or
 ambiguous package endpoints are unresolved, never a successful empty graph.
-Input-record graphs, edge conditions, runtime activation, origins, and physical
+Input-record graphs, edge conditions, runtime activation, and physical
 placement remain unscored in this comparison. A coordinate match can therefore
 coexist with missing or extra relation assertions. Each difference is retained
 in JSON and the Japanese report; existing raw producer output remains available.
+
+### Status-aware origin comparison
+
+NuGet relation projection recognizes Syft's native `Project` entry type as a
+project role, and its `Direct` type supplies a potential outer-root target even
+without a separate root artifact. Trivy's `packages.lock.json` language-result
+scope is the root endpoint of its emitted package links; it is not package
+inventory or an individual referenced-project identity. This rule does not
+reinterpret flat `packages.config` entries as known direct references.
+
+Origin population totals are separate from coordinate and relation totals.
+The adapter compares sets of coordinate/kind/URL/revision/subdirectory tuples,
+keeping declared sources separate from installation-recorded sources. It never
+uses expected identities to select output and never fills missing URLs from
+registry defaults, PURLs, homepages or a NuGet source configuration.
+
+| Native producer / records | declared_origins | recorded_origins |
+| --- | --- | --- |
+| Ravel JSON | Native origins with status declared | Native origins with status recorded_in_install_metadata |
+| Syft npm package-lock / Cargo lock entries | Explicit resolved/source locators; local paths excluded | Unsupported |
+| Other Syft records | Unsupported | Unsupported |
+| Current Trivy CycloneDX adapter | Unsupported | Unsupported |
+
+An unsupported result describes this adapter/format combination, not universal
+tool capability, and is never counted as a successful empty set. Syft npm v1 Git
+URIs in the native version field can supply a source locator, but the reported
+coordinate is preserved, so a locator attached to a wrong version still fails.
+Unrepresentable supported locators are unresolved. Clean locators strip userinfo,
+query and fragment fields while retaining an explicit VCS revision separately.
+Recorded/declared sources do not attest actual acquisition or authentic bytes.
+Per-input-record source correspondence remains unscored in the cross-tool run.
