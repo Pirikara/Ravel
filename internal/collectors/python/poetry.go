@@ -117,8 +117,23 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: pkg.Name})
 		}
 	}
-	resolve := func(name string) poetryNode {
+	resolve := func(name string, spec any) poetryNode {
 		matches := byName[normalized(name)]
+		if pin := poetryExactPin(spec); pin != "" {
+			var filtered []poetryNode
+			unverified := map[string]bool{}
+			for _, candidate := range matches {
+				matched, verified := poetryPinnedMatch(pin, candidate.pkg.Version)
+				if matched || !verified {
+					filtered = append(filtered, candidate)
+					unverified[candidate.ref] = !verified
+				}
+			}
+			matches = filtered
+			if len(matches) == 1 && unverified[matches[0].ref] {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: pin})
+			}
+		}
 		if len(matches) == 1 {
 			return matches[0]
 		}
@@ -132,15 +147,17 @@ func CollectPoetry(file, project string) (model.Document, error) {
 	for _, nodes := range byName {
 		for _, n := range nodes {
 			for name, spec := range n.pkg.Dependencies {
-				to := resolve(name)
-				if to.ref == "" {
-					continue
+				for _, variant := range poetryVariants(spec) {
+					to := resolve(name, variant)
+					if to.ref == "" {
+						continue
+					}
+					condition := strings.Join(nonempty(n.condition, poetryDependencyCondition(variant), to.condition), " && ")
+					if condition != "" {
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
+					}
+					doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: "depends_on", Condition: condition, Evidence: common.Evidence(file, "poetry-lock", "/package/dependencies/"+name, data)})
 				}
-				condition := strings.Join(nonempty(n.condition, poetryDependencyCondition(spec), to.condition), " && ")
-				if condition != "" {
-					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
-				}
-				doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: "depends_on", Condition: condition, Evidence: common.Evidence(file, "poetry-lock", "/package/dependencies/"+name, data)})
 			}
 		}
 	}
@@ -153,11 +170,14 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		if err := toml.Unmarshal(manifestData, &manifest); err != nil {
 			return model.Document{}, fmt.Errorf("invalid pyproject.toml: %w", err)
 		}
-		type rootDependency struct{ name, condition string }
+		type rootDependency struct {
+			name, condition string
+			spec            any
+		}
 		roots := []rootDependency{}
 		seenRoots := map[string]int{}
-		addRoot := func(name, condition string) {
-			key := normalized(name) + "|" + condition
+		addRoot := func(name, condition string, spec any) {
+			key := normalized(name) + "|" + condition + "|" + poetryVersionText(spec)
 			if index, exists := seenRoots[key]; exists {
 				// Equivalent PyPI spellings can occur in the same group.
 				// Select their evidence consistently across map iterations.
@@ -167,42 +187,70 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				return
 			}
 			seenRoots[key] = len(roots)
-			roots = append(roots, rootDependency{name: name, condition: condition})
+			roots = append(roots, rootDependency{name: name, condition: condition, spec: spec})
+		}
+		addRequirement := func(req, scope string) {
+			match := requirementName.FindStringSubmatch(req)
+			if len(match) != 2 {
+				return
+			}
+			var spec any
+			_, marker := requirementMarker(req, strings.Contains(req, "@"))
+			if parsed, ok := parseInstalledRequirement(req); ok {
+				spec = parsed.constraint
+				if parsed.exactVersion != "" {
+					spec = "==" + parsed.exactVersion
+				}
+			}
+			addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec)
 		}
 		for _, req := range manifest.Project.Dependencies {
-			match := requirementName.FindStringSubmatch(req)
-			if len(match) == 2 {
-				addRoot(match[1], "")
-			}
+			addRequirement(req, "")
 		}
 		for extra, requirements := range manifest.Project.OptionalDependencies {
 			for _, req := range requirements {
-				match := requirementName.FindStringSubmatch(req)
-				if len(match) == 2 {
-					addRoot(match[1], "extra="+extra)
-				}
+				addRequirement(req, "extra="+extra)
 			}
 		}
 		for name, spec := range manifest.Tool.Poetry.Dependencies {
 			if strings.EqualFold(name, "python") {
 				continue
 			}
-			addRoot(name, poetryDependencyCondition(spec))
+			for _, variant := range poetryVariants(spec) {
+				addRoot(name, poetryDependencyCondition(variant), variant)
+			}
 		}
 		for group, entry := range manifest.Tool.Poetry.Group {
 			for name, spec := range entry.Dependencies {
-				addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(spec)), " && "))
+				for _, variant := range poetryVariants(spec) {
+					addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(variant)), " && "), variant)
+				}
 			}
 		}
 		if len(roots) == 0 {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
 		}
+		sort.Slice(roots, func(i, j int) bool {
+			if roots[i].name != roots[j].name {
+				return roots[i].name < roots[j].name
+			}
+			if roots[i].condition != roots[j].condition {
+				return roots[i].condition < roots[j].condition
+			}
+			return poetryVersionText(roots[i].spec) < poetryVersionText(roots[j].spec)
+		})
+		seenEdges := map[string]bool{}
 		for _, root := range roots {
-			to := resolve(root.name)
+			to := resolve(root.name, root.spec)
 			if to.ref == "" {
 				continue
 			}
 			condition := strings.Join(nonempty(root.condition, to.condition), " && ")
+			key := to.ref + "\x00" + condition
+			if seenEdges[key] {
+				continue
+			}
+			seenEdges[key] = true
 			if condition != "" {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: root.name})
 			}
@@ -215,6 +263,73 @@ func CollectPoetry(file, project string) (model.Document, error) {
 	collectProjectDevelopment(&doc, file)
 	common.Finalize(&doc)
 	return doc, nil
+}
+
+func poetryVariants(spec any) []any {
+	if variants, ok := spec.([]any); ok {
+		return variants
+	}
+	return []any{spec}
+}
+
+func poetryVersionText(spec any) string {
+	switch value := spec.(type) {
+	case string:
+		return strings.TrimSpace(value)
+	case map[string]any:
+		if version, ok := value["version"].(string); ok {
+			return strings.TrimSpace(version)
+		}
+	}
+	return ""
+}
+
+var poetryLiteralPin = regexp.MustCompile(`^(?:===|==|=)?[vV]?[0-9][A-Za-z0-9.!+_-]*$`)
+var poetryReleaseVersion = regexp.MustCompile(`^[vV]?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)$`)
+
+// Only literal pins disambiguate multiple lock candidates. Ranges and marker
+// activation are not solved here, and must not select an arbitrary candidate.
+func poetryExactPin(spec any) string {
+	value := poetryVersionText(spec)
+	if poetryLiteralPin.MatchString(value) {
+		return value
+	}
+	return ""
+}
+
+func poetryPinnedMatch(pin, version string) (bool, bool) {
+	if strings.HasPrefix(pin, "===") {
+		return strings.TrimPrefix(pin, "===") == version, true
+	}
+	pin = strings.TrimLeft(pin, "=")
+	if pin == version {
+		return true, true
+	}
+	// PEP 440 zero-padding equivalence for plain release pins. Other spellings
+	// require literal equality rather than an incomplete pre/post/dev solver.
+	canonical := func(value string) string {
+		match := poetryReleaseVersion.FindStringSubmatch(value)
+		if match == nil {
+			return ""
+		}
+		number := func(s string) string {
+			s = strings.TrimLeft(s, "0")
+			if s == "" {
+				return "0"
+			}
+			return s
+		}
+		parts := strings.Split(match[2], ".")
+		for i := range parts {
+			parts[i] = number(parts[i])
+		}
+		for len(parts) > 1 && parts[len(parts)-1] == "0" {
+			parts = parts[:len(parts)-1]
+		}
+		return number(match[1]) + "!" + strings.Join(parts, ".")
+	}
+	a, b := canonical(pin), canonical(version)
+	return a != "" && a == b, a != "" && b != ""
 }
 
 func poetryPackageCondition(pkg poetryPackage) string {

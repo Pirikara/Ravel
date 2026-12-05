@@ -36,7 +36,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
-UNSCORED = ['package_lifecycle', 'source_records', 'dependency_edges', 'declared_origins', 'recorded_origins',
+UNSCORED = ['package_lifecycle', 'source_records', 'root_dependencies', 'dependency_edges', 'declared_origins', 'recorded_origins',
             'purls', 'hashes', 'placements', 'runtime_activation']
 
 
