@@ -31,6 +31,71 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def source_record_case(self):
+        origins = [{'kind': 'download_url', 'url': 'https://'+host+'.example.invalid/example.tgz'} for host in ['a','b']]
+        c = case_for([{'id': 'p', 'name': 'example', 'version': '1.0', 'declared_origins': origins}],
+                     ['coordinate_recall','coordinate_precision','declared_origins','source_records'],
+                     family='npm', lifecycle='resolved-declaration')
+        c['descriptor'] = {'target': {'directory': 'input'}}
+        pop = c['expected']['populations'][0]
+        pop['source_records'] = []
+        components, declared = [], []
+        for i, origin in enumerate(origins):
+            source = f'input/apps/{i}/package-lock.json'
+            pointer = '/packages/node_modules~1example'
+            pop['source_records'].append({'package':'p','input':source,'pointer':pointer,'declared_origins':[origin]})
+            component = package(str(i), 'example', family='npm', collector='npm-lock', path='/'+source)
+            component['evidence'][0]['pointer'] = pointer
+            components.append(component)
+            declared.append({'occurrence':str(i),'kind':'download_url','safeUrl':origin['url'],
+                             'status':'declared','evidence':dict(component['evidence'][0])})
+        return c, components, declared
+
+    def test_equal_coordinates_keep_per_file_source_records(self):
+        c, components, origins = self.source_record_case()
+        result = score(components, c, origins=origins)
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(result['metrics']['coordinate_recall']['expected'], 1)
+        self.assertEqual(result['metrics']['source_records']['expected'], 2)
+
+    def test_swapped_record_origins_cannot_hide_behind_the_coordinate_union(self):
+        c, components, origins = self.source_record_case()
+        origins[0]['safeUrl'], origins[1]['safeUrl'] = origins[1]['safeUrl'], origins[0]['safeUrl']
+        result = score(components, c, origins=origins)
+        self.assertEqual(result['metrics']['declared_origins']['matched'], 2)
+        self.assertEqual(result['status'], 'mismatch')
+        self.assertEqual(len(result['metrics']['source_records']['missing_origins']), 2)
+        self.assertEqual(len(result['metrics']['source_records']['extra_origins']), 2)
+
+    def test_collapsed_or_extra_records_fail_even_when_coordinates_match(self):
+        c, components, origins = self.source_record_case()
+        result = score(components[:1], c, origins=origins)
+        self.assertEqual(result['metrics']['coordinate_recall']['matched'], 1)
+        self.assertEqual(len(result['metrics']['source_records']['missing']), 1)
+        self.assertEqual(result['status'], 'mismatch')
+        extra = package('extra', 'example', family='npm', collector='npm-lock', path='/input/extra/package-lock.json')
+        extra['evidence'][0]['pointer'] = '/packages/node_modules~1example'
+        result = score(components+[extra], c, origins=origins)
+        self.assertEqual(result['metrics']['coordinate_precision']['emitted'], 1)
+        self.assertEqual(len(result['metrics']['source_records']['extra']), 1)
+        self.assertEqual(result['status'], 'mismatch')
+
+    def test_empty_inventory_has_no_fake_precision_or_recall(self):
+        c = case_for([], ['empty_inventory'])
+        result = score([], c)
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(result['metrics']['empty_inventory']['emitted'], 0)
+        self.assertNotIn('coordinate_precision', result['metrics'])
+        self.assertEqual(score([package('extra','unexpected')], c)['status'], 'mismatch')
+
+    def test_source_record_format_without_an_adapter_is_unsupported(self):
+        c = case_for([{'id':'p','name':'example','version':'1.0'}], ['source_records'])
+        c['expected']['populations'][0]['source_records'] = [{'package':'p','input':'input/pyproject.toml',
+            'pointer':'/project/dependencies/0','declared_origins':[]}]
+        result = score([package('p','example')], c)
+        self.assertEqual(result['status'], 'unsupported')
+        self.assertIn('source_records:record-format', result['unsupported'])
+
     def setUp(self):
         self.gold = [{'id': 'a', 'name': 'Example_Package', 'version': '1.0'}]
 

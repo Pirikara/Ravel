@@ -24,6 +24,28 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_multiple_ecosystems_are_scored_as_distinct_populations(self):
+        c = case_for([{'id':'p','name':'example','version':'1.0'}], family='npm', lifecycle='resolved-declaration')
+        second = case_for([{'id':'p','name':'example','version':'1.0'}], family='pypi', lifecycle='resolved-declaration')['expected']['populations'][0]
+        second['id'] = 'python'
+        c['expected']['populations'].append(second)
+        doc = syft({'name':'example','version':'1.0','purl':'pkg:npm/example'},
+                   {'name':'example','version':'1.0','purl':'pkg:pypi/example'})
+        result, populations = compare.adapt_output('syft', doc, c)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertEqual((result['expected'], result['matched']), (2,2))
+        self.assertEqual(len(populations), 2)
+        doc['artifacts'].pop()
+        result, _ = compare.adapt_output('syft', doc, c)
+        self.assertEqual(result['coordinate_state'], 'mismatch')
+        self.assertEqual(result['missing'][0]['ecosystem'], 'pypi')
+
+    def test_empty_native_population_is_audited_without_division_by_zero(self):
+        c = case_for([], ['empty_inventory'])
+        result, _ = compare.adapt_output('ravel', {'schemaVersion':'0.1','components':[],'edges':[]}, c)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertFalse(result['native_lifecycle_audit']['differs'])
+
     def test_equivalent_package_outputs_share_scoring_across_ecosystems(self):
         for family in sorted(compare.corpus.FAMILIES):
             with self.subTest(family=family):

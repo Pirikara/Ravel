@@ -36,7 +36,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
-UNSCORED = ['package_lifecycle', 'dependency_edges', 'declared_origins', 'recorded_origins',
+UNSCORED = ['package_lifecycle', 'source_records', 'dependency_edges', 'declared_origins', 'recorded_origins',
             'purls', 'hashes', 'placements', 'runtime_activation']
 
 
@@ -215,14 +215,43 @@ def adapt_ravel(doc, case):
     result = compare_coordinates(records, pop)
     # This is an audit only. It cannot replace the common primary projection.
     scoped = copy.deepcopy(case)
-    scoped['expected']['populations'][0]['metrics'] = ['coordinate_recall', 'coordinate_precision']
+    empty = not pop['packages']
+    scoped['expected']['populations'][0]['metrics'] = ['empty_inventory'] if empty else ['coordinate_recall', 'coordinate_precision']
     native = corpus.score_document(doc, scoped)[0]
+    missing = [] if empty else native['metrics']['coordinate_recall']['missing']
+    extra = native['metrics']['empty_inventory']['extra'] if empty else native['metrics']['coordinate_precision']['extra']
     result['native_lifecycle_audit'] = {
-        'status': native['status'], 'missing': native['metrics']['coordinate_recall']['missing'],
-        'extra': native['metrics']['coordinate_precision']['extra'],
-        'differs': native['metrics']['coordinate_recall']['missing'] != result['missing']
-                   or native['metrics']['coordinate_precision']['extra'] != result['extra']}
+        'status': native['status'], 'missing': missing, 'extra': extra,
+        'differs': missing != result['missing'] or extra != result['extra']}
     return result
+
+
+def adapt_output(tool, doc, case):
+    """Score every population independently; preserve one-population output compatibility."""
+    populations = []
+    for pop in case['expected']['populations']:
+        scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
+        coordinates = (adapt_ravel(doc, scoped) if tool == 'ravel' else
+                       adapt_syft(doc, pop) if tool == 'syft' else adapt_trivy(doc, pop))
+        populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
+                            'coordinates': coordinates})
+    if len(populations) == 1:
+        return populations[0]['coordinates'], populations
+    details = [p['coordinates'] for p in populations]
+    def qualified(field):
+        return [{'population': p['id'], 'ecosystem': p['ecosystem'], 'value': value}
+                for p in populations for value in p['coordinates'][field]]
+    unknown = qualified('unclassified')
+    missing, extra = qualified('missing'), qualified('extra')
+    summary = {'coordinate_state': 'scope_unresolved' if unknown else 'mismatch' if missing or extra else 'exact',
+               'expected': sum(c['expected'] for c in details), 'matched': sum(c['matched'] for c in details),
+               'emitted': sum(c['emitted'] for c in details), 'missing': missing, 'extra': extra,
+               'unclassified': unknown, 'unscored': UNSCORED, 'difference_status': 'provisional' if unknown else 'final',
+               'records': details[0]['records'], 'projection': 'sum of separately scoped population coordinates',
+               'normalization_notes': [n for c in details for n in c['normalization_notes']]}
+    if tool == 'ravel':
+        summary['native_lifecycle_audit'] = {'differs': any(c['native_lifecycle_audit']['differs'] for c in details)}
+    return summary, populations
 
 
 def profile(case):
@@ -230,12 +259,12 @@ def profile(case):
     corpus.need(descriptor['category'] == 'authored-contract'
                 and descriptor['target']['kind'] == 'files', 'comparison requires authored files')
     pops = case['expected']['populations']
-    corpus.need(len(pops) == 1 and pops[0]['closed_world'], 'comparison scope is not a single closed population')
-    corpus.need(pops[0]['lifecycle'] in {'declared', 'declared-project', 'resolved-declaration', 'artifact', 'installed-metadata'},
+    corpus.need(pops and all(p['closed_world'] for p in pops), 'comparison requires closed populations')
+    corpus.need(all(p['lifecycle'] in {'declared', 'declared-project', 'resolved-declaration', 'artifact', 'installed-metadata'} for p in pops),
                 'unsupported comparison lifecycle')
     suffixes = {Path(ref['path']).suffix.lower() for ref in descriptor['target']['files']}
     return {'rootfs': descriptor['target'].get('layout') == 'rootfs',
-            'artifact': pops[0]['lifecycle'] == 'artifact',
+            'artifact': any(p['lifecycle'] == 'artifact' for p in pops),
             'syft_nested': bool(suffixes & {'.whl', '.nupkg'}), 'rpm_archive': '.rpm' in suffixes}
 
 
@@ -322,9 +351,7 @@ def run_case(case, images, cache, output, timeout, checkpoint=lambda: None, row=
             if not result['exit']:
                 try:
                     doc = corpus.read_json(output/(tool+'.json'))
-                    record['coordinates'] = (adapt_ravel(doc, case) if tool == 'ravel' else
-                                             adapt_syft(doc, case['expected']['populations'][0]) if tool == 'syft' else
-                                             adapt_trivy(doc, case['expected']['populations'][0]))
+                    record['coordinates'], record['populations'] = adapt_output(tool, doc, case)
                 except (corpus.CorpusError, KeyError, TypeError, ValueError) as error:
                     record.update(execution_state='adapter_error', error=str(error))
             row['tools'][tool] = record

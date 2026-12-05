@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`5d3afef8ab5a2745db3c75e4b34f77102fb26c67`: **81 authored metadata contracts
-and 7 observed container images**, with 95 separately scoped populations.
+`7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf`: **94 authored metadata contracts
+and 7 observed container images**, with 111 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/5d3afef8ab5a2745db3c75e4b34f77102fb26c67/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -105,7 +105,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/5d3afef8ab5a2745db3c75e4b34f77102fb26c67/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -143,6 +143,12 @@ Only metrics explicitly declared by each population are scored:
   evaluate placement or conditional activation.
 - Declared distribution URLs require native `download_url` origins with
   `status: declared`; inferred registries do not satisfy that metric.
+- Source records compare a logical input file/record pointer and its own declared
+  origins, independently of the distinct-coordinate inventory. Current adapters
+  cover npm `packages` and Cargo `package` records. A swapped origin, collapsed
+  record or extra record fails even when the coordinate-wide origin union matches.
+- Empty inventories explicitly assert no package in a closed population. They
+  have no invented precision/recall values; errors and unsupported inputs do not pass.
 - Forbidden coordinates are checked within the specified population and
   lifecycle, not across unrelated declarations or installations.
 
@@ -177,8 +183,9 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 81 authored contracts** and their
-81 closed populations. The seven observed container images remain outside this
+The default `all-contracts` suite selects **all 94 authored contracts** and their
+97 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The seven observed container images remain outside this
 comparison. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
 an overall tool ranking.
@@ -252,12 +259,13 @@ artifact cases score physical inventory. Scope differences need interpretation,
 not a blanket claim that a tool lacks an ecosystem.
 
 The report includes per-case differences, exact-case counts, and micro precision,
-recall and F1 over case-coordinate observations. A coordinate repeated in another
-case counts again. A full-suite micro average is unavailable if any selected case
+recall and F1 over population-coordinate observations. A coordinate repeated in another
+case or another named population counts again. A case is exact only if every
+population matches. Empty populations contribute no coordinates to these averages. A full-suite micro average is unavailable if any selected case
 is unfinished or has unresolved classification; such cases are not silently
 omitted. Their missing/extra lists are provisional classified-only differences,
 not confirmed false-negative/false-positive counts. Origins, dependency edges,
-PURL correctness, hashes, lifecycle, placement and runtime activation remain
+PURL correctness, hashes, source-record preservation, lifecycle, placement and runtime activation remain
 explicitly unscored for all three producers.
 
 Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,
