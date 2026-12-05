@@ -331,6 +331,13 @@ in JSON and the Japanese report; existing raw producer output remains available.
 
 ### Status-aware origin comparison
 
+NuGet relation projection recognizes Syft's native `Project` entry type as a
+project role, and its `Direct` type supplies a potential outer-root target even
+without a separate root artifact. Trivy's `packages.lock.json` language-result
+scope is the root endpoint of its emitted package links; it is not package
+inventory or an individual referenced-project identity. This rule does not
+reinterpret flat `packages.config` entries as known direct references.
+
 Origin population totals are separate from coordinate and relation totals.
 The adapter compares sets of coordinate/kind/URL/revision/subdirectory tuples,
 keeping declared sources separate from installation-recorded sources. It never

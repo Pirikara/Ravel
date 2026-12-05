@@ -183,6 +183,8 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
         if (item.get('foundBy') == 'javascript-package-cataloger' and any(
                 '/node_modules/' not in '/'+loc.get('path', '').lstrip('/') for loc in item.get('locations', []))):
             role = 'project'
+        if item.get('metadataType')=='dotnet-packages-lock-entry' and str(meta.get('type','')).lower()=='project':
+            role='project'
         records.append(record(item.get('id'), family, name, version, role,
                               {k: item.get(k) for k in ['type', 'foundBy', 'locations', 'metadataType']}))
         records[-1]['evidence']['input_paths'] = [loc['path'] for loc in item.get('locations', []) if loc.get('path')]
@@ -332,8 +334,21 @@ def compare_relations(tool, doc, records, pop):
         graph = [(e.get('from'),e.get('to')) for e in doc[field] if e.get('kind') in {'depends_on','requires','direct','direct_dev'}]
     elif tool == 'syft':
         graph = [(e.get('child'),e.get('parent')) for e in doc[field] if e.get('type')=='dependency-of']
+        # NuGet lock records explicitly retain Direct even without an emitted
+        # outer project artifact. Preserve that potential target information.
+        by_id['@nuget-lock-root']={'role':'project','ecosystem':'nuget'}
+        graph += [('@nuget-lock-root',a.get('id')) for a in doc.get('artifacts',[])
+                  if a.get('metadataType')=='dotnet-packages-lock-entry'
+                  and str((a.get('metadata') or {}).get('type','')).lower()=='direct']
     else:
         graph = [(e.get('ref'),target) for e in doc[field] for target in e.get('dependsOn',[])]
+        # A NuGet lock result scope is the project-file endpoint of its root
+        # links. This does not identify the individual referenced project.
+        for r in records:
+            if r['role']=='scope' and Path(r.get('name','')).name=='packages.lock.json' and any(
+                    p.get('name')=='aquasecurity:trivy:Type' and p.get('value')=='nuget'
+                    for p in r['evidence'].get('properties',[])):
+                by_id[r['id']]={**r,'role':'project'}
     actual, targets, unresolved = set(), set(), []
     family=pop['ecosystem']
     def package(r):return r and r['role']=='package' and r['ecosystem']==family and r.get('name')

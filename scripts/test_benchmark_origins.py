@@ -42,3 +42,23 @@ class Origins(unittest.TestCase):
         self.assertEqual(b.score_document(doc,pop)[0]['status'],'passed')
         project['platform']='net9.0'
         self.assertEqual(b.score_document(doc,pop)[0]['status'],'mismatch')
+    def test_syft_nuget_project_roles_and_direct_targets_use_native_types(self):
+        from test_compare_benchmark import syft
+        case=case_for([{'id':'c','name':'core','version':'1.0'},{'id':'t','name':'tools','version':'5.0'}],['coordinate_recall','coordinate_precision','dependency_edges','root_dependencies'],family='nuget',lifecycle='resolved-declaration')
+        pop=case['expected']['populations'][0];pop['dependencies']=[];pop['root_dependencies']=[{'to':i,'scope':'nuget','name':'net8.0'} for i in ['c','t']]
+        doc=syft(*[{'id':i,'name':n,'version':v,'purl':'pkg:nuget/'+n,'metadataType':'dotnet-packages-lock-entry','metadata':{'type':typ}} for i,n,v,typ in [('c','core','1.0','Direct'),('p','bridge','UNKNOWN','Project'),('t','tools','5.0','Transitive')]])
+        doc['artifactRelationships']=[{'parent':'t','child':'p','type':'dependency-of'}]
+        coord,pops=c.adapt_output('syft',doc,case)
+        self.assertEqual(coord['coordinate_state'],'exact');self.assertTrue(any(r['id']=='p' and r['role']=='project' for r in coord['records']))
+        self.assertEqual(pops[0]['relations']['dependency_edges']['state'],'exact')
+        self.assertEqual(pops[0]['relations']['root_targets']['state'],'exact')
+    def test_trivy_lock_scope_can_represent_project_targets_not_flat_config(self):
+        from test_compare_benchmark import trivy
+        case=case_for([{'id':'c','name':'core','version':'1.0'}],['root_dependencies'],family='nuget',lifecycle='resolved-declaration')
+        case['expected']['populations'][0]['root_dependencies']=[{'to':'c','scope':'nuget','name':'net8.0'}]
+        scope={'bom-ref':'s','type':'application','name':'packages.lock.json','properties':[{'name':'aquasecurity:trivy:Class','value':'lang-pkgs'},{'name':'aquasecurity:trivy:Type','value':'nuget'}]}
+        doc=trivy(scope,{'bom-ref':'c','type':'library','name':'core','version':'1.0','purl':'pkg:nuget/core'})
+        doc['dependencies']=[{'ref':'s','dependsOn':['c']}]
+        self.assertEqual(c.adapt_output('trivy',doc,case)[1][0]['relations']['root_targets']['state'],'exact')
+        scope['name']='packages.config'
+        self.assertEqual(c.adapt_output('trivy',doc,case)[1][0]['relations']['root_targets']['state'],'mismatch')
