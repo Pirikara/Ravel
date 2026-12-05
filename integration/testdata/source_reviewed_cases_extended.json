@@ -163,6 +163,14 @@
           "sourceSnippets": [
             "\"Example.Abstractions/1.1.0\""
           ]
+        },
+        {
+          "name": "Demo.Project",
+          "version": "1.0.0",
+          "sourceSnippets": [
+            "\"Demo.Project/1.0.0\"",
+            "\"type\": \"project\""
+          ]
         }
       ],
       "edges": [
@@ -172,6 +180,13 @@
           "kind": "depends_on",
           "condition": "",
           "sourceSnippet": "\"dependencies\": {\"Example.Abstractions\": \"1.1.0\"}"
+        },
+        {
+          "from": "Demo.Project@1.0.0",
+          "to": "Example.Core@2.0.0",
+          "kind": "depends_on",
+          "condition": "",
+          "sourceSnippet": "\"Example.Core\": \"2.0.0\""
         }
       ]
     },

@@ -162,7 +162,7 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 		{"requirements-origin-delimiters", "requirements", 3, 3, "partial", "complete_for_scope", []string{"example-vcs", "example-encoded", "example-archive"}, "", ""},
 		{"requirements-constraint", "requirements", 1, 1, "partial", "partial", []string{"widget"}, "", ""},
 		{"requirements-multihash", "requirements", 1, 1, "partial", "partial", []string{"multi"}, "", ""},
-		{"nuget-assets-v3", "nuget", 2, 2, "complete_for_scope", "partial", []string{"Example.Core", "Example.Abstractions"}, "", ""},
+		{"nuget-assets-v3", "nuget", 3, 3, "partial", "partial", []string{"Example.Core", "Example.Abstractions"}, "", ""},
 		{"nuget-assets-v4", "nuget", 2, 2, "partial", "partial", []string{"Example.Core"}, "", ""},
 		{"pnpm-basic", "pnpm", 2, 2, "complete_for_scope", "complete_for_scope", []string{"alpha", "beta"}, "", "secret"},
 		{"pnpm-v6-generated-8", "pnpm", 2, 2, "complete_for_scope", "partial", []string{"is-odd", "is-number"}, "", ""},

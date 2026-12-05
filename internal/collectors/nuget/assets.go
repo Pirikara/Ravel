@@ -57,6 +57,8 @@ func CollectAssets(file, project string) (model.Document, error) {
 		}
 		byName := map[string][]string{}
 		entries := map[string]assetsEntry{}
+		refs := map[string]string{}
+		projects := map[string]bool{}
 		for key, entryRaw := range packages {
 			if strings.HasPrefix(key, "@") {
 				continue
@@ -65,7 +67,8 @@ func CollectAssets(file, project string) (model.Document, error) {
 			if err := json.Unmarshal(entryRaw, &entry); err != nil {
 				return model.Document{}, fmt.Errorf("invalid assets package %s: %w", key, err)
 			}
-			if entry.Type != "package" {
+			isProject := strings.EqualFold(entry.Type, "project")
+			if !strings.EqualFold(entry.Type, "package") && !isProject {
 				continue
 			}
 			name, version, ok := strings.Cut(key, "/")
@@ -75,8 +78,17 @@ func CollectAssets(file, project string) (model.Document, error) {
 			}
 			ref := "nuget:" + common.ID(target+"|"+strings.ToLower(key))
 			ev := common.Evidence(file, "nuget-assets", "/targets/"+escapePointer(target)+"/"+escapePointer(key), data)
-			component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Platform: target, PURL: packageurl.NewPackageURL("nuget", "", name, version, nil, "").ToString(), PURLBasis: "ecosystem_inferred", Evidence: []model.Evidence{ev}}
-			if lib, ok := assets.Libraries[key]; ok {
+			component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Platform: target, Evidence: []model.Evidence{ev}}
+			if isProject {
+				ref = "nuget-project:" + common.ID(target+"|"+strings.ToLower(key))
+				component.ID, component.Kind = ref, "application"
+				projects[ref] = true
+			} else {
+				component.PURL = packageurl.NewPackageURL("nuget", "", name, version, nil, "").ToString()
+				component.PURLBasis = "ecosystem_inferred"
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: name})
+			}
+			if lib, ok := assets.Libraries[key]; ok && !isProject {
 				hash := lib.SHA512
 				if hash != "" && !strings.HasPrefix(hash, "sha512-") {
 					hash = "sha512-" + hash
@@ -84,9 +96,9 @@ func CollectAssets(file, project string) (model.Document, error) {
 				component.Hashes = common.Integrity(hash)
 			}
 			doc.Components = append(doc.Components, component)
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: name})
 			byName[strings.ToLower(name)] = append(byName[strings.ToLower(name)], ref)
 			entries[key] = entry
+			refs[key] = ref
 		}
 		resolve := func(name string) string {
 			refs := byName[strings.ToLower(name)]
@@ -100,9 +112,9 @@ func CollectAssets(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: code, Name: name})
 			return ""
 		}
+		referencedProjects := map[string]bool{}
 		for key, entry := range entries {
-			name, _, _ := strings.Cut(key, "/")
-			from := resolve(name)
+			from := refs[key]
 			if from == "" {
 				continue
 			}
@@ -110,6 +122,9 @@ func CollectAssets(file, project string) (model.Document, error) {
 				to := resolve(dep)
 				if to != "" {
 					addAssetsEdge(&doc, from, to, "depends_on", target, multi, file, data)
+					if projects[to] {
+						referencedProjects[to] = true
+					}
 				}
 			}
 		}
@@ -126,6 +141,9 @@ func CollectAssets(file, project string) (model.Document, error) {
 				to := resolve(name[0])
 				if to != "" {
 					addAssetsEdge(&doc, "root", to, "direct", target, multi, file, data)
+					if projects[to] {
+						referencedProjects[to] = true
+					}
 				}
 			}
 		} else {
@@ -138,7 +156,16 @@ func CollectAssets(file, project string) (model.Document, error) {
 				to := resolve(name)
 				if to != "" {
 					addAssetsEdge(&doc, "root", to, "direct", target, multi, file, data)
+					if projects[to] {
+						referencedProjects[to] = true
+					}
 				}
+			}
+		}
+		for ref := range projects {
+			if !referencedProjects[ref] {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies", Name: target, Scope: "project references"})
+				break
 			}
 		}
 	}
