@@ -31,6 +31,48 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_root_dependencies_keep_named_scopes_separate(self):
+        c=case_for([{'id':'p','name':'example','version':'1.0'}],
+                   ['coordinate_recall','coordinate_precision','root_dependencies'],lifecycle='resolved-declaration')
+        c['expected']['populations'][0]['root_dependencies']=[{'to':'p','scope':'extra','name':'feature'},
+                                                           {'to':'p','scope':'group','name':'dev'}]
+        p=package('p','example',collector='uv-lock')
+        edges=[{'from':'root','to':'p','kind':'direct','condition':'extra=feature'},
+               {'from':'root','to':'p','kind':'direct','condition':"python_version >= '3.11' && group=dev"}]
+        doc={'schemaVersion':'0.1','components':[p],'edges':edges}
+        result=benchmark.score_document(doc,c)[0]
+        self.assertEqual(result['status'],'passed')
+        self.assertEqual(result['metrics']['root_dependencies']['matched'],2)
+        edges[0]['condition']=''
+        result=benchmark.score_document(doc,c)[0]
+        self.assertEqual(result['metrics']['coordinate_recall']['matched'],1)
+        self.assertEqual(result['status'],'mismatch')
+        self.assertEqual(len(result['metrics']['root_dependencies']['missing']),1)
+        self.assertEqual(len(result['metrics']['root_dependencies']['extra']),1)
+
+    def test_root_dependencies_do_not_count_transitive_edges_or_guess_complex_scope(self):
+        c=case_for([{'id':'p','name':'example','version':'1.0'}],['root_dependencies'],lifecycle='resolved-declaration')
+        c['expected']['populations'][0]['root_dependencies']=[]
+        doc={'schemaVersion':'0.1','components':[package('p','example',collector='uv-lock')],
+             'edges':[{'from':'p','to':'p','kind':'depends_on'}]}
+        self.assertEqual(benchmark.score_document(doc,c)[0]['status'],'passed')
+        doc['edges']=[{'from':'root','to':'p','kind':'direct','condition':'(group=dev || group=docs)'}]
+        result=benchmark.score_document(doc,c)[0]
+        self.assertEqual(result['status'],'mismatch')
+        self.assertEqual(len(result['metrics']['root_dependencies']['unclassified_scopes']),1)
+
+    def test_python_lock_record_sources_are_not_coordinate_wide(self):
+        c,components,origins=self.source_record_case()
+        pop=c['expected']['populations'][0];pop['ecosystem']='pypi'
+        for i,(component,record,origin) in enumerate(zip(components,pop['source_records'],origins)):
+            component['purl']='pkg:pypi/example@1.0'
+            component['evidence'][0].update(collector='uv-lock',inputPath='/input/uv.lock',pointer=f'/package/{i}')
+            record.update(input='input/uv.lock',pointer=f'/package/{i}')
+            origin['evidence']=dict(component['evidence'][0])
+        self.assertEqual(score(components,c,origins=origins)['status'],'passed')
+        origins[0]['safeUrl'],origins[1]['safeUrl']=origins[1]['safeUrl'],origins[0]['safeUrl']
+        self.assertEqual(score(components,c,origins=origins)['status'],'mismatch')
+
     def source_record_case(self):
         origins = [{'kind': 'download_url', 'url': 'https://'+host+'.example.invalid/example.tgz'} for host in ['a','b']]
         c = case_for([{'id': 'p', 'name': 'example', 'version': '1.0', 'declared_origins': origins}],

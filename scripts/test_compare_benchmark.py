@@ -24,6 +24,48 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_uv_root_classification_uses_hashed_input_not_gold(self):
+        with tempfile.TemporaryDirectory() as td:
+            home=Path(td); path=home/'input/uv.lock'; path.parent.mkdir()
+            path.write_text('[[package]]\nname="different-root"\nversion="9.0"\nsource={virtual="."}\n'
+                            '[[package]]\nname="example"\nversion="1.0"\nsource={registry="https://example.invalid"}\n')
+            case=case_for([{'id':'a','name':'example','version':'1.0'}])
+            case.update(home=home,descriptor={'target':{'layout':'project','directory':'input','files':[
+                {'path':'input/uv.lock','sha256':hashlib.sha256(path.read_bytes()).hexdigest()}]}})
+            roots=compare.uv_project_roots(case)
+            self.assertEqual(roots,{('uv.lock','different-root','9.0')})
+            case['expected']['populations'][0]['packages'][0]['name']='changed-gold'
+            self.assertEqual(compare.uv_project_roots(case),roots)
+            path.write_text(path.read_text()+'\n# altered\n')
+            with self.assertRaises(compare.corpus.CorpusError):compare.uv_project_roots(case)
+
+    def test_uv_project_projection_is_common_and_retains_same_coordinate_elsewhere(self):
+        roots={('uv.lock','different-root','9.0')}; pop=population('pypi')
+        sdoc=syft({'name':'different-root','version':'9.0','purl':'pkg:pypi/different-root',
+                   'locations':[{'path':'/uv.lock'}]},
+                  {'name':'example','version':'1.0','purl':'pkg:pypi/example','locations':[{'path':'/uv.lock'}]})
+        scope={'bom-ref':'scope','type':'application','name':'uv.lock','properties':[
+            {'name':'aquasecurity:trivy:Class','value':'lang-pkgs'},
+            {'name':'aquasecurity:trivy:Type','value':'uv'}]}
+        tdoc=trivy(scope,{'bom-ref':'root','type':'library','name':'different-root','version':'9.0','purl':'pkg:pypi/different-root'},
+                   {'bom-ref':'dep','type':'library','name':'example','version':'1.0','purl':'pkg:pypi/example'})
+        tdoc['dependencies']=[{'ref':'scope','dependsOn':['root']},{'ref':'root','dependsOn':['dep']}]
+        native={'schemaVersion':'0.1','components':[package('root','different-root',version='9.0'),package('dep','example')],'edges':[]}
+        for p in native['components']:p['evidence'][0]['inputPath']='/input/uv.lock'
+        case=case_for(pop['packages'])
+        results=[compare.adapt_syft(sdoc,pop,roots),compare.adapt_trivy(tdoc,pop,roots),compare.adapt_ravel(native,case,roots)]
+        for result in results:
+            self.assertEqual(result['coordinate_state'],'exact')
+            self.assertTrue(any(r['role']=='project' for r in result['records']))
+        # A lone child is insufficient without explicit local-root evidence.
+        self.assertEqual(compare.adapt_trivy(tdoc,pop)['extra'],[('different-root','9.0')])
+        sdoc['artifacts'][0]['locations'].append({'path':'/nested/uv.lock'})
+        result=compare.adapt_syft(sdoc,pop,roots)
+        self.assertEqual(result['extra'],[('different-root','9.0')])
+        self.assertTrue(any(r['role']=='project' for r in result['records']))
+        sdoc['artifacts'][0]['locations']=[{'path':'/input/uv.lock'}]
+        self.assertEqual(compare.adapt_syft(sdoc,pop,roots)['extra'],[('different-root','9.0')])
+
     def test_multiple_ecosystems_are_scored_as_distinct_populations(self):
         c = case_for([{'id':'p','name':'example','version':'1.0'}], family='npm', lifecycle='resolved-declaration')
         second = case_for([{'id':'p','name':'example','version':'1.0'}], family='pypi', lifecycle='resolved-declaration')['expected']['populations'][0]

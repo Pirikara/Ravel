@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from urllib.parse import parse_qs, unquote
 import uuid
 
@@ -36,7 +37,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
-UNSCORED = ['package_lifecycle', 'source_records', 'dependency_edges', 'declared_origins', 'recorded_origins',
+UNSCORED = ['package_lifecycle', 'source_records', 'root_dependencies', 'dependency_edges', 'declared_origins', 'recorded_origins',
             'purls', 'hashes', 'placements', 'runtime_activation']
 
 
@@ -70,12 +71,45 @@ def record(identifier, family, name, version, role='package', evidence=None):
             'name': name, 'version': version, 'role': role, 'evidence': evidence or {}}
 
 
-def compare_coordinates(records, pop, notes=()):
+def uv_project_roots(case):
+    """Read explicit local roots from hashed inputs, never expected identities."""
+    target = case.get('descriptor', {}).get('target', {})
+    if not case.get('home') or target.get('layout') != 'project':
+        return set()
+    roots = set()
+    for ref in target.get('files', []):
+        if Path(ref['path']).name != 'uv.lock':
+            continue
+        path = corpus.checked_file(case['home'], ref)
+        relative = Path(ref['path']).relative_to(target['directory']).as_posix()
+        for package in tomllib.loads(path.read_text()).get('package', []):
+            source = package.get('source', {})
+            if source.get('virtual') == '.' or source.get('editable') == '.':
+                name, version = corpus.normalize(package['name'], package.get('version'), 'pypi')
+                roots.add((relative, name, version))
+    return roots
+
+
+def compare_coordinates(records, pop, notes=(), project_roots=()):
     """All producers use this projection; expected names never select records.
 
     Package lifecycle is retained as source evidence but is not filtered here.
     Only a declared-project population selects project identities instead of packages.
     """
+    records, notes = copy.deepcopy(records), list(notes)
+    for r in list(records):
+        if r['ecosystem'] != 'pypi' or r['role'] != 'package':
+            continue
+        paths = {p.lstrip('/') for p in r['evidence'].get('input_paths', [])}
+        name, version = corpus.normalize(r['name'], r['version'], 'pypi')
+        matches = {p for p in paths if (p, name, version) in project_roots}
+        if matches:
+            root = r if matches == paths else copy.deepcopy(r)
+            root['role'] = 'project'
+            root['evidence']['role_basis'] = 'explicit uv editable/virtual dot root in hashed input'
+            if root is not r:
+                records.append(root)
+            notes.append('Explicit uv project root classified from input path and coordinate: '+name)
     wanted_role = 'project' if pop['lifecycle'] == 'declared-project' else 'package'
     selected = [r for r in records if r['role'] == wanted_role and r['ecosystem'] == pop['ecosystem'] and r['name']]
     unknown = [r for r in records if r['role'] == wanted_role and (r['ecosystem'] is None or not r['name'])]
@@ -92,7 +126,7 @@ def compare_coordinates(records, pop, notes=()):
             'projection': 'project identity' if wanted_role == 'project' else 'whole-fixture package coordinates; lifecycle unscored'}
 
 
-def adapt_syft(doc, pop):
+def adapt_syft(doc, pop, project_roots=()):
     corpus.need(isinstance(doc, dict) and isinstance(doc.get('artifacts'), list)
                 and doc.get('schema', {}).get('version') == '16.1.13', 'unsupported Syft JSON schema')
     records, notes = [], []
@@ -121,6 +155,7 @@ def adapt_syft(doc, pop):
             role = 'project'
         records.append(record(item.get('id'), family, name, version, role,
                               {k: item.get(k) for k in ['type', 'foundBy', 'locations', 'metadataType']}))
+        records[-1]['evidence']['input_paths'] = [loc['path'] for loc in item.get('locations', []) if loc.get('path')]
     projects = {(r['ecosystem'], r['name'], r['version'], str(Path(loc['path']).parent))
                 for r in records if r['role'] == 'project'
                 for loc in (r['evidence'].get('locations') or [])}
@@ -130,10 +165,10 @@ def adapt_syft(doc, pop):
                 and any((r['ecosystem'], r['name'], r['version'], str(Path(loc['path']).parent)) in projects
                         for loc in item.get('locations', []))):
             r['role'] = 'project'
-    return compare_coordinates(records, pop, notes)
+    return compare_coordinates(records, pop, notes, project_roots)
 
 
-def adapt_trivy(doc, pop):
+def adapt_trivy(doc, pop, project_roots=()):
     corpus.need(isinstance(doc, dict) and doc.get('bomFormat') == 'CycloneDX'
                 and doc.get('specVersion') == '1.7', 'unsupported Trivy CycloneDX schema')
     corpus.need(isinstance(doc.get('components', []), list), 'invalid CycloneDX components')
@@ -174,6 +209,21 @@ def adapt_trivy(doc, pop):
     # Trivy POM/go.mod result scopes point to the project node, not directly to dependencies.
     # This follows emitted graph structure; it never compares names to an expectation.
     graph = {d['ref']: d.get('dependsOn', []) for d in doc.get('dependencies', [])}
+    # uv CycloneDX does not distinguish local roots from external libraries.
+    # Preserve each result path so the common input-based rule can do so.
+    for scope in [r for r in records if r['role'] == 'scope' and any(
+            p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') == 'uv'
+            for p in r['evidence'].get('properties', []))]:
+        seen, pending = set(), [scope['id']]
+        while pending:
+            node = pending.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            pending.extend(graph.get(node, []))
+        for r in records:
+            if r['id'] in seen and r['role'] == 'package':
+                r['evidence'].setdefault('input_paths', []).append(scope['name'])
     project_ids = {child for r in records if r['role'] == 'scope'
                    and any(p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'pom', 'gomod'}
                            for p in r['evidence'].get('properties', []))
@@ -184,10 +234,10 @@ def adapt_trivy(doc, pop):
             r['role'] = 'project'
         if r['ecosystem'] == 'golang' and r['name'] == 'stdlib':
             r['role'] = 'runtime'
-    return compare_coordinates(records, pop, notes)
+    return compare_coordinates(records, pop, notes, project_roots)
 
 
-def adapt_ravel(doc, case):
+def adapt_ravel(doc, case, project_roots=()):
     corpus.need(isinstance(doc, dict) and doc.get('schemaVersion') == '0.1'
                 and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list),
                 'unsupported Ravel schema')
@@ -207,12 +257,14 @@ def adapt_ravel(doc, case):
         name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))
         records.append(record(item.get('id'), family, name, version, role,
                               {'kind': kind, 'evidence': item.get('evidence', [])}))
+        records[-1]['evidence']['input_paths'] = [e['inputPath'].lstrip('/').removeprefix('input/')
+                                                 for e in item.get('evidence', []) if e.get('inputPath')]
     root = doc.get('root')
     if root and root.get('evidence', {}).get('method') == 'declared':
         # The native root carries a manager rather than a PURL; collector evidence identifies its ecosystem.
         family = corpus.family_of({'evidence': [root.get('evidence', {})]})
         records.append(record('@document-root', family, root['name'], root.get('version'), 'project', root.get('evidence')))
-    result = compare_coordinates(records, pop)
+    result = compare_coordinates(records, pop, project_roots=project_roots)
     # This is an audit only. It cannot replace the common primary projection.
     scoped = copy.deepcopy(case)
     empty = not pop['packages']
@@ -229,10 +281,11 @@ def adapt_ravel(doc, case):
 def adapt_output(tool, doc, case):
     """Score every population independently; preserve one-population output compatibility."""
     populations = []
+    project_roots = uv_project_roots(case)
     for pop in case['expected']['populations']:
         scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
-        coordinates = (adapt_ravel(doc, scoped) if tool == 'ravel' else
-                       adapt_syft(doc, pop) if tool == 'syft' else adapt_trivy(doc, pop))
+        coordinates = (adapt_ravel(doc, scoped, project_roots) if tool == 'ravel' else
+                       adapt_syft(doc, pop, project_roots) if tool == 'syft' else adapt_trivy(doc, pop, project_roots))
         populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
                             'coordinates': coordinates})
     if len(populations) == 1:

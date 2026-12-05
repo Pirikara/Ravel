@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf`: **94 authored metadata contracts
-and 7 observed container images**, with 111 separately scoped populations.
+`76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca`: **106 authored metadata contracts
+and 7 observed container images**, with 123 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -105,7 +105,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -145,8 +145,11 @@ Only metrics explicitly declared by each population are scored:
   `status: declared`; inferred registries do not satisfy that metric.
 - Source records compare a logical input file/record pointer and its own declared
   origins, independently of the distinct-coordinate inventory. Current adapters
-  cover npm `packages` and Cargo `package` records. A swapped origin, collapsed
+  cover npm `packages` and Cargo/uv/Poetry/PDM `package` records. A swapped origin, collapsed
   record or extra record fails even when the coordinate-wide origin union matches.
+- Root dependency declarations compare potential project targets under base,
+  named extra, or named group scopes. This separate Python metric does not
+  evaluate Boolean marker equivalence or current-environment activation.
 - Empty inventories explicitly assert no package in a closed population. They
   have no invented precision/recall values; errors and unsupported inputs do not pass.
 - Forbidden coordinates are checked within the specified population and
@@ -183,8 +186,8 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 94 authored contracts** and their
-97 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **all 106 authored contracts** and their
+109 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
 comparison. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
@@ -228,6 +231,14 @@ installed and artifact lifecycles are **not independently scored or filtered**
 in this cross-tool projection: it compares package coordinates across the
 whole isolated fixture. These results are not full lifecycle-contract passes.
 
+The common projection also recognizes explicit uv `editable = "."` or
+`virtual = "."` project roots from hashed input records. It matches both the
+input path and normalized coordinate, independently of the expected package
+set. This rule applies to all three producers; Trivy's uv result graph supplies
+the input path that its library nodes omit. An equal-coordinate package from
+another input remains package inventory. Merely being a single graph child
+does not establish project identity.
+
 Source-specific interpretation is explicit and reviewable. Maven and Hex names
 use PURL identity; RPM/DEB epochs and releases are retained. Syft's Rebar and
 gemspec `UNKNOWN` sentinels map to unknown versions only with the corresponding
@@ -265,7 +276,7 @@ population matches. Empty populations contribute no coordinates to these average
 is unfinished or has unresolved classification; such cases are not silently
 omitted. Their missing/extra lists are provisional classified-only differences,
 not confirmed false-negative/false-positive counts. Origins, dependency edges,
-PURL correctness, hashes, source-record preservation, lifecycle, placement and runtime activation remain
+PURL correctness, hashes, root-declaration scopes, source-record preservation, lifecycle, placement and runtime activation remain
 explicitly unscored for all three producers.
 
 Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,

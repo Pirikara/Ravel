@@ -16,10 +16,10 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf'
+CORPUS_COMMIT = '76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
-           'source_records', 'empty_inventory'}
+           'source_records', 'empty_inventory', 'root_dependencies'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
             'rpm', 'cocoapods', 'hackage'}
@@ -191,6 +191,11 @@ def load_corpus(root):
                         need(len(origins) == len(set(origins)), 'duplicate expected origin')
             for edge in pop.get('dependencies', []):
                 need(edge.get('from') in ids and edge.get('to') in ids and edge.get('relationship') == 'depends_on', 'invalid expected edge')
+            if 'root_dependencies' in pop['metrics']:
+                need(pop['closed_world'] and isinstance(pop.get('root_dependencies'),list), 'undefined root dependency set')
+                for edge in pop['root_dependencies']:
+                    need(edge.get('to') in ids and edge.get('scope') in {'base','extra','group'}, 'invalid root dependency')
+                    need(isinstance(edge.get('name'),str) and (not edge['name'] if edge['scope']=='base' else bool(edge['name'])), 'invalid root scope')
             need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
             if 'source_records' in pop['metrics']:
                 need(pop['closed_world'] and pop.get('source_records'), 'source records require a closed explicit set')
@@ -327,7 +332,7 @@ def source_records_metric(doc, selected, pop, case):
         for ev in component.get('evidence', []):
             pointer = ev.get('pointer', '')
             if not ((ev.get('collector') == 'npm-lock' and pointer.startswith('/packages/')) or
-                    (ev.get('collector') == 'cargo-lock' and re.fullmatch(r'/package/[0-9]+', pointer))):
+                    (ev.get('collector') in {'cargo-lock','uv-lock','poetry-lock','pdm-lock'} and re.fullmatch(r'/package/[0-9]+', pointer))):
                 continue
             located = True
             key = coordinate(component, family), input_path(ev.get('inputPath','')), pointer
@@ -352,6 +357,26 @@ def source_records_metric(doc, selected, pop, case):
     return result, got == want and got_origins == want_origins and not unlocated
 
 
+def root_dependencies_metric(doc, pairs, pop, gold):
+    """Compare potential root targets and named scopes, not marker activation."""
+    want = {(gold[e['to']], e['scope'], normalize(e['name'],None,'pypi')[0]) for e in pop['root_dependencies']}
+    got, unknown = set(), []
+    for edge in doc['edges']:
+        if edge.get('kind') not in {'direct','direct_dev'} or edge.get('from') in pairs or edge.get('to') not in pairs:
+            continue
+        condition = edge.get('condition','')
+        scopes = {(kind, normalize(name,None,'pypi')[0]) for kind,name in re.findall(
+            r'(?:^| && )(extra|group)=([A-Za-z0-9._-]+)(?=$| && )', condition)}
+        if len(scopes) > 1 or not scopes and re.search(r'\b(?:extra|group)=', condition):
+            unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
+            continue
+        kind,name = next(iter(scopes)) if scopes else ('group','dev') if edge['kind']=='direct_dev' else ('base','')
+        got.add((pairs[edge['to']],kind,name))
+    result = {'expected':len(want),'matched':len(want & got),'missing':sorted_values(want-got),
+              'extra':sorted_values(got-want),'unclassified_scopes':unknown}
+    return result, want == got and not unknown
+
+
 def score_document(doc, case):
     need(isinstance(doc, dict) and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list), 'not a native Ravel document')
     need(doc.get('schemaVersion') == '0.1', 'unsupported native Ravel schema version')
@@ -362,10 +387,14 @@ def score_document(doc, case):
             unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
         if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project','artifact'}:
             unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
+        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') != 'pypi':
+            unsupported.append('root_dependencies:ecosystem')
         if 'source_records' in pop.get('metrics', []):
-            if pop.get('ecosystem') not in {'npm','cargo'} or any(
+            if pop.get('ecosystem') not in {'npm','cargo','pypi'} or any(
                     not (pop['ecosystem'] == 'npm' and r['pointer'].startswith('/packages/') or
-                         pop['ecosystem'] == 'cargo' and re.fullmatch(r'/package/[0-9]+', r['pointer']))
+                         pop['ecosystem'] == 'cargo' and re.fullmatch(r'/package/[0-9]+', r['pointer']) or
+                         pop['ecosystem'] == 'pypi' and Path(r['input']).name in {'uv.lock','poetry.lock','pdm.lock'}
+                         and re.fullmatch(r'/package/[0-9]+', r['pointer']))
                     for r in pop.get('source_records', [])):
                 unsupported.append('source_records:record-format')
         if unsupported:
@@ -433,6 +462,9 @@ def score_document(doc, case):
         if 'source_records' in pop['metrics']:
             metrics['source_records'], source_passed = source_records_metric(doc, selected, pop, case)
             passed &= source_passed
+        if 'root_dependencies' in pop['metrics']:
+            metrics['root_dependencies'], root_passed = root_dependencies_metric(doc, pairs, pop, gold_by_id)
+            passed &= root_passed
         unclassified = [{'name': p.get('name'), 'version': p.get('version'), 'id': p.get('id')}
                         for p in packages if family_of(p) is None]
         if pop.get('closed_world') and unclassified:
@@ -627,7 +659,7 @@ def write_reports(output, metadata, rows, setup_error=None):
             if pop.get('unclassified_components'):
                 lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
             for metric, detail in pop.get('metrics', {}).items():
-                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components']:
+                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes']:
                     if detail.get(key):
                         lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
         if row.get('scan', {}).get('exit'):
