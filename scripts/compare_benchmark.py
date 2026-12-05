@@ -37,7 +37,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
-UNSCORED = ['package_lifecycle', 'source_records', 'root_dependencies', 'dependency_edges', 'declared_origins', 'recorded_origins',
+UNSCORED = ['package_lifecycle', 'source_records', 'root_dependencies', 'declared_origins', 'recorded_origins',
             'purls', 'hashes', 'placements', 'runtime_activation']
 
 
@@ -243,15 +243,18 @@ def adapt_ravel(doc, case, project_roots=()):
                 'unsupported Ravel schema')
     pop = case['expected']['populations'][0]
     records = []
+    project_ids={e.get('to') for e in doc['edges'] if e.get('kind') in {'project','module'}}
     for item in doc['components']:
         artifact = any(e.get('collector') in corpus.ARTIFACTS for e in item.get('evidence', []))
         kind = item.get('kind')
         role = ('package' if kind in {'package', 'module'} or artifact and kind in {'application', 'file'}
                 else 'runtime' if kind == 'runtime' else 'scope')
+        if kind=='application' and not artifact and item.get('id') in project_ids:
+            role='project'
         if any(e.get('collector') == 'ruby-gemspec' for e in item.get('evidence', [])):
             role = 'project'
         elif kind == 'application' and not artifact and any(
-                e.get('method') in {'manifest-analysis', 'source-analysis'} for e in item.get('evidence', [])):
+                e.get('method') in {'manifest-analysis', 'source-analysis','manifest-declaration'} for e in item.get('evidence', [])):
             role = 'project'
         family = corpus.family_of(item)
         name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))
@@ -260,7 +263,7 @@ def adapt_ravel(doc, case, project_roots=()):
         records[-1]['evidence']['input_paths'] = [e['inputPath'].lstrip('/').removeprefix('input/')
                                                  for e in item.get('evidence', []) if e.get('inputPath')]
     root = doc.get('root')
-    if root and root.get('evidence', {}).get('method') == 'declared':
+    if root and root.get('evidence', {}).get('method') in {'declared','manifest-declaration'}:
         # The native root carries a manager rather than a PURL; collector evidence identifies its ecosystem.
         family = corpus.family_of({'evidence': [root.get('evidence', {})]})
         records.append(record('@document-root', family, root['name'], root.get('version'), 'project', root.get('evidence')))
@@ -278,6 +281,52 @@ def adapt_ravel(doc, case, project_roots=()):
     return result
 
 
+def compare_relations(tool, doc, records, pop):
+    """Secondary coordinate-level relations; activation and named scopes are unscored."""
+    requested = []
+    if 'dependency_edges' in pop['metrics']: requested.append('dependency_edges')
+    if 'root_dependencies' in pop['metrics']: requested.append('root_targets')
+    if not requested: return {}
+    field = {'ravel':'edges','syft':'artifactRelationships','trivy':'dependencies'}[tool]
+    if field not in doc:
+        return {m:{'state':'unsupported','reason':'native relationship field absent'} for m in requested}
+    by_id, ambiguous = {}, set()
+    for r in records:
+        if r['id'] in by_id and r['role'] != by_id[r['id']]['role']: ambiguous.add(r['id'])
+        by_id[r['id']] = r
+    if tool == 'ravel': by_id.setdefault('root', {'role':'project','ecosystem':pop['ecosystem']})
+    graph = []
+    if tool == 'ravel':
+        graph = [(e.get('from'),e.get('to')) for e in doc[field] if e.get('kind') in {'depends_on','requires','direct','direct_dev'}]
+    elif tool == 'syft':
+        graph = [(e.get('child'),e.get('parent')) for e in doc[field] if e.get('type')=='dependency-of']
+    else:
+        graph = [(e.get('ref'),target) for e in doc[field] for target in e.get('dependsOn',[])]
+    actual, targets, unresolved = set(), set(), []
+    family=pop['ecosystem']
+    def package(r):return r and r['role']=='package' and r['ecosystem']==family and r.get('name')
+    def coord(r):return corpus.normalize(r['name'],r['version'],family)
+    for source,target in graph:
+        a,b=by_id.get(source),by_id.get(target)
+        if source in ambiguous or target in ambiguous or (not a and package(b)) or (not b and package(a)):
+            unresolved.append({'from':source,'to':target});continue
+        if package(a) and package(b):actual.add((coord(a),coord(b)))
+        if a and a['role']=='project' and package(b):targets.add(coord(b))
+    gold={p['id']:corpus.normalize(p['name'],p['version'],family) for p in pop['packages']}
+    expected={'dependency_edges':{(gold[e['from']],gold[e['to']]) for e in pop.get('dependencies',[])},
+              'root_targets':{gold[e['to']] for e in pop.get('root_dependencies',[])}}
+    observed={'dependency_edges':actual,'root_targets':targets}
+    result={}
+    unknown=[r for r in records if r['role']=='package' and (r['ecosystem'] is None or not r.get('name'))]
+    for metric in requested:
+        want,got=expected[metric],observed[metric]
+        result[metric]={'state':'scope_unresolved' if unresolved or unknown else 'mismatch' if want!=got else 'exact',
+            'expected':len(want),'matched':len(want & got),'missing':corpus.sorted_values(want-got),
+            'extra':corpus.sorted_values(got-want),'unresolved_edges':unresolved,
+            'unscored':['named_root_scopes','condition_equivalence','runtime_activation','occurrence_graph']}
+    return result
+
+
 def adapt_output(tool, doc, case):
     """Score every population independently; preserve one-population output compatibility."""
     populations = []
@@ -287,7 +336,7 @@ def adapt_output(tool, doc, case):
         coordinates = (adapt_ravel(doc, scoped, project_roots) if tool == 'ravel' else
                        adapt_syft(doc, pop, project_roots) if tool == 'syft' else adapt_trivy(doc, pop, project_roots))
         populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
-                            'coordinates': coordinates})
+                            'coordinates': coordinates,'relations':compare_relations(tool,doc,coordinates['records'],pop)})
     if len(populations) == 1:
         return populations[0]['coordinates'], populations
     details = [p['coordinates'] for p in populations]
@@ -436,17 +485,28 @@ def aggregate(rows, tool):
     return totals
 
 
+def aggregate_relations(rows, tool):
+    totals={}
+    for row in rows:
+        for pop in row.get('tools',{}).get(tool,{}).get('populations',[]):
+            for metric,result in pop.get('relations',{}).items():
+                states=totals.setdefault(metric,{'exact':0,'mismatch':0,'scope_unresolved':0,'unsupported':0})
+                states[result['state']]+=1
+    return totals
+
+
 def write_reports(output, metadata, rows, error=None):
     totals = {t: aggregate(rows, t) for t in ['ravel', 'syft', 'trivy']}
+    relations={t:aggregate_relations(rows,t) for t in ['ravel','syft','trivy']}
     data = {'schema_version': 1, 'scope': 'whole-fixture coordinates; authored contracts only; lifecycle unscored',
-            'metadata': metadata, 'unscored': UNSCORED, 'cases': rows, 'totals': totals}
+            'metadata': metadata, 'unscored': UNSCORED, 'cases': rows, 'totals': totals,'relation_totals':relations}
     if error:
         data['setup_error'] = error
     corpus.dump(output/'results.json', data)
     lines = ['# SBOMツールの座標比較', '',
              '**workflowの成功は処理の完走を示します。全ツールの座標一致を意味しません。**',
-             '人工fixture内の名前・版のみを比較します。実プロジェクトの精度・総合順位・外部レビュー結果には換算しません。',
-             'ライフサイクル・取得元・依存辺・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
+             '主比較は人工fixture内の名前・版です。要求されたパッケージ依存辺とルート依存先は別表で比較します。実プロジェクトの精度・総合順位には換算しません。',
+             '依存スコープ・条件の同値性・ライフサイクル・取得元・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
              '- Corpus: `'+metadata.get('corpus_commit', 'unknown')+'`',
              '- Ravel source: `'+metadata.get('ravel_commit', 'unknown')+'`',
              '- 逐次走査・オフライン・2 CPU・RAM/swap合計1 GiB。入力やoracleコードは実行しません。', '',
@@ -460,7 +520,12 @@ def write_reports(output, metadata, rows, error=None):
                                for k in ['precision', 'recall', 'f1'])
         lines.append(f"| {tool} | {total['completed']}/{total['selected']} | {total['exact']} | "
                      f"{total['scope_unresolved']} | {counts} | {rates} |")
-    lines += ['', 'マイクロ平均はケース別の異なる座標を合算します。同じ座標が別ケースにあれば別の観測として数えます。',
+    lines += ['','| ツール | 関係指標 | 一致母集団 | 不一致 | 分類不能 | 未対応 |','| --- | --- | --- | --- | --- | --- |']
+    for tool,metrics in relations.items():
+        for metric,counts in metrics.items():
+            lines.append(f"| {tool} | {metric} | {counts['exact']} | {counts['mismatch']} | {counts['scope_unresolved']} | {counts['unsupported']} |")
+    lines += ['', '関係指標は座標単位です。root_targets は名前付きスコープを評価しません。関係フィールドがない出力は未対応であり、空のグラフとして合格させません。',
+              'マイクロ平均はケース別の異なる座標を合算します。同じ座標が別ケースにあれば別の観測として数えます。',
               '3ツールとも同じ中間レコードと集合比較を使用します。期待名による出力の選別は行いません。',
               'ライフサイクルでは絞り込まず、fixture全体のパッケージ座標を比較します。project母集団のみ宣言されたプロジェクト識別子を比較します。',
               'Ravelの従来のライフサイクル別採点は監査用の別結果です。主比較の結果を置き換えません。', '',
@@ -494,6 +559,10 @@ def write_reports(output, metadata, rows, error=None):
                           f"余分 `{json.dumps(c['extra'], ensure_ascii=False)}`、分類不能 `{json.dumps(c['unclassified'], ensure_ascii=False)}`"]
             if c and c.get('native_lifecycle_audit', {}).get('differs'):
                 lines.append(f"- {row['id']} / {tool}: ライフサイクル別採点と主比較に差があります。results.jsonの監査結果を確認してください。")
+            for pop in record.get('populations',[]):
+                for metric,result in pop.get('relations',{}).items():
+                    if result['state']!='exact':
+                        lines.append(f"- {row['id']} / {tool} / {pop['id']} / {metric}: `{json.dumps(result,ensure_ascii=False)}`")
     (output/'report.md').write_text('\n'.join(lines)+'\n')
 
 
@@ -503,6 +572,10 @@ def exit_code(rows, setup_error=None):
             for t in ['ravel', 'syft', 'trivy']) for row in rows):
         return 2
     if any(row['tools']['ravel']['coordinates']['coordinate_state'] != 'exact' for row in rows):
+        return 1
+    if any(result['state']!='exact' for row in rows
+           for pop in row['tools']['ravel'].get('populations',[])
+           for result in pop.get('relations',{}).values()):
         return 1
     return 0
 

@@ -40,6 +40,7 @@ type pomDocument struct {
 	Version      string          `xml:"version"`
 	Packaging    string          `xml:"packaging"`
 	Dependencies []pomDependency `xml:"dependencies>dependency"`
+	Management   []pomDependency `xml:"dependencyManagement>dependencies>dependency"`
 	Modules      []string        `xml:"modules>module"`
 	Properties   pomProperties   `xml:"properties"`
 	Parent       struct {
@@ -125,6 +126,8 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		properties["project.groupId"] = group
 		properties["pom.groupId"] = group
 	}
+	managed, managementIssues := localPOMManagement(pom.Management, properties)
+	doc.Coverage.Issues = append(doc.Coverage.Issues, managementIssues...)
 	coordinateCounts := map[string]int{}
 	for _, dep := range pom.Dependencies {
 		if strings.TrimSpace(dep.Scope) == "import" {
@@ -139,6 +142,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 	}
 	reportedDuplicates := map[string]bool{}
 	for i, dep := range pom.Dependencies {
+		dep, managementIndex := applyPOMManagement(dep, managed, properties)
 		group, groupOK := expandPOMValue(strings.TrimSpace(dep.GroupID), properties)
 		artifact, artifactOK := expandPOMValue(strings.TrimSpace(dep.ArtifactID), properties)
 		version, versionOK := expandPOMValue(strings.TrimSpace(dep.Version), properties)
@@ -169,9 +173,15 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		ref := "maven:" + common.ID(key)
 		ev := pomEvidence.At(fmt.Sprintf("/dependencies/%d", i))
 		ev.Method = "manifest-declaration"
+		evidence := []model.Evidence{ev}
+		if managementIndex >= 0 {
+			managedEvidence := pomEvidence.At(fmt.Sprintf("/dependencyManagement/dependencies/%d", managementIndex))
+			managedEvidence.Method = "manifest-declaration"
+			evidence = append(evidence, managedEvidence)
+		}
 		condition := ""
 		scope := strings.TrimSpace(dep.Scope)
-		if scope != "" && scope != "compile" && scope != "runtime" {
+		if scope != "" && scope != "compile" {
 			condition = "scope=" + scope
 		}
 		optional := strings.TrimSpace(dep.Optional)
@@ -208,7 +218,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 			qualifiers = append(qualifiers, packageurl.Qualifier{Key: "classifier", Value: classifier})
 		}
 		doc.Components = append(doc.Components, model.Component{
-			ID: ref, Kind: "package", Name: name, Version: version, Evidence: []model.Evidence{ev},
+			ID: ref, Kind: "package", Name: name, Version: version, Evidence: evidence,
 			PURL:      packageurl.NewPackageURL("maven", group, artifact, version, qualifiers, "").ToString(),
 			PURLBasis: "ecosystem_inferred",
 		})
