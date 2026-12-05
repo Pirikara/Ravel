@@ -16,9 +16,10 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '5d3afef8ab5a2745db3c75e4b34f77102fb26c67'
+CORPUS_COMMIT = '7584f5e19376dc3e1c32ffde7e2d3ce7982fdbdf'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
-           'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages'}
+           'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
+           'source_records', 'empty_inventory'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
             'rpm', 'cocoapods', 'hackage'}
@@ -169,7 +170,10 @@ def load_corpus(root):
             pop_ids.add(pop['id'])
             need(pop.get('identity_fields') == ['name','version'] and pop.get('comparison') == 'distinct-coordinates', 'unsupported identity contract')
             need(pop.get('evidence') and set(pop['evidence']) <= evidence.keys(), 'unregistered population evidence')
-            need(pop.get('packages'), 'empty expected population')
+            need(isinstance(pop.get('packages'), list) and (pop['packages'] or
+                 pop.get('metrics') == ['empty_inventory'] and pop.get('closed_world') is True),
+                 'empty expected population requires empty_inventory')
+            need('empty_inventory' not in pop.get('metrics', []) or not pop['packages'], 'empty_inventory with expected packages')
             need(isinstance(pop.get('metrics'),list) and pop['metrics'] and all(isinstance(m,str) for m in pop['metrics']), 'undefined metric contract')
             need(isinstance(pop.get('closed_world'),bool), 'undefined population boundary')
             ids, coords = set(), set()
@@ -188,6 +192,22 @@ def load_corpus(root):
             for edge in pop.get('dependencies', []):
                 need(edge.get('from') in ids and edge.get('to') in ids and edge.get('relationship') == 'depends_on', 'invalid expected edge')
             need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
+            if 'source_records' in pop['metrics']:
+                need(pop['closed_world'] and pop.get('source_records'), 'source records require a closed explicit set')
+                seen_records = set()
+                inputs = {r['path'] for r in case['target'].get('files', [])}
+                packages_by_id = {p['id']: p for p in pop['packages']}
+                for record in pop['source_records']:
+                    need(record.get('package') in ids and record.get('input') in inputs, 'unregistered source record')
+                    need(isinstance(record.get('pointer'), str) and re.fullmatch(r'(?:/(?:[^~]|~[01])*)+', record['pointer']), 'invalid source pointer')
+                    selector = record['input'], record['pointer']
+                    need(selector not in seen_records, 'duplicate source selector')
+                    seen_records.add(selector)
+                    need(isinstance(record.get('declared_origins'),list), 'undefined source-record origins')
+                    for origin in record['declared_origins']:
+                        expected_origin_key(origin)
+                        need(origin in packages_by_id[record['package']].get('declared_origins',[]), 'source origin outside coordinate union')
+                need({r['package'] for r in pop['source_records']} == ids, 'source records omit expected coordinates')
         cases.append({'descriptor': case, 'expected': expected, 'home': home,
                       'descriptor_sha256': digest(path), 'evidence': evidence})
     return cases
@@ -287,6 +307,51 @@ def sorted_values(values):
     return sorted(values, key=lambda v: json.dumps(v, ensure_ascii=False))
 
 
+def source_records_metric(doc, selected, pop, case):
+    """Compare logical source records and their own origins, never a coordinate-wide URL union."""
+    family = pop['ecosystem']
+    gold = {p['id']: normalize(p['name'], p['version'], family) for p in pop['packages']}
+    want = {(gold[r['package']], r['input'], r['pointer']) for r in pop['source_records']}
+    want_origins = {((gold[r['package']], r['input'], r['pointer']), *expected_origin_key(o))
+                    for r in pop['source_records'] for o in r['declared_origins']}
+    got, got_origins, unlocated = set(), set(), []
+
+    def input_path(value):
+        value = value.split('!/', 1)[-1].lstrip('/')
+        if value.startswith('input/'):
+            value = value[len('input/'):]
+        return case['descriptor']['target']['directory']+'/'+value
+
+    for component in selected:
+        located = False
+        for ev in component.get('evidence', []):
+            pointer = ev.get('pointer', '')
+            if not ((ev.get('collector') == 'npm-lock' and pointer.startswith('/packages/')) or
+                    (ev.get('collector') == 'cargo-lock' and re.fullmatch(r'/package/[0-9]+', pointer))):
+                continue
+            located = True
+            key = coordinate(component, family), input_path(ev.get('inputPath','')), pointer
+            got.add(key)
+            for origin in doc.get('origins', []):
+                oe = origin.get('evidence') or {}
+                op = oe.get('pointer','')
+                if (origin.get('occurrence') != component['id'] or origin.get('status') != 'declared'
+                        or origin.get('kind') not in {'declared_registry','download_url','vcs'}
+                        or oe.get('inputPath') != ev.get('inputPath')
+                        or not (op == pointer or op.startswith(pointer+'/'))):
+                    continue
+                got_origins.add((key, origin['kind'], origin.get('safeUrl',''), origin.get('revision',''),
+                                 origin.get('target','').removeprefix('subdirectory=') if origin.get('target','').startswith('subdirectory=') else ''))
+        if not located:
+            unlocated.append(component['id'])
+    result = {'expected': len(want), 'matched': len(want & got),
+              'missing': sorted_values(want-got), 'extra': sorted_values(got-want),
+              'expected_origins': len(want_origins), 'matched_origins': len(want_origins & got_origins),
+              'missing_origins': sorted_values(want_origins-got_origins), 'extra_origins': sorted_values(got_origins-want_origins),
+              'unlocated_components': unlocated}
+    return result, got == want and got_origins == want_origins and not unlocated
+
+
 def score_document(doc, case):
     need(isinstance(doc, dict) and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list), 'not a native Ravel document')
     need(doc.get('schemaVersion') == '0.1', 'unsupported native Ravel schema version')
@@ -297,6 +362,12 @@ def score_document(doc, case):
             unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
         if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project','artifact'}:
             unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
+        if 'source_records' in pop.get('metrics', []):
+            if pop.get('ecosystem') not in {'npm','cargo'} or any(
+                    not (pop['ecosystem'] == 'npm' and r['pointer'].startswith('/packages/') or
+                         pop['ecosystem'] == 'cargo' and re.fullmatch(r'/package/[0-9]+', r['pointer']))
+                    for r in pop.get('source_records', [])):
+                unsupported.append('source_records:record-format')
         if unsupported:
             results.append({'id': pop['id'], 'status': 'unsupported', 'unsupported': unsupported})
             continue
@@ -317,6 +388,9 @@ def score_document(doc, case):
         gold = set(gold_by_id.values())
         missing, extra = gold-actual, actual-gold
         metrics, passed = {}, True
+        if 'empty_inventory' in pop['metrics']:
+            metrics['empty_inventory'] = {'expected': 0, 'emitted': len(actual), 'extra': sorted_values(actual)}
+            passed &= not actual
         if 'coordinate_recall' in pop['metrics']:
             metrics['coordinate_recall'] = {'matched': len(gold & actual), 'expected': len(gold),
                 'value': len(gold & actual)/len(gold), 'missing': sorted_values(missing)}
@@ -356,6 +430,9 @@ def score_document(doc, case):
             found = actual & forbidden
             metrics['forbidden_packages'] = {'checked': len(forbidden), 'found': sorted_values(found)}
             passed &= not found
+        if 'source_records' in pop['metrics']:
+            metrics['source_records'], source_passed = source_records_metric(doc, selected, pop, case)
+            passed &= source_passed
         unclassified = [{'name': p.get('name'), 'version': p.get('version'), 'id': p.get('id')}
                         for p in packages if family_of(p) is None]
         if pop.get('closed_world') and unclassified:
@@ -517,7 +594,7 @@ def write_reports(output, metadata, rows, setup_error=None):
              '- Ravel source: `'+cell(metadata.get('ravel_commit', 'unknown'))+'`',
              '- 実行するのはRavelのみ。対象のプログラム・oracleコマンド・corpus内のコードは実行しません。',
              '- 走査上限: 2 CPU・RAM/swap合計1GiB。これはピークメモリの実測値ではありません。',
-             '- 判定は各populationの名前・版、指定されたedge／URL／negative assertionに限定します。',
+             '- 判定は各populationの名前・版、指定されたedge／取得元／source record／空集合・否定系のassertionに限定します。',
              '- 実イメージの既知母集団と自作fixtureを区別し、総合精度には換算しません。', '',
              '状態: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
     if setup_error:
@@ -528,6 +605,8 @@ def write_reports(output, metadata, rows, setup_error=None):
         recall = [p.get('metrics', {}).get('coordinate_recall') for p in row.get('populations', [])]
         recall = [r for r in recall if r]
         matching = str(sum(r['matched'] for r in recall))+' / '+str(sum(r['expected'] for r in recall)) if recall else '未採点'
+        if not recall and any('empty_inventory' in p.get('metrics', {}) for p in row.get('populations', [])):
+            matching = '空集合を検証'
         lines.append('| '+' | '.join(map(cell, [row['id'], row['category'], row['status'], matching,
                      row.get('scan', {}).get('seconds', '-')]))+' |')
     for row in rows:
@@ -548,7 +627,7 @@ def write_reports(output, metadata, rows, setup_error=None):
             if pop.get('unclassified_components'):
                 lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
             for metric, detail in pop.get('metrics', {}).items():
-                for key in ['missing', 'extra', 'found']:
+                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components']:
                     if detail.get(key):
                         lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
         if row.get('scan', {}).get('exit'):

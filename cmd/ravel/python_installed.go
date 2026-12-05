@@ -117,6 +117,31 @@ func collectRepositoryPythonInstalled(directory, project string, recursive, incl
 				issue(name)
 				continue
 			}
+			if strings.HasSuffix(metadataPath, ".dist-info/METADATA") {
+				sidecar := filepath.Join(filepath.Dir(name), "direct_url.json")
+				direct, err := read(sidecar, common.MaxPythonDirectURLBytes, true)
+				if err != nil {
+					return err
+				}
+				if direct != nil {
+					evidence := common.Evidence(sidecar, "python-direct-url", "/url", direct)
+					evidence.Method = "installed-source-record"
+					origin, code := common.PythonDirectURL(direct, installed.Components[0].ID, evidence)
+					if code != "" {
+						installed.Coverage.Issues = append(installed.Coverage.Issues, model.Issue{Code: code, Name: installed.Components[0].Name, Scope: sidecar})
+					} else {
+						installed.Components[0].Evidence = append(installed.Components[0].Evidence, evidence)
+						installed.Origins = append(installed.Origins, origin)
+						issues := installed.Coverage.Issues[:0]
+						for _, prior := range installed.Coverage.Issues {
+							if prior.Code != "distribution_source_unavailable" || prior.Scope != origin.Occurrence {
+								issues = append(issues, prior)
+							}
+						}
+						installed.Coverage.Issues = append(issues, model.Issue{Code: "installed_distribution_origin_unverified", Name: installed.Components[0].Name, Scope: sidecar})
+					}
+				}
+			}
 			doc.Components = append(doc.Components, installed.Components...)
 			doc.Edges = append(doc.Edges, installed.Edges...)
 			doc.Origins = append(doc.Origins, installed.Origins...)
