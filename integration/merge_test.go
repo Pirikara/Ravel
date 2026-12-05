@@ -14,6 +14,9 @@ import (
 )
 
 func TestMergePolyglotScans(t *testing.T) {
+	// Compare argument order with the same generation clock. Wall-clock
+	// metadata can legitimately differ when two invocations cross a second.
+	t.Setenv("SOURCE_DATE_EPOCH", "1700000000")
 	inputPaths := []string{}
 	for _, name := range []string{"npm-v3", "bun-basic"} {
 		input := filepath.Join(t.TempDir(), name+".json")
