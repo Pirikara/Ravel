@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca`: **106 authored metadata contracts
-and 7 observed container images**, with 123 separately scoped populations.
+`5cd98058fc67e1fa29a1ce0ae8aff174f049cd99`: **117 authored metadata contracts
+and 7 observed container images**, with 134 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/5cd98058fc67e1fa29a1ce0ae8aff174f049cd99/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -105,7 +105,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/76fe7967bf1d4a9f1e2b06cd1e86c6039f202cca/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/5cd98058fc67e1fa29a1ce0ae8aff174f049cd99/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -148,7 +148,7 @@ Only metrics explicitly declared by each population are scored:
   cover npm `packages` and Cargo/uv/Poetry/PDM `package` records. A swapped origin, collapsed
   record or extra record fails even when the coordinate-wide origin union matches.
 - Root dependency declarations compare potential project targets under base,
-  named extra, or named group scopes. This separate Python metric does not
+  named extra/group, or Maven declaration scopes. This metric does not
   evaluate Boolean marker equivalence or current-environment activation.
 - Empty inventories explicitly assert no package in a closed population. They
   have no invented precision/recall values; errors and unsupported inputs do not pass.
@@ -186,8 +186,8 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 106 authored contracts** and their
-109 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **all 117 authored contracts** and their
+120 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
 comparison. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
@@ -251,6 +251,12 @@ nodes, and its reserved Go `stdlib` identity is treated as runtime. An RPM
 and its PURL are absent. Unclassifiable records or missing names remain visible
 as `scope_unresolved`; they are never repaired using the expected ecosystem.
 
+Syft Java-POM `UNKNOWN` is normalized only when its native metadata omits a
+version and every recorded input path proves an omitted direct version with
+no matching local management entry. Those POM bytes are hash-checked. Literal
+`UNKNOWN`, unresolved property expressions, and absent input proof retain the
+reported value; this rule never reads expected identities or supplies a version.
+
 Ravel's existing lifecycle-specific scorer also runs as an **audit**, recorded
 in `native_lifecycle_audit`. A difference between that audit and the common
 projection is reported; the audit cannot replace the primary result. Adapter
@@ -275,8 +281,8 @@ case or another named population counts again. A case is exact only if every
 population matches. Empty populations contribute no coordinates to these averages. A full-suite micro average is unavailable if any selected case
 is unfinished or has unresolved classification; such cases are not silently
 omitted. Their missing/extra lists are provisional classified-only differences,
-not confirmed false-negative/false-positive counts. Origins, dependency edges,
-PURL correctness, hashes, root-declaration scopes, source-record preservation, lifecycle, placement and runtime activation remain
+not confirmed false-negative/false-positive counts. Origins,
+PURL correctness, hashes, named root scopes, source-record preservation, lifecycle, placement and runtime activation remain
 explicitly unscored for all three producers.
 
 Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,
@@ -303,3 +309,22 @@ python3 scripts/compare_benchmark.py \
 Review changes to versions, schemas, normalizations, case selection and DB
 snapshots together through a pull request. These define the experiment;
 changing them can change results without a scanner regression.
+
+### Secondary dependency relations
+
+Each population that requests `dependency_edges` additionally compares directed
+package-coordinate pairs using Ravel depends_on/requires links, Syft's reversed
+`dependency-of` relationships, or Trivy CycloneDX dependencies. Containment and
+document scopes are excluded. Populations requesting `root_dependencies` also
+compare `root_targets`: the distinct potential project-to-package target set.
+This secondary metric deliberately drops named scopes; it is not a full
+`root_dependencies` contract pass. Native Ravel-only scoring still tests those
+Python/Maven scopes separately.
+
+Relation states and population counts are separate from the primary coordinate
+case totals. Missing native graph fields are unsupported, and dangling or
+ambiguous package endpoints are unresolved, never a successful empty graph.
+Input-record graphs, edge conditions, runtime activation, origins, and physical
+placement remain unscored in this comparison. A coordinate match can therefore
+coexist with missing or extra relation assertions. Each difference is retained
+in JSON and the Japanese report; existing raw producer output remains available.
