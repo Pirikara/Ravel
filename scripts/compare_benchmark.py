@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 from urllib.parse import parse_qs, unquote
 import uuid
+import xml.etree.ElementTree as ET
 
 import benchmark_corpus as corpus
 
@@ -90,6 +91,27 @@ def uv_project_roots(case):
     return roots
 
 
+def maven_unknown_versions(case):
+    """Narrow proof for a native UNKNOWN sentinel, without treating literal UNKNOWN as missing."""
+    target=case.get('descriptor',{}).get('target',{})
+    if not case.get('home') or target.get('layout')!='project': return set()
+    unknown=set();ns={'m':'http://maven.apache.org/POM/4.0.0'}
+    for ref in target.get('files',[]):
+        if Path(ref['path']).name!='pom.xml': continue
+        path=corpus.checked_file(case['home'],ref);root=ET.fromstring(path.read_bytes())
+        # Namespace-free POMs are accepted by Maven too.
+        prefix='m:' if root.tag.startswith('{'+ns['m']+'}') else ''
+        def rows(route):return root.findall('/'.join(prefix+x for x in route.split('/')),ns)
+        def value(node,name):return (node.findtext(prefix+name,default='',namespaces=ns) or '').strip()
+        managed={(value(d,'groupId'),value(d,'artifactId')) for d in rows('dependencyManagement/dependencies/dependency')}
+        relative=Path(ref['path']).relative_to(target['directory']).as_posix()
+        for dep in rows('dependencies/dependency'):
+            group,artifact=value(dep,'groupId'),value(dep,'artifactId')
+            if group and artifact and '$' not in group+artifact and not value(dep,'version') and (group,artifact) not in managed:
+                unknown.add((relative,group+':'+artifact))
+    return unknown
+
+
 def compare_coordinates(records, pop, notes=(), project_roots=()):
     """All producers use this projection; expected names never select records.
 
@@ -126,7 +148,7 @@ def compare_coordinates(records, pop, notes=(), project_roots=()):
             'projection': 'project identity' if wanted_role == 'project' else 'whole-fixture package coordinates; lifecycle unscored'}
 
 
-def adapt_syft(doc, pop, project_roots=()):
+def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
     corpus.need(isinstance(doc, dict) and isinstance(doc.get('artifacts'), list)
                 and doc.get('schema', {}).get('version') == '16.1.13', 'unsupported Syft JSON schema')
     records, notes = [], []
@@ -145,6 +167,12 @@ def adapt_syft(doc, pop, project_roots=()):
             notes.append('Gemspec UNKNOWN sentinel with missing metadata version -> unknown')
         name, version = identity(family, item['name'], version, item.get('purl', ''),
                                  meta.get('epoch'), meta.get('release'))
+        paths={loc['path'].lstrip('/') for loc in item.get('locations',[]) if loc.get('path')}
+        if (version=='UNKNOWN' and item.get('foundBy')=='java-pom-cataloger'
+                and isinstance(meta.get('pomProperties'),dict) and not meta['pomProperties'].get('version')
+                and paths and all((path,name) in unknown_versions for path in paths)):
+            version=None
+            notes.append('Syft POM UNKNOWN sentinel: hashed inputs omit a version and matching local management: '+name)
         installed_gemspec = any('/specifications/' in '/'+loc.get('path', '').lstrip('/')
                                 for loc in item.get('locations', []))
         role = 'project' if item.get('foundBy') == 'ruby-gemspec-cataloger' and not installed_gemspec else 'package'
@@ -331,10 +359,11 @@ def adapt_output(tool, doc, case):
     """Score every population independently; preserve one-population output compatibility."""
     populations = []
     project_roots = uv_project_roots(case)
+    unknown_versions=maven_unknown_versions(case)
     for pop in case['expected']['populations']:
         scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
         coordinates = (adapt_ravel(doc, scoped, project_roots) if tool == 'ravel' else
-                       adapt_syft(doc, pop, project_roots) if tool == 'syft' else adapt_trivy(doc, pop, project_roots))
+                       adapt_syft(doc, pop, project_roots,unknown_versions) if tool == 'syft' else adapt_trivy(doc, pop, project_roots))
         populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
                             'coordinates': coordinates,'relations':compare_relations(tool,doc,coordinates['records'],pop)})
     if len(populations) == 1:

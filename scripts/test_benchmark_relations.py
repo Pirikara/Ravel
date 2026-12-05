@@ -1,8 +1,24 @@
 """Relation projection is separate from coordinate and named-scope scoring."""
-import copy,unittest
+import copy,hashlib,tempfile,unittest
+from pathlib import Path
 import compare_benchmark as c
 from test_benchmark_corpus import case_for,package,score
 class Relations(unittest.TestCase):
+    def test_syft_maven_unknown_requires_hashed_source_proof(self):
+        from test_compare_benchmark import syft
+        with tempfile.TemporaryDirectory() as td:
+            home=Path(td);p=home/'input/pom.xml';p.parent.mkdir()
+            case=case_for([{'id':'a','name':'test:core','version':None}],family='maven',lifecycle='declared')
+            case.update(home=home,descriptor={'target':{'layout':'project','directory':'input','files':[]}})
+            doc=syft({'id':'a','name':'core','version':'UNKNOWN','purl':'pkg:maven/test/core@UNKNOWN',
+                      'foundBy':'java-pom-cataloger','metadata':{'pomProperties':{'version':''}},'locations':[{'path':'/pom.xml'}]})
+            for declared,want in [('', 'exact'),('<version>UNKNOWN</version>','mismatch'),('<version>${external}</version>','mismatch')]:
+                p.write_text('<project><dependencies><dependency><groupId>test</groupId><artifactId>core</artifactId>'+declared+'</dependency></dependencies></project>')
+                case['descriptor']['target']['files']=[{'path':'input/pom.xml','sha256':hashlib.sha256(p.read_bytes()).hexdigest()}]
+                result,_=c.adapt_output('syft',doc,case)
+                self.assertEqual(result['coordinate_state'],want)
+            self.assertEqual(c.adapt_syft(doc,case['expected']['populations'][0])['extra'],[('test:core','UNKNOWN')])
+
     def test_ravel_relation_regression_fails_the_workflow(self):
         row={'state':'completed','tools':{t:{'execution_state':'completed','coordinates':{'coordinate_state':'exact'}} for t in ['ravel','syft','trivy']}}
         row['tools']['syft']['populations']=[{'relations':{'dependency_edges':{'state':'unsupported'}}}]

@@ -251,6 +251,12 @@ nodes, and its reserved Go `stdlib` identity is treated as runtime. An RPM
 and its PURL are absent. Unclassifiable records or missing names remain visible
 as `scope_unresolved`; they are never repaired using the expected ecosystem.
 
+Syft Java-POM `UNKNOWN` is normalized only when its native metadata omits a
+version and every recorded input path proves an omitted direct version with
+no matching local management entry. Those POM bytes are hash-checked. Literal
+`UNKNOWN`, unresolved property expressions, and absent input proof retain the
+reported value; this rule never reads expected identities or supplies a version.
+
 Ravel's existing lifecycle-specific scorer also runs as an **audit**, recorded
 in `native_lifecycle_audit`. A difference between that audit and the common
 projection is reported; the audit cannot replace the primary result. Adapter
