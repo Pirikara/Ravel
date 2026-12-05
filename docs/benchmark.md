@@ -231,6 +231,14 @@ installed and artifact lifecycles are **not independently scored or filtered**
 in this cross-tool projection: it compares package coordinates across the
 whole isolated fixture. These results are not full lifecycle-contract passes.
 
+The common projection also recognizes explicit uv `editable = "."` or
+`virtual = "."` project roots from hashed input records. It matches both the
+input path and normalized coordinate, independently of the expected package
+set. This rule applies to all three producers; Trivy's uv result graph supplies
+the input path that its library nodes omit. An equal-coordinate package from
+another input remains package inventory. Merely being a single graph child
+does not establish project identity.
+
 Source-specific interpretation is explicit and reviewable. Maven and Hex names
 use PURL identity; RPM/DEB epochs and releases are retained. Syft's Rebar and
 gemspec `UNKNOWN` sentinels map to unknown versions only with the corresponding
