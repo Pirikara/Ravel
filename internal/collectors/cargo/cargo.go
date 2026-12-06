@@ -53,7 +53,6 @@ type manifest struct {
 type node struct {
 	ref     string
 	pkg     lockedPackage
-	root    bool
 	project *projectManifest
 }
 
@@ -122,7 +121,7 @@ func Collect(file, project string) (model.Document, error) {
 		if pkg.Source == "" {
 			projectInfo = projects[pkg.Name+"|"+pkg.Version]
 		}
-		n := node{ref: ref, pkg: pkg, root: root, project: projectInfo}
+		n := node{ref: ref, pkg: pkg, project: projectInfo}
 		nodes = append(nodes, n)
 		byName[pkg.Name] = append(byName[pkg.Name], n)
 		if root {
@@ -202,7 +201,7 @@ func Collect(file, project string) (model.Document, error) {
 			conditions := []string{"feature_or_target_unselected"}
 			if n.project != nil {
 				kind = "direct"
-				conditions = cargoRootConditions(*n.project.declaration, to.pkg)
+				conditions = n.project.conditions.forPackage(to.pkg)
 				evidence = n.project.evidence
 			}
 			for _, condition := range conditions {

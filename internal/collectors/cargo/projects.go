@@ -14,9 +14,12 @@ import (
 )
 
 type projectManifest struct {
-	declaration *manifest
-	evidence    model.Evidence
+	conditions conditionIndex
+	evidence   model.Evidence
 }
+
+type conditionSpec struct{ pin, condition string }
+type conditionIndex map[string][]conditionSpec
 
 // Partial comparators such as =1.2 are ranges in Cargo. Build metadata does
 // not constrain SemVer precedence, so only a full precision version without
@@ -42,7 +45,7 @@ func projectManifests(lock string, root *manifest, rootData []byte, doc *model.D
 		}
 		evidence := common.Evidence(path, "cargo-manifest", "", data)
 		evidence.Method = "manifest-analysis"
-		result[key] = &projectManifest{declaration: m, evidence: evidence}
+		result[key] = &projectManifest{conditions: indexRootConditions(*m), evidence: evidence}
 	}
 	add(root, filepath.Join(filepath.Dir(lock), "Cargo.toml"), rootData)
 	directory, err := filepath.EvalSymlinks(filepath.Dir(lock))
@@ -97,8 +100,8 @@ func projectManifests(lock string, root *manifest, rootData []byte, doc *model.D
 	return result
 }
 
-func cargoRootConditions(m manifest, pkg lockedPackage) []string {
-	conditions := map[string]bool{}
+func indexRootConditions(m manifest) conditionIndex {
+	index := conditionIndex{}
 	group := func(dependencies map[string]any, scope string) {
 		for key, spec := range dependencies {
 			name := key
@@ -111,11 +114,9 @@ func cargoRootConditions(m manifest, pkg lockedPackage) []string {
 			} else {
 				version, _ = spec.(string)
 			}
-			if name != pkg.Name {
-				continue
-			}
-			if pin := literalVersion.FindStringSubmatch(strings.TrimSpace(version)); pin != nil && pin[1] != strings.SplitN(pkg.Version, "+", 2)[0] {
-				continue
+			pin := ""
+			if match := literalVersion.FindStringSubmatch(strings.TrimSpace(version)); match != nil {
+				pin = match[1]
 			}
 			condition := scope
 			if cargoOptional(spec) {
@@ -124,7 +125,7 @@ func cargoRootConditions(m manifest, pkg lockedPackage) []string {
 				}
 				condition += "optional"
 			}
-			conditions[condition] = true
+			index[name] = append(index[name], conditionSpec{pin: pin, condition: condition})
 		}
 	}
 	group(m.Dependencies, "")
@@ -134,6 +135,17 @@ func cargoRootConditions(m manifest, pkg lockedPackage) []string {
 		group(dependencies.Dependencies, "target="+target)
 		group(dependencies.DevDependencies, "target="+target+" && group=dev")
 		group(dependencies.BuildDependencies, "target="+target+" && group=build")
+	}
+	return index
+}
+
+func (index conditionIndex) forPackage(pkg lockedPackage) []string {
+	conditions := map[string]bool{}
+	version, _, _ := strings.Cut(pkg.Version, "+")
+	for _, spec := range index[pkg.Name] {
+		if spec.pin == "" || spec.pin == version {
+			conditions[spec.condition] = true
+		}
 	}
 	var result []string
 	for condition := range conditions {
