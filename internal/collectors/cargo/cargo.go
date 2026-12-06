@@ -29,6 +29,10 @@ type lockedPackage struct {
 }
 
 type manifest struct {
+	Workspace struct {
+		Members []string `toml:"members"`
+		Exclude []string `toml:"exclude"`
+	} `toml:"workspace"`
 	Package struct {
 		Name        string `toml:"name"`
 		License     any    `toml:"license"`
@@ -47,9 +51,9 @@ type manifest struct {
 }
 
 type node struct {
-	ref  string
-	pkg  lockedPackage
-	root bool
+	ref     string
+	pkg     lockedPackage
+	project *projectManifest
 }
 
 func Collect(file, project string) (model.Document, error) {
@@ -96,7 +100,8 @@ func Collect(file, project string) (model.Document, error) {
 			doc.Root.Licenses = append(doc.Root.Licenses, licensing.Declare(value, "file", e)...)
 		}
 	}
-	if rootName == "" {
+	projects := projectManifests(file, &m, manifestData, &doc)
+	if len(projects) == 0 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
 	}
 	nodes := []node{}
@@ -112,7 +117,11 @@ func Collect(file, project string) (model.Document, error) {
 			ref = "root"
 			rootCount++
 		}
-		n := node{ref: ref, pkg: pkg, root: root}
+		var projectInfo *projectManifest
+		if pkg.Source == "" {
+			projectInfo = projects[pkg.Name+"|"+pkg.Version]
+		}
+		n := node{ref: ref, pkg: pkg, project: projectInfo}
 		nodes = append(nodes, n)
 		byName[pkg.Name] = append(byName[pkg.Name], n)
 		if root {
@@ -125,6 +134,9 @@ func Collect(file, project string) (model.Document, error) {
 			component.PURL = ""
 		}
 		doc.Components = append(doc.Components, component)
+		if projectInfo != nil {
+			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: ref, Kind: "project", Evidence: projectInfo.evidence})
+		}
 		kind, source, revision := cargoSource(pkg.Source)
 		if kind == "local" {
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", Status: "declared", Evidence: ev})
@@ -184,18 +196,20 @@ func Collect(file, project string) (model.Document, error) {
 			if to.ref == "" || to.ref == "root" {
 				continue
 			}
-			condition := "feature_or_target_unselected"
-			if n.root {
-				condition = cargoRootCondition(m, to.pkg.Name)
-			}
-			if condition != "" {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: to.pkg.Name})
-			}
 			kind := "depends_on"
-			if n.root {
+			evidence := common.Evidence(file, "cargo-lock", "/package/dependencies", data)
+			conditions := []string{"feature_or_target_unselected"}
+			if n.project != nil {
 				kind = "direct"
+				conditions = n.project.conditions.forPackage(to.pkg)
+				evidence = n.project.evidence
 			}
-			doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: kind, Condition: condition, Evidence: common.Evidence(file, "cargo-lock", "/package/dependencies", data)})
+			for _, condition := range conditions {
+				if condition != "" {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: to.pkg.Name})
+				}
+				doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: kind, Condition: condition, Evidence: evidence})
+			}
 		}
 	}
 	// Cargo.lock is a union across features and targets. The selected build
@@ -252,33 +266,6 @@ func commitHash(value string) bool {
 		}
 	}
 	return true
-}
-
-func cargoRootCondition(m manifest, name string) string {
-	if spec, ok := m.Dependencies[name]; ok {
-		if cargoOptional(spec) {
-			return "optional"
-		}
-		return ""
-	}
-	if _, ok := m.DevDependencies[name]; ok {
-		return "group=dev"
-	}
-	if _, ok := m.BuildDependencies[name]; ok {
-		return "group=build"
-	}
-	for target, group := range m.Target {
-		if _, ok := group.Dependencies[name]; ok {
-			return "target=" + target
-		}
-		if _, ok := group.DevDependencies[name]; ok {
-			return "target=" + target + " && group=dev"
-		}
-		if _, ok := group.BuildDependencies[name]; ok {
-			return "target=" + target + " && group=build"
-		}
-	}
-	return "manifest_dependency_unmatched"
 }
 
 func cargoOptional(spec any) bool {

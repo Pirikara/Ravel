@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`066d45f70441e7fdab95f1d05e0765fda1d648a7`: **299 authored metadata contracts
-and 7 observed container images**, with 316 separately scoped populations.
+`3eda28f3a8dff4d37ec0de57096bc21856a1c712`: **422 authored metadata contracts
+and 7 observed container images**, with 439 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/066d45f70441e7fdab95f1d05e0765fda1d648a7/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/3eda28f3a8dff4d37ec0de57096bc21856a1c712/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -32,12 +32,14 @@ JAR/WAR, Wheel, NuGet, DEB and RPM file identities; CocoaPods, Rebar,
 Cabal/Stack and isolated RPM SQLite records have dedicated contracts. JAR/WAR
 package inventory is scored without asserting a runtime dependency graph.
 
-The four bounded interaction models now contain all 204 complete assignments:
-48 npm, 36 uv, 72 Maven and 48 NuGet. The increment adds 172 previously absent
-assignments without changing existing inputs or expectations. This exhausts
-only the specified axes and values; it does not establish complete format
-coverage or supply independent random samples for accuracy confidence intervals.
-Other specification gaps and statistical sampling/holdout design remain separate.
+Six bounded interaction models now contain 324 complete assignments:
+48 npm, 36 uv, 72 Maven, 48 NuGet, 72 Go and 48 Cargo. The latest increment
+adds 120 Go/Cargo assignments and three focused vendor contracts. Go cases
+separate required coordinates from explicit module/local replacements,
+checksum history and unused exclusions. Cargo cases check literal workspace
+members, dependency aliases and potential normal/optional/target conditions.
+Only the specified axes and values are exhausted; these cases are not
+independent random samples for real-world accuracy confidence intervals.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -112,7 +114,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/066d45f70441e7fdab95f1d05e0765fda1d648a7/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/3eda28f3a8dff4d37ec0de57096bc21856a1c712/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -193,8 +195,8 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 299 authored contracts** and their
-302 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **all 422 authored contracts** and their
+425 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
 comparison. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
@@ -366,3 +368,39 @@ Unrepresentable supported locators are unresolved. Clean locators strip userinfo
 query and fragment fields while retaining an explicit VCS revision separately.
 Recorded/declared sources do not attest actual acquisition or authentic bytes.
 Per-input-record source correspondence remains unscored in the cross-tool run.
+
+
+### Go replacements and Cargo project conditions
+
+The optional `go_replacements` metric compares explicit Go module/local
+replacement declarations separately from required coordinates and URL origins.
+Module replacements preserve a target path/version; local replacements preserve
+a relative path with no module version. Go declared populations intentionally
+retain require coordinates rather than treating a fork as the original module's
+release. A producer that chooses effective replacement identity can therefore
+differ on this declaration contract; that is not a universal precision claim.
+Go root scopes score direct require declarations without inventing package edges.
+
+Cargo native root conditions preserve canonical dependency names, aliases,
+optional/target declarations and explicit literal workspace-member manifests.
+No feature/host selection, inherited workspace version or glob membership is
+claimed. `source_records` checks each external lock record separately.
+The common coordinate projection classifies source-less Cargo lock records as
+projects only when hashed adjacent/member manifests prove their name/version.
+The same path-qualified rule applies to all three tools and does not consult
+gold names. Equal-coordinate records in another input remain inventory.
+
+Go replacement comparison is currently adapted from Ravel's declared origin
+records. Syft/Trivy carriers for this metric are explicitly unsupported; their
+capabilities are not inferred from that adapter status. Cross-tool root targets
+still do not score named conditions; the native Ravel contract checks those
+conditions separately.
+
+Trivy's anonymous virtual Cargo workspace node is classified as a scope only
+when a hashed adjacent manifest proves a package-less workspace and its native
+graph links exactly to all independently proven member records. Native Cargo
+metadata and the anonymous manifest-hash identity shape are also required.
+Missing input proof, wrong paths or incomplete/extra child links remain
+unclassified. This follows the pinned
+[Trivy implementation](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/analyzer/language/rust/cargo/cargo.go);
+it does not repair package names or versions from expectations.

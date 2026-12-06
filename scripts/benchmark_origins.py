@@ -28,7 +28,7 @@ def locator(value,family):
 
 def compare_origins(tool,doc,records,pop):
     requested=[m for m in ['declared_origins','recorded_origins'] if m in pop['metrics']]
-    if not requested:return {}
+    if not requested and 'go_replacements' not in pop['metrics']:return {}
     selected={r['id']:r for r in records if r['role']=='package' and r['ecosystem']==pop['ecosystem'] and r['name']}
     def coord(r):return corpus.normalize(r['name'],r['version'],pop['ecosystem'])
     unclassified=any(r['role']=='package' and (r['ecosystem'] is None or not r.get('name')) for r in records)
@@ -72,4 +72,13 @@ def compare_origins(tool,doc,records,pop):
             'expected':len(want),'matched':len(want & got),'missing':corpus.sorted_values(want-got),'extra':corpus.sorted_values(got-want),
             'unresolved_sources':unresolved,'semantics':'declared lock locator' if metric=='declared_origins' else 'installation-recorded locator',
             'unscored':['actual_acquisition','source_authenticity','source_records','occurrence_attribution']}
+    if 'go_replacements' in pop['metrics']:
+        if tool!='ravel':
+            results['go_replacements']={'state':'unsupported','reason':'native Go replacement-declaration carrier not adapted'}
+        else:
+            pairs={key:coord(r) for key,r in selected.items()}
+            gold={p['id']:corpus.normalize(p['name'],p['version'],pop['ecosystem']) for p in pop['packages']}
+            detail,passed=corpus.go_replacements_metric(doc,pairs,pop,gold)
+            results['go_replacements']={**detail,'state':'scope_unresolved' if unclassified or detail['unclassified_replacements'] else 'exact' if passed else 'mismatch',
+                'semantics':'declared Go replacement, not an acquisition URL or selected build identity'}
     return results
