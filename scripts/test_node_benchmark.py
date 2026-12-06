@@ -91,3 +91,26 @@ class NodeProjectionTests(unittest.TestCase):
         self.assertEqual(c.adapt_trivy(doc,pop)['coordinate_state'],'mismatch')
         doc['dependencies'][0]['dependsOn']=[]
         self.assertEqual(c.adapt_trivy(doc,pop,node_roots=proof)['coordinate_state'],'mismatch')
+
+    def test_trivy_follows_only_proven_local_workspace_project_nodes(self):
+        import compare_benchmark as c
+        pop=case_for([{'id':'core','name':'core','version':'1.0'}],family='npm',lifecycle='resolved-declaration')['expected']['populations'][0]
+        scope={'bom-ref':'scope','type':'application','name':'yarn.lock','properties':[{'name':'aquasecurity:trivy:Class','value':'lang-pkgs'},{'name':'aquasecurity:trivy:Type','value':'yarn'}]}
+        doc={'bomFormat':'CycloneDX','specVersion':'1.7','components':[scope]+[{'bom-ref':n,'type':'library','name':n,'version':'1.0','purl':'pkg:npm/'+n+'@1.0'} for n in ['app','member','core']],
+             'dependencies':[{'ref':'scope','dependsOn':['app']},{'ref':'app','dependsOn':['member']},{'ref':'member','dependsOn':['core']}]}
+        proof={('yarn.lock',n,'1.0') for n in ['app','member']}
+        self.assertEqual(c.adapt_trivy(doc,pop,node_roots=proof)['coordinate_state'],'exact')
+        doc['dependencies'][0]['dependsOn']=['core'];doc['dependencies'].append({'ref':'core','dependsOn':['app']})
+        self.assertEqual(c.adapt_trivy(doc,pop,node_roots=proof)['coordinate_state'],'mismatch')
+
+    def test_input_proof_excludes_unlisted_nested_projects(self):
+        import tempfile,json,hashlib
+        from pathlib import Path
+        import compare_benchmark as c
+        with tempfile.TemporaryDirectory() as td:
+            home=Path(td);files=[]
+            for path,value in [('input/yarn.lock','lock'),('input/package.json',{'name':'app','version':'1.0','workspaces':['packages/*']}),
+                               ('input/packages/member/package.json',{'name':'member','version':'1.0'}),('input/unlisted/package.json',{'name':'external','version':'1.0'})]:
+                p=home/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(value if isinstance(value,str) else json.dumps(value));files.append({'path':path,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+            case={'home':home,'descriptor':{'target':{'layout':'project','directory':'input','files':files}}}
+            self.assertEqual(c.node_project_roots(case),{('yarn.lock','app','1.0'),('yarn.lock','member','1.0')})

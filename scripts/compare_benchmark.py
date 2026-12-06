@@ -94,24 +94,32 @@ def uv_project_roots(case):
 
 
 def node_project_roots(case):
-    """Hash-verified manifests corroborate project children of a Yarn result scope."""
+    """Hash-verified root/member manifests; no expected identities or glob expansion."""
     target=case.get('descriptor',{}).get('target',{})
     if not case.get('home') or target.get('layout')!='project':return set()
-    locks=[];manifests=[]
-    for ref in target.get('files',[]):
-        path=Path(ref['path'])
-        if path.name not in {'package.json','yarn.lock'} or 'node_modules' in path.parts:continue
-        source=corpus.checked_file(case['home'],ref)
-        if path.name=='yarn.lock':locks.append(path)
-        else:
-            m=corpus.read_json(source)
-            if isinstance(m.get('name'),str) and isinstance(m.get('version'),str):manifests.append((path,m['name'],m['version']))
-    roots=set()
-    for manifest,name,version in manifests:
-        parents=[lock for lock in locks if manifest.is_relative_to(lock.parent)]
-        if parents:
-            lock=max(parents,key=lambda p:len(p.parts))
-            roots.add((lock.relative_to(target['directory']).as_posix(),name,version))
+    files={Path(r['path']):r for r in target.get('files',[])};roots=set()
+    for lock,ref in files.items():
+        if lock.name!='yarn.lock' or 'node_modules' in lock.parts:continue
+        corpus.checked_file(case['home'],ref)
+        manifest=lock.parent/'package.json'
+        if manifest not in files:continue
+        root=corpus.read_json(corpus.checked_file(case['home'],files[manifest]))
+        projects=[root];patterns=root.get('workspaces',[])
+        if isinstance(patterns,dict):patterns=patterns.get('packages',[])
+        if isinstance(patterns,list):
+            for path,mref in files.items():
+                if path.name!='package.json' or path==manifest or not path.is_relative_to(lock.parent) or 'node_modules' in path.parts:continue
+                parts=path.parent.relative_to(lock.parent).parts
+                # Literal members and segment-local '*' only. Complex membership
+                # needs a separate input proof, not a guessed project role.
+                if any(isinstance(pattern,str) and '**' not in pattern and
+                       len(bits:=pattern.split('/'))==len(parts) and all(
+                       re.fullmatch(re.escape(bit).replace(r'\*','[^/]*'),part) for bit,part in zip(bits,parts))
+                       for pattern in patterns):
+                    projects.append(corpus.read_json(corpus.checked_file(case['home'],mref)))
+        for m in projects:
+            if isinstance(m.get('name'),str) and isinstance(m.get('version'),str):
+                roots.add((lock.relative_to(target['directory']).as_posix(),m['name'],m['version']))
     return roots
 
 
@@ -361,12 +369,16 @@ def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=()):
     for scope in [r for r in records if r['role']=='scope' and any(
             p.get('name')=='aquasecurity:trivy:Type' and p.get('value')=='yarn'
             for p in r['evidence'].get('properties',[]))]:
-        for child in graph.get(scope['id'],[]):
-            r=by_id.get(child)
+        pending=list(graph.get(scope['id'],[]));seen=set()
+        while pending:
+            child=pending.pop()
+            if child in seen:continue
+            seen.add(child);r=by_id.get(child)
             if r and r['ecosystem']=='npm' and (scope['name'].lstrip('/'),r['name'],r['version']) in node_roots:
                 r['role']='project'
-                r['evidence']['role_basis']='Yarn result-scope child and hash-verified project manifest'
-                notes.append('Yarn project classified from scope edge and hashed manifest: '+r['name'])
+                r['evidence']['role_basis']='Yarn scope/local-project path and hash-verified root/workspace manifest'
+                notes.append('Yarn project classified from local-project graph and hashed manifest: '+r['name'])
+                pending.extend(graph.get(child,[]))
     project_ids = {child for r in records if r['role'] == 'scope'
                    and any(p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'pom', 'gomod'}
                            for p in r['evidence'].get('properties', []))
