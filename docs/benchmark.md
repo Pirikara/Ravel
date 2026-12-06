@@ -395,3 +395,12 @@ records. Syft/Trivy carriers for this metric are explicitly unsupported; their
 capabilities are not inferred from that adapter status. Cross-tool root targets
 still do not score named conditions; the native Ravel contract checks those
 conditions separately.
+
+Trivy's anonymous virtual Cargo workspace node is classified as a scope only
+when a hashed adjacent manifest proves a package-less workspace and its native
+graph links exactly to all independently proven member records. Native Cargo
+metadata and the anonymous manifest-hash identity shape are also required.
+Missing input proof, wrong paths or incomplete/extra child links remain
+unclassified. This follows the pinned
+[Trivy implementation](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/analyzer/language/rust/cargo/cargo.go);
+it does not repair package names or versions from expectations.

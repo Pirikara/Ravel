@@ -143,6 +143,52 @@ def cargo_project_roots(case):
     return roots
 
 
+def cargo_virtual_workspace_paths(case):
+    """Identify package-less workspace manifests from hash-checked adjacent inputs."""
+    target=case.get('descriptor',{}).get('target',{})
+    if not case.get('home') or target.get('layout')!='project':return set()
+    files={ref['path']:ref for ref in target.get('files',[])};paths=set()
+    for name in files:
+        lock=Path(name)
+        manifest=lock.with_name('Cargo.toml').as_posix()
+        if lock.name!='Cargo.lock' or manifest not in files:continue
+        data=tomllib.loads(corpus.checked_file(case['home'],files[manifest]).read_text())
+        if 'workspace' in data and not data.get('package',{}).get('name'):
+            paths.add(lock.relative_to(target['directory']).as_posix())
+    return paths
+
+
+def classify_trivy_virtual_workspaces(records,graph,project_roots,virtual_paths,notes):
+    """Recognize the anonymous Cargo scope only with input and native graph proof.
+
+    Trivy v0.77.0 adds a nameless root, whose PkgID is a manifest hash, for a
+    package-less workspace. It is serialized as a library. Neither an empty
+    identity nor being the only child is sufficient on its own.
+    """
+    by_id={r['id']:r for r in records}
+    for scope in records:
+        if scope['role']!='scope' or scope['name'] not in virtual_paths:continue
+        props=scope['evidence'].get('properties',[])
+        if not any(p.get('name')=='aquasecurity:trivy:Type' and p.get('value')=='cargo' for p in props):continue
+        children=graph.get(scope['id'],[])
+        if len(children)!=1:continue
+        root=by_id.get(children[0])
+        if not root or root['role']!='package' or root['name'] or root['version'] or root['ecosystem'] is not None:continue
+        props={p.get('name'):p.get('value') for p in root['evidence'].get('properties',[])}
+        if props.get('aquasecurity:trivy:PkgType')!='cargo' or not re.fullmatch('[0-9a-f]{1,16}',props.get('aquasecurity:trivy:PkgID','')):continue
+        expected={(n,v) for path,n,v in project_roots if path==scope['name']}
+        member_ids=graph.get(root['id'],[]);actual=set()
+        for member_id in member_ids:
+            member=by_id.get(member_id)
+            if not member or member['ecosystem']!='cargo' or scope['name'] not in member['evidence'].get('input_paths',[]):break
+            actual.add(corpus.normalize(member['name'],member['version'],'cargo'))
+        else:
+            if expected and actual==expected and len(member_ids)==len(expected):
+                root['role']='scope'
+                root['evidence']['role_basis']='Trivy anonymous virtual-workspace root: hashed manifest and complete member links'
+                notes.append('Anonymous Cargo workspace node classified as scope from hashed input and native member links')
+
+
 def compare_coordinates(records, pop, notes=(), project_roots=()):
     """All producers use this projection; expected names never select records.
 
@@ -230,7 +276,7 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
     return compare_coordinates(records, pop, notes, project_roots)
 
 
-def adapt_trivy(doc, pop, project_roots=()):
+def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=()):
     corpus.need(isinstance(doc, dict) and doc.get('bomFormat') == 'CycloneDX'
                 and doc.get('specVersion') == '1.7', 'unsupported Trivy CycloneDX schema')
     corpus.need(isinstance(doc.get('components', []), list), 'invalid CycloneDX components')
@@ -286,6 +332,7 @@ def adapt_trivy(doc, pop, project_roots=()):
         for r in records:
             if r['id'] in seen and r['role'] == 'package':
                 r['evidence'].setdefault('input_paths', []).append(scope['name'])
+    classify_trivy_virtual_workspaces(records,graph,project_roots,virtual_workspaces,notes)
     project_ids = {child for r in records if r['role'] == 'scope'
                    and any(p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'pom', 'gomod'}
                            for p in r['evidence'].get('properties', []))
@@ -408,11 +455,12 @@ def adapt_output(tool, doc, case):
     """Score every population independently; preserve one-population output compatibility."""
     populations = []
     project_roots = uv_project_roots(case) | cargo_project_roots(case)
+    virtual_workspaces=cargo_virtual_workspace_paths(case)
     unknown_versions=maven_unknown_versions(case)
     for pop in case['expected']['populations']:
         scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
         coordinates = (adapt_ravel(doc, scoped, project_roots) if tool == 'ravel' else
-                       adapt_syft(doc, pop, project_roots,unknown_versions) if tool == 'syft' else adapt_trivy(doc, pop, project_roots))
+                       adapt_syft(doc, pop, project_roots,unknown_versions) if tool == 'syft' else adapt_trivy(doc, pop, project_roots,virtual_workspaces))
         populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
                             'coordinates': coordinates,'relations':compare_relations(tool,doc,coordinates['records'],pop),
                             'origins':compare_origins(tool,doc,coordinates['records'],pop)})

@@ -24,6 +24,27 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_anonymous_cargo_workspace_scope_requires_input_and_complete_graph_proof(self):
+        roots={('Cargo.lock','member-a','0.1.0'),('Cargo.lock','member-b','0.1.0')};pop=population('cargo')
+        scope={'bom-ref':'scope','type':'application','name':'Cargo.lock','properties':[
+            {'name':'aquasecurity:trivy:Class','value':'lang-pkgs'}, {'name':'aquasecurity:trivy:Type','value':'cargo'}]}
+        anonymous={'bom-ref':'virtual','type':'library','name':'','properties':[
+            {'name':'aquasecurity:trivy:PkgType','value':'cargo'}, {'name':'aquasecurity:trivy:PkgID','value':'123abc'}]}
+        doc=trivy(scope,anonymous,{'bom-ref':'a','type':'library','name':'member-a','version':'0.1.0','purl':'pkg:cargo/member-a'},
+                  {'bom-ref':'b','type':'library','name':'member-b','version':'0.1.0','purl':'pkg:cargo/member-b'},
+                  {'bom-ref':'dep','type':'library','name':'example','version':'1.0','purl':'pkg:cargo/example'})
+        doc['dependencies']=[{'ref':'scope','dependsOn':['virtual']},{'ref':'virtual','dependsOn':['a','b']},
+                             {'ref':'a','dependsOn':['dep']},{'ref':'b','dependsOn':['dep']}]
+        result=compare.adapt_trivy(doc,pop,roots,{'Cargo.lock'})
+        self.assertEqual(result['coordinate_state'],'exact')
+        self.assertTrue(any(r['id']=='virtual' and r['role']=='scope' for r in result['records']))
+        self.assertEqual(compare.adapt_trivy(doc,pop,roots)['coordinate_state'],'scope_unresolved')
+        self.assertEqual(compare.adapt_trivy(doc,pop,roots,{'other/Cargo.lock'})['coordinate_state'],'scope_unresolved')
+        doc['dependencies'][1]['dependsOn']=['a']
+        self.assertEqual(compare.adapt_trivy(doc,pop,roots,{'Cargo.lock'})['coordinate_state'],'scope_unresolved')
+        doc['dependencies'][1]['dependsOn']=['a','b','dep']
+        self.assertEqual(compare.adapt_trivy(doc,pop,roots,{'Cargo.lock'})['coordinate_state'],'scope_unresolved')
+
     def test_cargo_project_proof_requires_hashed_manifest_and_source_less_lock_record(self):
         with tempfile.TemporaryDirectory() as td:
             home=Path(td);(home/'input/member').mkdir(parents=True)
