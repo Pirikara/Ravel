@@ -16,10 +16,10 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '066d45f70441e7fdab95f1d05e0765fda1d648a7'
+CORPUS_COMMIT = '3eda28f3a8dff4d37ec0de57096bc21856a1c712'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
-           'source_records', 'empty_inventory', 'root_dependencies'}
+           'source_records', 'empty_inventory', 'root_dependencies', 'go_replacements'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
             'rpm', 'cocoapods', 'hackage'}
@@ -194,11 +194,19 @@ def load_corpus(root):
             if 'root_dependencies' in pop['metrics']:
                 need(pop['closed_world'] and isinstance(pop.get('root_dependencies'),list), 'undefined root dependency set')
                 for edge in pop['root_dependencies']:
-                    need(edge.get('to') in ids and edge.get('scope') in {'base','extra','group','maven','nuget'}, 'invalid root dependency')
+                    need(edge.get('to') in ids and edge.get('scope') in {'base','extra','group','maven','nuget','go','cargo'}, 'invalid root dependency')
                     need((edge['scope']=='maven') == (pop['ecosystem']=='maven'), 'root scope ecosystem mismatch')
                     need((edge['scope']=='nuget') == (pop['ecosystem']=='nuget'), 'root scope ecosystem mismatch')
+                    need((edge['scope']=='go') == (pop['ecosystem']=='golang'), 'root scope ecosystem mismatch')
+                    need((edge['scope']=='cargo') == (pop['ecosystem']=='cargo'), 'root scope ecosystem mismatch')
+                    need(edge['scope']!='go' or edge.get('name')=='direct', 'invalid Go root scope')
                     need(edge['scope']!='maven' or edge.get('name') in {'compile','runtime','test','provided','system'}, 'invalid Maven scope')
                     need(isinstance(edge.get('name'),str) and (not edge['name'] if edge['scope']=='base' else bool(edge['name'])), 'invalid root scope')
+            if 'go_replacements' in pop['metrics']:
+                need(pop['ecosystem']=='golang' and pop['closed_world'] and isinstance(pop.get('replacements'),list), 'undefined Go replacements')
+                for replacement in pop['replacements']:
+                    need(replacement.get('package') in ids, 'dangling Go replacement')
+                    replacement_key(replacement)
             need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
             if 'source_records' in pop['metrics']:
                 need(pop['closed_world'] and pop.get('source_records'), 'source records require a closed explicit set')
@@ -360,9 +368,39 @@ def source_records_metric(doc, selected, pop, case):
     return result, got == want and got_origins == want_origins and not unlocated
 
 
+def replacement_key(replacement):
+    need(isinstance(replacement,dict) and set(replacement) <= {'package','kind','target','version'} and
+         {'kind','target','version'} <= set(replacement), 'invalid Go replacement fields')
+    kind,target,version=replacement.get('kind'),replacement.get('target'),replacement.get('version')
+    need(isinstance(target,str) and target and not re.search(r'[\\\s]',target), 'invalid Go replacement target')
+    if kind=='local':
+        need(target.startswith(('./','../')) and version is None, 'invalid local Go replacement')
+    else:
+        need(kind=='module' and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._~+!/-]*',target) and not target.startswith(('./','../'))
+             and isinstance(version,str) and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]*',version), 'invalid module Go replacement')
+    return kind,target,version
+
+
+def go_replacements_metric(doc, pairs, pop, gold):
+    want={(gold[r['package']],*replacement_key(r)) for r in pop['replacements']}
+    got=set();unknown=[]
+    for origin in doc.get('origins',[]):
+        if origin.get('occurrence') not in pairs or origin.get('status')!='declared':continue
+        if origin.get('kind')=='local':
+            kind,target,version='local',origin.get('localPath',''),None
+        elif origin.get('kind')=='module_replacement':
+            target,sep,version=origin.get('target','').rpartition('@');kind='module'
+            if not sep:version=None
+        else:continue
+        try:got.add((pairs[origin['occurrence']],*replacement_key({'kind':kind,'target':target,'version':version})))
+        except CorpusError:unknown.append(origin.get('occurrence'))
+    return ({'expected':len(want),'matched':len(want & got),'missing':sorted_values(want-got),
+             'extra':sorted_values(got-want),'unclassified_replacements':unknown},want==got and not unknown)
+
+
 def root_dependencies_metric(doc, pairs, pop, gold):
     """Compare potential root targets and named scopes, not marker activation."""
-    want = {(gold[e['to']], e['scope'], e['name'] if e['scope']=='nuget' else normalize(e['name'],None,'pypi')[0]) for e in pop['root_dependencies']}
+    want = {(gold[e['to']], e['scope'], e['name'] if e['scope'] in {'nuget','cargo'} else normalize(e['name'],None,'pypi')[0]) for e in pop['root_dependencies']}
     got, unknown = set(), []
     components={c['id']:c for c in doc['components']}
     projects={c['id'] for c in doc['components'] if c.get('kind')=='application' and any(
@@ -372,6 +410,14 @@ def root_dependencies_metric(doc, pairs, pop, gold):
         if (edge.get('kind') not in {'direct','direct_dev'} and not project_edge) or edge.get('from') in pairs or edge.get('to') not in pairs:
             continue
         condition = edge.get('condition','')
+        if pop['ecosystem']=='golang':
+            got.add((pairs[edge['to']],'go','direct'))
+            continue
+        if pop['ecosystem']=='cargo':
+            if condition in {'feature_or_target_unselected','manifest_dependency_unmatched'}:
+                unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
+            else:got.add((pairs[edge['to']],'cargo',condition or 'normal'))
+            continue
         if pop['ecosystem']=='nuget':
             platform=components[edge['to']].get('platform')
             scopes=re.findall(r'(?:^| && )tfm=(.*?)(?=$| && )',condition)
@@ -408,7 +454,7 @@ def score_document(doc, case):
             unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
         if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project','artifact'}:
             unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
-        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget'}:
+        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget','golang','cargo'}:
             unsupported.append('root_dependencies:ecosystem')
         if 'source_records' in pop.get('metrics', []):
             if pop.get('ecosystem') not in {'npm','cargo','pypi'} or any(
@@ -486,6 +532,9 @@ def score_document(doc, case):
         if 'root_dependencies' in pop['metrics']:
             metrics['root_dependencies'], root_passed = root_dependencies_metric(doc, pairs, pop, gold_by_id)
             passed &= root_passed
+        if 'go_replacements' in pop['metrics']:
+            metrics['go_replacements'],replacement_passed=go_replacements_metric(doc,pairs,pop,gold_by_id)
+            passed &= replacement_passed
         unclassified = [{'name': p.get('name'), 'version': p.get('version'), 'id': p.get('id')}
                         for p in packages if family_of(p) is None]
         if pop.get('closed_world') and unclassified:
@@ -680,7 +729,7 @@ def write_reports(output, metadata, rows, setup_error=None):
             if pop.get('unclassified_components'):
                 lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
             for metric, detail in pop.get('metrics', {}).items():
-                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes']:
+                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes', 'unclassified_replacements']:
                     if detail.get(key):
                         lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
         if row.get('scan', {}).get('exit'):

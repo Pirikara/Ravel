@@ -31,6 +31,33 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_go_replacements_keep_module_identity_and_declaration_status_separate(self):
+        c=case_for([{'id':'p','name':'example.invalid/core','version':'v1.0.0'}],['go_replacements'],family='golang',lifecycle='declared')
+        c['expected']['populations'][0]['replacements']=[{'package':'p','kind':'module','target':'example.invalid/fork','version':'v1.5.0'}]
+        component=package('p','example.invalid/core',family='golang',collector='go-manifest');component['version']='v1.0.0'
+        origin={'occurrence':'p','kind':'module_replacement','target':'example.invalid/fork@v1.5.0','status':'declared'}
+        doc={'schemaVersion':'0.1','components':[component],'edges':[],'origins':[origin]}
+        self.assertEqual(benchmark.score_document(doc,c)[0]['status'],'passed')
+        origin['status']='inferred'
+        self.assertEqual(benchmark.score_document(doc,c)[0]['status'],'mismatch')
+        origin.update(status='declared',kind='local',localPath='./fork')
+        self.assertEqual(benchmark.score_document(doc,c)[0]['status'],'mismatch')
+        c['expected']['populations'][0]['replacements']=[{'package':'p','kind':'local','target':'./fork','version':None}]
+        self.assertEqual(benchmark.score_document(doc,c)[0]['status'],'passed')
+        for malformed in [{'kind':'local','target':'./fork'}, {'kind':'module','target':'https://example.invalid/fork','version':'v1.0.0'}]:
+            with self.assertRaises(benchmark.CorpusError):benchmark.replacement_key(malformed)
+
+    def test_cargo_root_scopes_preserve_conditions_and_reject_unknown_activation(self):
+        c=case_for([{'id':'p','name':'core','version':'1.0'}],['root_dependencies'],family='cargo',lifecycle='resolved-declaration')
+        c['expected']['populations'][0]['root_dependencies']=[{'to':'p','scope':'cargo','name':'target=cfg(windows)'}]
+        component=package('p','core',family='cargo',collector='cargo-lock')
+        doc={'schemaVersion':'0.1','components':[component],'edges':[{'from':'root','to':'p','kind':'direct','condition':'target=cfg(windows)'}]}
+        self.assertEqual(benchmark.score_document(doc,c)[0]['status'],'passed')
+        doc['edges'][0]['condition']='feature_or_target_unselected'
+        result=benchmark.score_document(doc,c)[0]
+        self.assertEqual(result['status'],'mismatch')
+        self.assertTrue(result['metrics']['root_dependencies']['unclassified_scopes'])
+
     def test_root_dependencies_keep_named_scopes_separate(self):
         c=case_for([{'id':'p','name':'example','version':'1.0'}],
                    ['coordinate_recall','coordinate_precision','root_dependencies'],lifecycle='resolved-declaration')

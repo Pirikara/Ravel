@@ -24,6 +24,45 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_cargo_project_proof_requires_hashed_manifest_and_source_less_lock_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            home=Path(td);(home/'input/member').mkdir(parents=True)
+            contents={'Cargo.toml':'[workspace]\nmembers=["member"]\n',
+                      'member/Cargo.toml':'[package]\nname="local-project"\nversion="0.1.0"\n',
+                      'Cargo.lock':'version=4\n[[package]]\nname="local-project"\nversion="0.1.0"\n'}
+            files=[]
+            for name,text in contents.items():
+                path=home/'input'/name;path.write_text(text)
+                files.append({'path':'input/'+name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
+            case={'home':home,'descriptor':{'target':{'layout':'project','directory':'input','files':files}}}
+            self.assertEqual(compare.cargo_project_roots(case),{('Cargo.lock','local-project','0.1.0')})
+            # Expected answers are not read to choose project records.
+            case['expected']={'packages':[{'name':'unrelated'}]}
+            self.assertEqual(compare.cargo_project_roots(case),{('Cargo.lock','local-project','0.1.0')})
+            lock=home/'input/Cargo.lock';lock.write_text(lock.read_text()+'source="registry+https://index.example.invalid"\n')
+            files[-1]['sha256']=hashlib.sha256(lock.read_bytes()).hexdigest()
+            self.assertEqual(compare.cargo_project_roots(case),set())
+            (home/'input/member/Cargo.toml').write_text('changed')
+            with self.assertRaises(compare.corpus.CorpusError):compare.cargo_project_roots(case)
+
+    def test_cargo_project_projection_uses_the_same_rule_for_three_tools(self):
+        roots={('Cargo.lock','local-project','0.1.0')};pop=population('cargo')
+        sdoc=syft({'id':'project','name':'local-project','version':'0.1.0','type':'rust-crate','locations':[{'path':'/Cargo.lock'}]},
+                  {'id':'dep','name':'example','version':'1.0','type':'rust-crate','locations':[{'path':'/Cargo.lock'}]})
+        scope={'bom-ref':'scope','type':'application','name':'Cargo.lock','properties':[
+            {'name':'aquasecurity:trivy:Class','value':'lang-pkgs'}, {'name':'aquasecurity:trivy:Type','value':'cargo'}]}
+        tdoc=trivy(scope,{'bom-ref':'project','type':'library','name':'local-project','version':'0.1.0','purl':'pkg:cargo/local-project'},
+                   {'bom-ref':'dep','type':'library','name':'example','version':'1.0','purl':'pkg:cargo/example'})
+        tdoc['dependencies']=[{'ref':'scope','dependsOn':['project']},{'ref':'project','dependsOn':['dep']}]
+        native={'schemaVersion':'0.1','components':[package('project','local-project',version='0.1.0',family='cargo',collector='cargo-lock'),
+                package('dep','example',family='cargo',collector='cargo-lock')],'edges':[]}
+        for p in native['components']:p['evidence'][0]['inputPath']='/input/Cargo.lock'
+        case=case_for(pop['packages'],family='cargo',lifecycle='resolved-declaration')
+        for result in [compare.adapt_syft(sdoc,pop,roots),compare.adapt_trivy(tdoc,pop,roots),compare.adapt_ravel(native,case,roots)]:
+            self.assertEqual(result['coordinate_state'],'exact')
+        sdoc['artifacts'][0]['locations'].append({'path':'/other/Cargo.lock'})
+        self.assertEqual(compare.adapt_syft(sdoc,pop,roots)['extra'],[('local-project','0.1.0')])
+
     def test_uv_root_classification_uses_hashed_input_not_gold(self):
         with tempfile.TemporaryDirectory() as td:
             home=Path(td); path=home/'input/uv.lock'; path.parent.mkdir()

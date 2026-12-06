@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce a scoped, coordinate-only comparison of three SBOM producers."""
+"""Reproduce scoped coordinates, graph facts and source declarations for three producers."""
 import argparse
 import copy
 import json
@@ -41,7 +41,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
 UNSCORED = ['package_lifecycle', 'source_records', 'root_dependencies',
             'purls', 'hashes', 'placements', 'runtime_activation']
-COORDINATE_UNSCORED = UNSCORED+['dependency_edges','declared_origins','recorded_origins']
+COORDINATE_UNSCORED = UNSCORED+['dependency_edges','declared_origins','recorded_origins','go_replacements']
 
 
 def purl(value):
@@ -114,6 +114,33 @@ def maven_unknown_versions(case):
     return unknown
 
 
+def cargo_project_roots(case):
+    """Prove local project coordinates from hashed lock + literal member manifests."""
+    target=case.get('descriptor',{}).get('target',{})
+    if not case.get('home') or target.get('layout')!='project':return set()
+    files={ref['path']:ref for ref in target.get('files',[])};roots=set()
+    for name,ref in files.items():
+        path=Path(name)
+        if path.name!='Cargo.lock':continue
+        manifest=path.with_name('Cargo.toml')
+        if manifest.as_posix() not in files:continue
+        root=tomllib.loads(corpus.checked_file(case['home'],files[manifest.as_posix()]).read_text())
+        manifests=[root]
+        for member in root.get('workspace',{}).get('members',[]):
+            if not isinstance(member,str) or Path(member).is_absolute() or '..' in Path(member).parts or any(x in member for x in '*?['):continue
+            location=(manifest.parent/member/'Cargo.toml').as_posix()
+            if location in files:
+                manifests.append(tomllib.loads(corpus.checked_file(case['home'],files[location]).read_text()))
+        projects={corpus.normalize(m['package']['name'],m['package']['version'],'cargo') for m in manifests
+                  if isinstance(m.get('package',{}).get('name'),str) and isinstance(m.get('package',{}).get('version'),str)}
+        lock=tomllib.loads(corpus.checked_file(case['home'],ref).read_text())
+        relative=path.relative_to(target['directory']).as_posix()
+        for package in lock.get('package',[]):
+            coordinate=corpus.normalize(package.get('name',''),package.get('version'),'cargo')
+            if not package.get('source') and coordinate in projects:roots.add((relative,*coordinate))
+    return roots
+
+
 def compare_coordinates(records, pop, notes=(), project_roots=()):
     """All producers use this projection; expected names never select records.
 
@@ -122,18 +149,19 @@ def compare_coordinates(records, pop, notes=(), project_roots=()):
     """
     records, notes = copy.deepcopy(records), list(notes)
     for r in list(records):
-        if r['ecosystem'] != 'pypi' or r['role'] != 'package':
+        if r['ecosystem'] not in {'pypi','cargo'} or r['role'] != 'package':
             continue
         paths = {p.lstrip('/') for p in r['evidence'].get('input_paths', [])}
-        name, version = corpus.normalize(r['name'], r['version'], 'pypi')
+        name, version = corpus.normalize(r['name'], r['version'], r['ecosystem'])
         matches = {p for p in paths if (p, name, version) in project_roots}
         if matches:
             root = r if matches == paths else copy.deepcopy(r)
             root['role'] = 'project'
-            root['evidence']['role_basis'] = 'explicit uv editable/virtual dot root in hashed input'
+            basis='uv editable/virtual dot root' if r['ecosystem']=='pypi' else 'Cargo source-less lock record and project manifest'
+            root['evidence']['role_basis'] = 'explicit '+basis+' in hashed input'
             if root is not r:
                 records.append(root)
-            notes.append('Explicit uv project root classified from input path and coordinate: '+name)
+            notes.append('Explicit '+('uv' if r['ecosystem']=='pypi' else 'Cargo')+' project root classified from input path and coordinate: '+name)
     wanted_role = 'project' if pop['lifecycle'] == 'declared-project' else 'package'
     selected = [r for r in records if r['role'] == wanted_role and r['ecosystem'] == pop['ecosystem'] and r['name']]
     unknown = [r for r in records if r['role'] == wanted_role and (r['ecosystem'] is None or not r['name'])]
@@ -244,7 +272,7 @@ def adapt_trivy(doc, pop, project_roots=()):
     # uv CycloneDX does not distinguish local roots from external libraries.
     # Preserve each result path so the common input-based rule can do so.
     for scope in [r for r in records if r['role'] == 'scope' and any(
-            p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') == 'uv'
+            p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'uv','cargo'}
             for p in r['evidence'].get('properties', []))]:
         seen, pending = set(), [scope['id']]
         while pending:
@@ -377,7 +405,7 @@ def compare_relations(tool, doc, records, pop):
 def adapt_output(tool, doc, case):
     """Score every population independently; preserve one-population output compatibility."""
     populations = []
-    project_roots = uv_project_roots(case)
+    project_roots = uv_project_roots(case) | cargo_project_roots(case)
     unknown_versions=maven_unknown_versions(case)
     for pop in case['expected']['populations']:
         scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
