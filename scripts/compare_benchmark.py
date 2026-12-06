@@ -128,6 +128,8 @@ def cargo_project_roots(case):
         manifests=[root]
         for member in root.get('workspace',{}).get('members',[]):
             if not isinstance(member,str) or Path(member).is_absolute() or '..' in Path(member).parts or any(x in member for x in '*?['):continue
+            exclusions=root.get('workspace',{}).get('exclude',[])
+            if any(not isinstance(e,str) or any(x in e for x in '*?[') or Path(e)==Path(member) for e in exclusions):continue
             location=(manifest.parent/member/'Cargo.toml').as_posix()
             if location in files:
                 manifests.append(tomllib.loads(corpus.checked_file(case['home'],files[location]).read_text()))

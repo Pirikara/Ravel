@@ -31,6 +31,7 @@ type lockedPackage struct {
 type manifest struct {
 	Workspace struct {
 		Members []string `toml:"members"`
+		Exclude []string `toml:"exclude"`
 	} `toml:"workspace"`
 	Package struct {
 		Name        string `toml:"name"`

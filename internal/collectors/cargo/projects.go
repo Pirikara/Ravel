@@ -52,6 +52,18 @@ func projectManifests(lock string, root *manifest, rootData []byte, doc *model.D
 			unresolved()
 			continue
 		}
+		excluded := false
+		for _, exclusion := range root.Workspace.Exclude {
+			if strings.ContainsAny(exclusion, "*?[") {
+				unresolved()
+				excluded = true
+			} else if filepath.Clean(exclusion) == filepath.Clean(member) {
+				excluded = true
+			}
+		}
+		if excluded {
+			continue
+		}
 		inputPath := filepath.Join(filepath.Dir(lock), member, "Cargo.toml")
 		path, err := filepath.EvalSymlinks(inputPath)
 		if err != nil {

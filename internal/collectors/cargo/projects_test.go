@@ -84,3 +84,29 @@ func TestCollectLiteralWorkspaceMemberDeclarations(t *testing.T) {
 		t.Fatal("member manifest was not retained as an input")
 	}
 }
+
+func TestExcludedWorkspaceMemberDoesNotAcquireProjectEdges(t *testing.T) {
+	dir := t.TempDir()
+	for path, content := range map[string]string{
+		"Cargo.toml":        "[workspace]\nmembers=['member']\nexclude=['member']\n",
+		"member/Cargo.toml": "[package]\nname='member'\nversion='0.1.0'\n",
+		"Cargo.lock":        "version=4\n[[package]]\nname='member'\nversion='0.1.0'\ndependencies=['core']\n[[package]]\nname='core'\nversion='1.0.0'\nsource='registry+https://index.example.invalid/crates'\n",
+	} {
+		file := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := Collect(filepath.Join(dir, "Cargo.lock"), "workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, edge := range doc.Edges {
+		if edge.Kind == "project" || edge.Kind == "direct" {
+			t.Fatalf("excluded member was treated as a project: %#v", edge)
+		}
+	}
+}

@@ -39,6 +39,10 @@ class AdapterTests(unittest.TestCase):
             # Expected answers are not read to choose project records.
             case['expected']={'packages':[{'name':'unrelated'}]}
             self.assertEqual(compare.cargo_project_roots(case),{('Cargo.lock','local-project','0.1.0')})
+            manifest=home/'input/Cargo.toml';original=manifest.read_text();manifest.write_text(original+'exclude=["member"]\n')
+            files[0]['sha256']=hashlib.sha256(manifest.read_bytes()).hexdigest()
+            self.assertEqual(compare.cargo_project_roots(case),set())
+            manifest.write_text(original);files[0]['sha256']=hashlib.sha256(manifest.read_bytes()).hexdigest()
             lock=home/'input/Cargo.lock';lock.write_text(lock.read_text()+'source="registry+https://index.example.invalid"\n')
             files[-1]['sha256']=hashlib.sha256(lock.read_bytes()).hexdigest()
             self.assertEqual(compare.cargo_project_roots(case),set())
