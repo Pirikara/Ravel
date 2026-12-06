@@ -3,6 +3,7 @@ package cargo
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -16,6 +17,11 @@ type projectManifest struct {
 	declaration *manifest
 	evidence    model.Evidence
 }
+
+// Partial comparators such as =1.2 are ranges in Cargo. Build metadata does
+// not constrain SemVer precedence, so only a full precision version without
+// its build suffix can disambiguate these literal declaration branches.
+var literalVersion = regexp.MustCompile(`^=\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+[0-9A-Za-z.-]+)?$`)
 
 // Only literal member manifests establish project identity here. Missing,
 // inherited or globbed declarations remain explicitly unresolved; no resolver
@@ -105,7 +111,10 @@ func cargoRootConditions(m manifest, pkg lockedPackage) []string {
 			} else {
 				version, _ = spec.(string)
 			}
-			if name != pkg.Name || strings.HasPrefix(version, "=") && strings.TrimSpace(strings.TrimPrefix(version, "=")) != pkg.Version {
+			if name != pkg.Name {
+				continue
+			}
+			if pin := literalVersion.FindStringSubmatch(strings.TrimSpace(version)); pin != nil && pin[1] != strings.SplitN(pkg.Version, "+", 2)[0] {
 				continue
 			}
 			condition := scope

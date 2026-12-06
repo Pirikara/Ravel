@@ -34,6 +34,20 @@ windows_core = { package = "core", version = "=1.0.0" }
 	}
 }
 
+func TestRootConditionsRespectCargoPartialPinsAndBuildMetadata(t *testing.T) {
+	for _, test := range []struct{ requirement, locked string }{
+		{"=1", "1.8.0"}, {"=1.2", "1.2.7"},
+		{"=1.2.3+declared", "1.2.3+locked"},
+		{"=1.2.3-beta.1+declared", "1.2.3-beta.1+locked"},
+	} {
+		m := manifest{Dependencies: map[string]any{"renamed": map[string]any{"package": "core", "version": test.requirement}}}
+		got := cargoRootConditions(m, lockedPackage{Name: "core", Version: test.locked})
+		if !reflect.DeepEqual(got, []string{""}) {
+			t.Fatalf("%s with %s: %v", test.requirement, test.locked, got)
+		}
+	}
+}
+
 func TestCollectLiteralWorkspaceMemberDeclarations(t *testing.T) {
 	dir := t.TempDir()
 	write := func(path, content string) {
