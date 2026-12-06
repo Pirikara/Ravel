@@ -205,7 +205,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				base := strings.SplitN(normalized, "(", 2)[0]
 				snap := snapshot{Dependencies: pkg.Dependencies, OptionalDependencies: pkg.OptionalDependencies}
-				byKey[normalized] = addPackage(&doc, file, lockEvidence, documentIndex, key, base, pkg, snap)
+				byKey[normalized] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, base, pkg, snap)
 			}
 		} else {
 			for key, snap := range lock.Snapshots {
@@ -215,7 +215,7 @@ func Collect(file, project string) (model.Document, error) {
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "snapshot without package metadata"})
 					continue
 				}
-				occ := addPackage(&doc, file, lockEvidence, documentIndex, key, base, pkg, snap)
+				occ := addPackage(&doc, file, lockEvidence, documentIndex, "snapshots", key, base, pkg, snap)
 				byKey[key] = occ
 			}
 			for key, pkg := range lock.Packages {
@@ -227,7 +227,7 @@ func Collect(file, project string) (model.Document, error) {
 					}
 				}
 				if !found {
-					byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, key, key, pkg, snapshot{})
+					byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unreachable_graph", Name: "package without snapshot"})
 				}
 			}
@@ -293,10 +293,13 @@ func Collect(file, project string) (model.Document, error) {
 			if documentIndex < len(documents)-1 {
 				condition = join(condition, "boot")
 			}
-			for _, group := range []map[string]imported{importer.Dependencies, importer.DevDependencies, importer.ConfigDependencies, importer.PackageManagerDependencies} {
-				for name, item := range group {
+			for _, group := range []struct {
+				deps      map[string]imported
+				condition string
+			}{{importer.Dependencies, ""}, {importer.DevDependencies, "group=dev"}, {importer.ConfigDependencies, ""}, {importer.PackageManagerDependencies, ""}} {
+				for name, item := range group.deps {
 					if to := resolve(name, item.Version); to.ref != "" {
-						appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition))
+						appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition, group.condition))
 					}
 				}
 			}
@@ -314,7 +317,7 @@ func Collect(file, project string) (model.Document, error) {
 	return doc, nil
 }
 
-func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSource, documentIndex int, key, base string, pkg packageEntry, snap snapshot) occurrence {
+func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSource, documentIndex int, field, key, base string, pkg packageEntry, snap snapshot) occurrence {
 	identity, ok := identifyPackage(base, pkg)
 	if !ok {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "invalid package key"})
@@ -322,7 +325,13 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 	}
 	name, version := identity.name, identity.version
 	ref := "pnpm:" + common.ID(fmt.Sprintf("%d|%s", documentIndex, key))
-	ev := lockEvidence.At(fmt.Sprintf("/documents/%d/packages/%s", documentIndex, key))
+	ev := lockEvidence.At(fmt.Sprintf("/documents/%d/%s/%s", documentIndex, field, strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")))
+	metadataKey := key
+	if field == "snapshots" {
+		metadataKey = base
+	}
+	metadataPointer := fmt.Sprintf("/documents/%d/packages/%s", documentIndex, strings.ReplaceAll(strings.ReplaceAll(metadataKey, "~", "~0"), "/", "~1"))
+	metadataEvidence := lockEvidence.At(metadataPointer)
 	platform := strings.Join(append(append(append([]string{}, pkg.OS...), pkg.CPU...), pkg.Libc...), "/")
 	component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Platform: platform, Hashes: common.Integrity(pkg.Resolution.Integrity), Evidence: []model.Evidence{ev}}
 	if identity.directory {
@@ -331,9 +340,9 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "local_package_identity_unresolved", Name: name})
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "version_unresolved", Name: name})
 		}
-		doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: identity.localPath, Status: "declared", Evidence: ev})
+		doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: identity.localPath, Status: "declared", Evidence: metadataEvidence})
 	} else if identity.localPath != "" {
-		doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: identity.localPath, Status: "declared", Evidence: ev})
+		doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: identity.localPath, Status: "declared", Evidence: metadataEvidence})
 	} else if common.DefaultNpmRegistry(identity.tarball) {
 		component.PURL = common.NpmPURL(name, version)
 	} else if identity.tarball == "" && (identity.registryHost == "" || strings.EqualFold(identity.registryHost, "registry.npmjs.org")) {
@@ -345,7 +354,7 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 	}
 	doc.Components = append(doc.Components, component)
 	if identity.registryHost != "" {
-		origin := model.Origin{Occurrence: ref, Kind: "registry_identity", Target: identity.registryHost, Status: "declared", Evidence: ev}
+		origin := model.Origin{Occurrence: ref, Kind: "registry_identity", Target: identity.registryHost, Status: "declared", Evidence: metadataEvidence}
 		if strings.EqualFold(identity.registryHost, "registry.npmjs.org") && identity.tarball == "" {
 			origin.SafeURL, origin.Status = "https://registry.npmjs.org", "inferred_from_registry_key"
 		} else if identity.tarball == "" {
@@ -366,7 +375,11 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 		if clean == "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsafe_or_invalid_source", Name: name})
 		} else {
-			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "download_url", SafeURL: clean, Status: "declared", Evidence: ev})
+			sourceEvidence := metadataEvidence
+			if pkg.Resolution.Tarball != "" {
+				sourceEvidence = lockEvidence.At(metadataPointer + "/resolution/tarball")
+			}
+			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "download_url", SafeURL: clean, Status: "declared", Evidence: sourceEvidence})
 		}
 	} else if identity.registryHost == "" {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: name})

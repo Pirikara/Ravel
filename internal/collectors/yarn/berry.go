@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -107,6 +109,20 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 			queue = append(queue, node)
 		}
 	}
+	manifests := map[string]classicManifest{}
+	for _, node := range nodes {
+		if !strings.HasPrefix(node.resolution, node.name+"@workspace:") {
+			continue
+		}
+		data, path, err := common.ReadLocalNodeManifest(file, strings.TrimPrefix(node.resolution, node.name+"@workspace:"))
+		var manifest classicManifest
+		if err == nil && json.Unmarshal(data, &manifest) == nil && manifest.Name == node.name {
+			manifests[node.ref] = manifest
+			if !slices.Contains(doc.Sources, path) {
+				doc.Sources = append(doc.Sources, path)
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for len(queue) > 0 {
 		node := queue[0]
@@ -124,7 +140,17 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: depName})
 				continue
 			}
-			target := descriptors[berryDescriptor(depName, rangeText)]
+			descriptor := berryDescriptor(depName, rangeText)
+			target := descriptors[descriptor]
+			// Relative patch descriptors are bound to the requesting package by Yarn.
+			// Only accept the literal bound key present in this lockfile.
+			if target.ref == "" && strings.HasPrefix(rangeText, "patch:") && !strings.Contains(rangeText, "locator=") {
+				separator := "::"
+				if strings.Contains(rangeText, "::") {
+					separator = "&"
+				}
+				target = descriptors[descriptor+separator+"locator="+url.QueryEscape(node.resolution)]
+			}
 			if target.ref == "" {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: depName})
 				continue
@@ -138,8 +164,30 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 			if node.root {
 				kind = "direct"
 			}
-			ev := lockEvidence.At("/entries/" + common.ID(node.key) + "/dependencies/" + common.ID(depName))
-			doc.Edges = append(doc.Edges, model.Edge{From: node.ref, To: target.ref, Kind: kind, Condition: condition, Evidence: ev})
+			conditions := []string{condition}
+			if manifest, ok := manifests[node.ref]; ok {
+				// Lockfiles merge these groups. Restore only declarations whose
+				// descriptor matches the locked dependency, preserving overlaps.
+				conditions = nil
+				for _, group := range []struct {
+					deps      map[string]string
+					condition string
+				}{
+					{manifest.Dependencies, ""}, {manifest.DevDependencies, "group=dev"}, {manifest.OptionalDependencies, "optional"},
+				} {
+					if requested, exists := group.deps[depName]; exists && berryDescriptor(depName, requested) == descriptor {
+						conditions = append(conditions, group.condition)
+					}
+				}
+				if len(conditions) == 0 {
+					conditions = []string{"manifest_dependency_unmatched"}
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_dependency_unmatched", Name: depName})
+				}
+			}
+			ev := lockEvidence.At(berryRecordPointer(node.key) + "/dependencies/" + berryPointer(depName))
+			for _, scope := range conditions {
+				doc.Edges = append(doc.Edges, model.Edge{From: node.ref, To: target.ref, Kind: kind, Condition: scope, Evidence: ev})
+			}
 			queue = append(queue, target)
 		}
 	}
@@ -148,7 +196,7 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 }
 
 func emitBerryComponent(doc *model.Document, file string, lockEvidence common.EvidenceSource, node berryNode) {
-	ev := lockEvidence.At("/entries/" + common.ID(node.key))
+	ev := lockEvidence.At(berryRecordPointer(node.key))
 	ev.Line = node.line
 	local := strings.Contains(node.resolution, "@workspace:") || node.entry.LinkType == "soft"
 	component := model.Component{ID: node.ref, Kind: "package", Name: node.name, Version: node.entry.Version, Evidence: []model.Evidence{ev}}
@@ -222,7 +270,9 @@ func loadBerryWorkspaceVersion(doc *model.Document, lockfile string, node berryN
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "workspace_version_unresolved", Name: node.name})
 		return
 	}
-	doc.Sources = append(doc.Sources, realManifest)
+	if !slices.Contains(doc.Sources, realManifest) {
+		doc.Sources = append(doc.Sources, realManifest)
+	}
 	var manifest struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
@@ -275,4 +325,29 @@ func berryDescriptor(name, rangeText string) string {
 		return name + "@" + rangeText
 	}
 	return name + "@npm:" + rangeText
+}
+
+func berryPointer(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "~", "~0"), "/", "~1")
+}
+
+var berryLocatorURL = regexp.MustCompile(`(?:https?|ssh|git)://[^\s,]+`)
+
+// Keep addressable record keys only when doing so preserves URL redaction.
+// Unsafe/credential-bearing locators retain a digest and source line instead.
+func berryRecordPointer(key string) string {
+	decoded := key
+	for i := 0; i < 4; i++ {
+		for _, raw := range berryLocatorURL.FindAllString(decoded, -1) {
+			if safeurl.Clean(raw) != raw {
+				return "/entries/" + common.ID(key)
+			}
+		}
+		next, err := url.QueryUnescape(decoded)
+		if err != nil || next == decoded {
+			break
+		}
+		decoded = next
+	}
+	return "/" + berryPointer(key)
 }

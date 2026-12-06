@@ -30,7 +30,7 @@ func TestYarnClassicWorkspaceClosure(t *testing.T) {
 	if len(expected) > 0 {
 		t.Fatal(expected)
 	}
-	edges := map[string]string{"root -> root-tool@1.0.0": "", "root -> local-core@2.1.0": "", "tool-app@1.0.0 -> shared@1.1.0": "", "client@1.0.0 -> local-core@1.2.0": "", "client@1.0.0 -> optional-lib@4.0.0": "optional", "client@1.0.0 -> client-lib@3.0.0": "", "standalone@2.0.0 -> independent@5.0.0": "", "local-core@1.2.0 -> shared@1.1.0": "", "client-lib@3.0.0 -> shared@1.1.0": ""}
+	edges := map[string]string{"root -> root-tool@1.0.0": "group=dev", "root -> local-core@2.1.0": "", "tool-app@1.0.0 -> shared@1.1.0": "", "client@1.0.0 -> local-core@1.2.0": "", "client@1.0.0 -> optional-lib@4.0.0": "optional", "client@1.0.0 -> client-lib@3.0.0": "", "standalone@2.0.0 -> independent@5.0.0": "group=dev", "local-core@1.2.0 -> shared@1.1.0": "", "client-lib@3.0.0 -> shared@1.1.0": ""}
 	for _, edge := range doc.Edges {
 		pair := ids[edge.From] + " -> " + ids[edge.To]
 		condition, ok := edges[pair]

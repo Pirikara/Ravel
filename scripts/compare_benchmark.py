@@ -39,7 +39,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
-UNSCORED = ['package_lifecycle', 'source_records', 'root_dependencies',
+UNSCORED = ['package_lifecycle', 'source_records', 'record_dependencies', 'root_dependencies',
             'purls', 'hashes', 'placements', 'runtime_activation']
 COORDINATE_UNSCORED = UNSCORED+['dependency_edges','declared_origins','recorded_origins','go_replacements']
 
@@ -90,6 +90,28 @@ def uv_project_roots(case):
             if source.get('virtual') == '.' or source.get('editable') == '.':
                 name, version = corpus.normalize(package['name'], package.get('version'), 'pypi')
                 roots.add((relative, name, version))
+    return roots
+
+
+def node_project_roots(case):
+    """Hash-verified manifests corroborate project children of a Yarn result scope."""
+    target=case.get('descriptor',{}).get('target',{})
+    if not case.get('home') or target.get('layout')!='project':return set()
+    locks=[];manifests=[]
+    for ref in target.get('files',[]):
+        path=Path(ref['path'])
+        if path.name not in {'package.json','yarn.lock'} or 'node_modules' in path.parts:continue
+        source=corpus.checked_file(case['home'],ref)
+        if path.name=='yarn.lock':locks.append(path)
+        else:
+            m=corpus.read_json(source)
+            if isinstance(m.get('name'),str) and isinstance(m.get('version'),str):manifests.append((path,m['name'],m['version']))
+    roots=set()
+    for manifest,name,version in manifests:
+        parents=[lock for lock in locks if manifest.is_relative_to(lock.parent)]
+        if parents:
+            lock=max(parents,key=lambda p:len(p.parts))
+            roots.add((lock.relative_to(target['directory']).as_posix(),name,version))
     return roots
 
 
@@ -259,6 +281,8 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
         if (item.get('foundBy') == 'javascript-package-cataloger' and any(
                 '/node_modules/' not in '/'+loc.get('path', '').lstrip('/') for loc in item.get('locations', []))):
             role = 'project'
+        if item.get('metadataType')=='javascript-yarn-lock-entry' and isinstance(meta.get('resolved'),str) and meta['resolved'].startswith(name+'@workspace:'):
+            role='project'
         if item.get('metadataType')=='dotnet-packages-lock-entry' and str(meta.get('type','')).lower()=='project':
             role='project'
         records.append(record(item.get('id'), family, name, version, role,
@@ -276,7 +300,7 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
     return compare_coordinates(records, pop, notes, project_roots)
 
 
-def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=()):
+def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=()):
     corpus.need(isinstance(doc, dict) and doc.get('bomFormat') == 'CycloneDX'
                 and doc.get('specVersion') == '1.7', 'unsupported Trivy CycloneDX schema')
     corpus.need(isinstance(doc.get('components', []), list), 'invalid CycloneDX components')
@@ -333,6 +357,16 @@ def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=()):
             if r['id'] in seen and r['role'] == 'package':
                 r['evidence'].setdefault('input_paths', []).append(scope['name'])
     classify_trivy_virtual_workspaces(records,graph,project_roots,virtual_workspaces,notes)
+    by_id={r['id']:r for r in records}
+    for scope in [r for r in records if r['role']=='scope' and any(
+            p.get('name')=='aquasecurity:trivy:Type' and p.get('value')=='yarn'
+            for p in r['evidence'].get('properties',[]))]:
+        for child in graph.get(scope['id'],[]):
+            r=by_id.get(child)
+            if r and r['ecosystem']=='npm' and (scope['name'].lstrip('/'),r['name'],r['version']) in node_roots:
+                r['role']='project'
+                r['evidence']['role_basis']='Yarn result-scope child and hash-verified project manifest'
+                notes.append('Yarn project classified from scope edge and hashed manifest: '+r['name'])
     project_ids = {child for r in records if r['role'] == 'scope'
                    and any(p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'pom', 'gomod'}
                            for p in r['evidence'].get('properties', []))
@@ -360,7 +394,7 @@ def adapt_ravel(doc, case, project_roots=()):
                 else 'runtime' if kind == 'runtime' else 'scope')
         if kind=='application' and not artifact and item.get('id') in project_ids:
             role='project'
-        if kind=='application' and any(e.get('collector') in {'nuget-lock','nuget-assets'} for e in item.get('evidence',[])):
+        if kind=='application' and any(e.get('collector') in {'nuget-lock','nuget-assets','yarn-workspace-manifest','yarn-berry'} for e in item.get('evidence',[])):
             role='project'
         if any(e.get('collector') == 'ruby-gemspec' for e in item.get('evidence', [])):
             role = 'project'
@@ -457,10 +491,11 @@ def adapt_output(tool, doc, case):
     project_roots = uv_project_roots(case) | cargo_project_roots(case)
     virtual_workspaces=cargo_virtual_workspace_paths(case)
     unknown_versions=maven_unknown_versions(case)
+    node_roots=node_project_roots(case)
     for pop in case['expected']['populations']:
         scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
         coordinates = (adapt_ravel(doc, scoped, project_roots) if tool == 'ravel' else
-                       adapt_syft(doc, pop, project_roots,unknown_versions) if tool == 'syft' else adapt_trivy(doc, pop, project_roots,virtual_workspaces))
+                       adapt_syft(doc, pop, project_roots,unknown_versions) if tool == 'syft' else adapt_trivy(doc, pop, project_roots,virtual_workspaces,node_roots))
         populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
                             'coordinates': coordinates,'relations':compare_relations(tool,doc,coordinates['records'],pop),
                             'origins':compare_origins(tool,doc,coordinates['records'],pop)})
@@ -776,9 +811,11 @@ def main():
         for i, cid in enumerate(wanted):
             try:
                 rows[i]['state'] = 'running'
-                write_reports(output, metadata, rows)
                 run_case(cases[cid], images, cache, output/cid, args.timeout_seconds,
-                         checkpoint=lambda: write_reports(output, metadata, rows), row=rows[i])
+                         # Persist the current case, including running/error states.
+                         # Rewriting every preceding result before and after each
+                         # tool made checkpoint I/O grow quadratically with scans.
+                         checkpoint=lambda: corpus.dump(output/cid/'case-results.json', rows[i]), row=rows[i])
             except (corpus.CorpusError, OSError, ValueError, subprocess.SubprocessError) as error:
                 rows[i].update(state='preparation_error', error=str(error))
             write_reports(output, metadata, rows)
