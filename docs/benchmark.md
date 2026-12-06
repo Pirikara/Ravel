@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`b9829a2695d32552f3d20b5445b19396a03e540e`: **127 authored metadata contracts
-and 7 observed container images**, with 144 separately scoped populations.
+`066d45f70441e7fdab95f1d05e0765fda1d648a7`: **299 authored metadata contracts
+and 7 observed container images**, with 316 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/b9829a2695d32552f3d20b5445b19396a03e540e/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/066d45f70441e7fdab95f1d05e0765fda1d648a7/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -31,6 +31,13 @@ remain outside dependency populations. Artifact populations separately cover
 JAR/WAR, Wheel, NuGet, DEB and RPM file identities; CocoaPods, Rebar,
 Cabal/Stack and isolated RPM SQLite records have dedicated contracts. JAR/WAR
 package inventory is scored without asserting a runtime dependency graph.
+
+The four bounded interaction models now contain all 204 complete assignments:
+48 npm, 36 uv, 72 Maven and 48 NuGet. The increment adds 172 previously absent
+assignments without changing existing inputs or expectations. This exhausts
+only the specified axes and values; it does not establish complete format
+coverage or supply independent random samples for accuracy confidence intervals.
+Other specification gaps and statistical sampling/holdout design remain separate.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -105,7 +112,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/b9829a2695d32552f3d20b5445b19396a03e540e/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/066d45f70441e7fdab95f1d05e0765fda1d648a7/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -186,8 +193,8 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 127 authored contracts** and their
-130 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **all 299 authored contracts** and their
+302 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
 comparison. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
