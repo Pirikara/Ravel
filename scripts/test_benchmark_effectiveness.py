@@ -11,6 +11,13 @@ import benchmark_faults as faults
 
 
 class EffectivenessTests(unittest.TestCase):
+    def test_configuration_memberships_keep_input_kind_and_names(self):
+        case = {'expected':{'populations':[{'ecosystem':'maven','lifecycle':'resolved-declaration',
+            'metrics':['configuration_memberships'],'packages':[],
+            'configuration_memberships':[{'input':'input/buildscript-gradle.lockfile','configurations':['classpath']}]}]}}
+        self.assertIn(('configuration','maven','buildscript-gradle.lockfile','classpath'),
+                      analysis.feature_tokens(case))
+
     def test_subset_keeps_exceptions_pairs_and_fault_witnesses(self):
         coverage = {'exception': {'format'}, 'cheap': {'pair-a', 'fault'},
                     'b': {'pair-b'}, 'costly': {'pair-a', 'fault'}, 'c': {'pair-a'}}

@@ -141,6 +141,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				locks, err = gemspecFiles(directory)
 			} else if manager == "github-actions" {
 				locks, err = workflowFiles(directory)
+			} else if manager == "gradle" {
+				locks, err = gradleLockFiles(directory)
 			} else {
 				var lock string
 				lock, _, err = selectLock(directory, true, manager)
@@ -654,6 +656,33 @@ func isWorkflowPath(path string) bool {
 	name := filepath.Base(path)
 	parent := filepath.Dir(path)
 	return (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")) && filepath.Base(parent) == "workflows" && filepath.Base(filepath.Dir(parent)) == ".github"
+}
+
+// Project and buildscript locks describe separate configuration inventories.
+// selectLock chooses one input for a single scan; --all must retain both.
+func gradleLockFiles(directory string) ([]string, error) {
+	var locks []string
+	for _, name := range []string{"gradle.lockfile", "buildscript-gradle.lockfile"} {
+		path := filepath.Join(directory, name)
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() {
+			locks = append(locks, path)
+		}
+	}
+	if len(locks) == 0 {
+		lock, _, err := selectLock(directory, true, "gradle")
+		if err != nil {
+			return nil, err
+		}
+		locks = append(locks, lock)
+	}
+	return locks, nil
 }
 
 func workflowFiles(directory string) ([]string, error) {

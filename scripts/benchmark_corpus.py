@@ -16,10 +16,11 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = 'e288cb49b625ed5bc3c9cf53d2de56e6d7df8fbd'
+CORPUS_COMMIT = '3644de96a43a950fa41297b4e3256541d44b7eec'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
-           'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements'}
+           'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
+           'configuration_memberships'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
             'rpm', 'cocoapods', 'hackage'}
@@ -210,6 +211,28 @@ def load_corpus(root):
                     need(replacement.get('package') in ids, 'dangling Go replacement')
                     replacement_key(replacement)
             need('coordinate_precision' not in pop.get('metrics', []) or pop.get('closed_world') is True, 'precision on open population')
+            if 'configuration_memberships' in pop['metrics']:
+                memberships = pop.get('configuration_memberships')
+                need(pop['ecosystem'] == 'maven' and pop['lifecycle'] == 'resolved-declaration'
+                     and pop['closed_world'] and isinstance(memberships, list) and 0 < len(memberships) <= 64,
+                     'undefined configuration memberships')
+                inputs = {r['path'] for r in case['target'].get('files', [])}
+                seen_memberships = set()
+                for member in memberships:
+                    need(isinstance(member, dict) and set(member) == {'package','input','configurations'},
+                         'invalid configuration membership fields')
+                    need(member['package'] in ids and member['input'] in inputs
+                         and member['input'] in pop['evidence']
+                         and Path(member['input']).name in {'gradle.lockfile','buildscript-gradle.lockfile'},
+                         'unregistered configuration membership')
+                    names = member['configurations']
+                    need(isinstance(names, list) and 0 < len(names) <= 32
+                         and all(isinstance(n,str) and n and not re.search(r'[\s,=]',n) for n in names)
+                         and len(names) == len(set(names)), 'invalid configuration names')
+                    key = member['package'], member['input']
+                    need(key not in seen_memberships, 'duplicate configuration membership')
+                    seen_memberships.add(key)
+                need({m['package'] for m in memberships} == ids, 'configuration memberships omit packages')
             if 'source_records' in pop['metrics']:
                 need(pop['closed_world'] and pop.get('source_records'), 'source records require a closed explicit set')
                 seen_records = set()
@@ -354,6 +377,33 @@ def source_selector(ev, case):
     value=ev.get('inputPath','').split('!/',1)[-1].lstrip('/')
     if value.startswith('input/'):value=value[len('input/'):]
     return case['descriptor']['target']['directory']+'/'+value,pointer
+
+
+def configuration_memberships_metric(selected, pop, case):
+    """Gradle lock memberships per input, without interpreting them as graph edges."""
+    gold = {p['id']: normalize(p['name'], p['version'], pop['ecosystem']) for p in pop['packages']}
+    want = {(gold[m['package']], m['input'], name)
+            for m in pop['configuration_memberships'] for name in m['configurations']}
+    got, unknown = set(), []
+    for component in selected:
+        context = component.get('context', '')
+        paths = {ev.get('inputPath', '').split('!/', 1)[-1].lstrip('/')
+                 for ev in component.get('evidence', []) if ev.get('collector') == 'gradle-lock'}
+        names = context.removeprefix('configurations=').split(',') if isinstance(context,str) else []
+        if (not isinstance(context,str) or not context.startswith('configurations=') or not paths
+                or not names or any(not n or re.search(r'[\s,=]',n) for n in names)
+                or len(names) != len(set(names))):
+            unknown.append(component['id'])
+            continue
+        for path in paths:
+            if path.startswith('input/'):
+                path = path[len('input/'):]
+            source = case['descriptor']['target']['directory']+'/'+path
+            for name in names:
+                got.add((coordinate(component,pop['ecosystem']),source,name))
+    result = {'expected':len(want),'matched':len(want & got),'missing':sorted_values(want-got),
+              'extra':sorted_values(got-want),'unclassified_memberships':sorted(unknown)}
+    return result, want == got and not unknown
 
 
 def record_dependencies_metric(doc, selected, pop, case):
@@ -589,6 +639,9 @@ def score_document(doc, case):
         if 'source_records' in pop['metrics']:
             metrics['source_records'], source_passed = source_records_metric(doc, selected, pop, case)
             passed &= source_passed
+        if 'configuration_memberships' in pop['metrics']:
+            metrics['configuration_memberships'], memberships_passed = configuration_memberships_metric(selected,pop,case)
+            passed &= memberships_passed
         if 'record_dependencies' in pop['metrics']:
             metrics['record_dependencies'], record_passed = record_dependencies_metric(doc,selected,pop,case)
             passed &= record_passed

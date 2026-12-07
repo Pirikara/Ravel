@@ -40,13 +40,15 @@ type poetryPackage struct {
 }
 
 type poetryManifest struct {
+	Groups  map[string][]any `toml:"dependency-groups"`
 	Project struct {
 		Dependencies         []string            `toml:"dependencies"`
 		OptionalDependencies map[string][]string `toml:"optional-dependencies"`
 	} `toml:"project"`
 	Tool struct {
 		Poetry struct {
-			Dependencies map[string]any `toml:"dependencies"`
+			Dependencies map[string]any      `toml:"dependencies"`
+			Extras       map[string][]string `toml:"extras"`
 			Group        map[string]struct {
 				Dependencies map[string]any `toml:"dependencies"`
 			} `toml:"group"`
@@ -171,25 +173,28 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			return model.Document{}, fmt.Errorf("invalid pyproject.toml: %w", err)
 		}
 		type rootDependency struct {
-			name, condition string
-			spec            any
+			name, condition, pointer string
+			spec                     any
 		}
 		roots := []rootDependency{}
 		seenRoots := map[string]int{}
-		addRoot := func(name, condition string, spec any) {
+		addRoot := func(name, condition string, spec any) int {
 			key := normalized(name) + "|" + condition + "|" + poetryVersionText(spec)
 			if index, exists := seenRoots[key]; exists {
 				// Equivalent PyPI spellings can occur in the same group.
 				// Select their evidence consistently across map iterations.
 				if name < roots[index].name {
 					roots[index].name = name
+					roots[index].pointer = "/dependencies/" + name
 				}
-				return
+				return index
 			}
-			seenRoots[key] = len(roots)
-			roots = append(roots, rootDependency{name: name, condition: condition, spec: spec})
+			index := len(roots)
+			seenRoots[key] = index
+			roots = append(roots, rootDependency{name: name, condition: condition, pointer: "/dependencies/" + name, spec: spec})
+			return index
 		}
-		addRequirement := func(req, scope string) {
+		addRequirement := func(req, scope, pointer string) {
 			match := requirementName.FindStringSubmatch(req)
 			if len(match) != 2 {
 				return
@@ -202,14 +207,31 @@ func CollectPoetry(file, project string) (model.Document, error) {
 					spec = "==" + parsed.exactVersion
 				}
 			}
-			addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec)
+			index := addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec)
+			if pointer != "" {
+				roots[index].pointer = pointer
+			}
 		}
 		for _, req := range manifest.Project.Dependencies {
-			addRequirement(req, "")
+			addRequirement(req, "", "")
 		}
 		for extra, requirements := range manifest.Project.OptionalDependencies {
 			for _, req := range requirements {
-				addRequirement(req, "extra="+extra)
+				addRequirement(req, "extra="+extra, "")
+			}
+		}
+		visitProjectGroups(manifest.Groups, func(requirement, pointer, condition string) {
+			addRequirement(requirement, condition, pointer)
+		}, func(code, name string) {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{
+				Code: code, Name: name, Scope: filepath.Join(filepath.Dir(file), "pyproject.toml"),
+			})
+		})
+		extrasByDependency := map[string][]string{}
+		for _, extra := range sortedProjectKeys(manifest.Tool.Poetry.Extras) {
+			for _, name := range manifest.Tool.Poetry.Extras[extra] {
+				key := normalized(name)
+				extrasByDependency[key] = append(extrasByDependency[key], normalized(extra))
 			}
 		}
 		for name, spec := range manifest.Tool.Poetry.Dependencies {
@@ -217,6 +239,14 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				continue
 			}
 			for _, variant := range poetryVariants(spec) {
+				fields, _ := variant.(map[string]any)
+				optional, _ := fields["optional"].(bool)
+				if extras := extrasByDependency[normalized(name)]; optional && len(extras) > 0 {
+					for _, extra := range extras {
+						addRoot(name, strings.Join(nonempty("extra="+extra, poetryDependencyCondition(variant)), " && "), variant)
+					}
+					continue
+				}
 				addRoot(name, poetryDependencyCondition(variant), variant)
 			}
 		}
@@ -254,7 +284,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			if condition != "" {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: root.name})
 			}
-			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: to.ref, Kind: "direct", Condition: condition, Evidence: common.Evidence(filepath.Join(filepath.Dir(file), "pyproject.toml"), "poetry-manifest", "/dependencies/"+root.name, manifestData)})
+			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: to.ref, Kind: "direct", Condition: condition, Evidence: common.Evidence(filepath.Join(filepath.Dir(file), "pyproject.toml"), "poetry-manifest", root.pointer, manifestData)})
 		}
 		// Poetry's content-hash is not checked here; a changed manifest can give
 		// incorrect root edges even when package-to-package edges are intact.
