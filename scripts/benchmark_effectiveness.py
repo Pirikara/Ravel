@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Evaluate a fixed corpus and observed results; never rank universal tool accuracy."""
+import argparse
+from collections import Counter, defaultdict
+import fnmatch
+import hashlib
+import itertools
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+import zipfile
+
+import benchmark_corpus as corpus
+import benchmark_faults as faults
+import compare_benchmark as comparison
+
+TOOLS = ('ravel', 'syft', 'trivy')
+FIELDS = ('coordinate_state', 'matched', 'expected', 'emitted', 'missing', 'extra')
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+
+
+def fingerprint(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+class Results:
+    """Read selected JSON/log files without extracting or executing artifact content."""
+    def __init__(self, path):
+        self.path = path
+        self.zip = zipfile.ZipFile(path) if path.is_file() else None
+        self.prefix = ''
+        if self.zip:
+            names = self.zip.namelist()
+            corpus.need(len(names) == len(set(names)) and len(names) <= 10000, 'duplicate/oversized artifact inventory')
+            matches = [prefix for prefix in ['', 'comparison-results/'] if prefix+'results.json' in names]
+            corpus.need(len(matches) == 1, 'ambiguous comparison result location')
+            self.prefix = matches[0]
+
+    def bytes(self, name):
+        if self.zip:
+            entry = self.zip.getinfo(self.prefix+name)
+            corpus.need(entry.file_size <= corpus.MAX_JSON, 'oversized artifact member')
+            return self.zip.read(entry)
+        path = corpus.safe_path(self.path, name)
+        corpus.need(path.stat().st_size <= corpus.MAX_JSON, 'oversized result file')
+        return path.read_bytes()
+
+    def json(self, name):
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                corpus.need(key not in result, 'duplicate result JSON key')
+                result[key] = value
+            return result
+        return json.loads(self.bytes(name), object_pairs_hook=unique)
+
+    def close(self):
+        if self.zip:
+            self.zip.close()
+
+
+def format_stratum(case):
+    """Input-derived strata, deliberately separate from the corpus's family count."""
+    formats = set()
+    names = {Path(r['path']).name for r in case['descriptor']['target']['files']}
+    fixed = {'Cargo.lock': 'cargo-lock', 'Gemfile.lock': 'bundler', 'benchmark.gemspec': 'gemspec',
+             'Pipfile.lock': 'pipenv', 'Podfile.lock': 'cocoapods', 'bun.lock': 'bun',
+             'cabal.project.freeze': 'cabal', 'composer.lock': 'composer-lock',
+             'gradle.lockfile': 'gradle-lock', 'installed.json': 'composer-installed',
+             'mix.lock': 'mix', 'packages.config': 'nuget-packages-config',
+             'packages.lock.json': 'nuget-lock', 'project.assets.json': 'nuget-assets',
+             'pdm.lock': 'pdm', 'poetry.lock': 'poetry', 'pubspec.lock': 'pub',
+             'rebar.lock': 'rebar', 'renv.lock': 'renv', 'rpmdb.sqlite': 'rpm-sqlite',
+             'stack.yaml.lock': 'stack', 'uv.lock': 'uv', 'npm-shrinkwrap.json': 'npm-shrinkwrap',
+             'go.mod': 'go-mod', 'modules.txt': 'go-vendor', 'pom.xml': 'maven-pom',
+             'METADATA': 'python-dist-info', 'status': 'dpkg-status'}
+    for ref in case['descriptor']['target']['files']:
+        path = Path(ref['path'])
+        name = path.name
+        if name in fixed:
+            formats.add(fixed[name])
+        elif name == 'yarn.lock':
+            raw = corpus.checked_file(case['home'], ref).read_bytes()
+            formats.add('yarn-berry' if re.search(rb'(?m)^__metadata:', raw) else 'yarn-classic')
+        elif name == 'pnpm-lock.yaml':
+            raw = corpus.checked_file(case['home'], ref).read_text()
+            version = re.search(r'(?m)^lockfileVersion:\s*[\'"]?([0-9]+)', raw)
+            formats.add('pnpm-v'+version[1] if version else 'pnpm-unknown')
+        elif name in {'package-lock.json', 'conan.lock', 'Package.resolved', 'deno.lock'}:
+            data = corpus.read_json(corpus.checked_file(case['home'], ref))
+            key = 'lockfileVersion' if name == 'package-lock.json' else 'version'
+            formats.add({'package-lock.json': 'npm-v', 'conan.lock': 'conan-v',
+                         'Package.resolved': 'swift-v', 'deno.lock': 'deno-v'}[name]+str(data.get(key, 'unknown')))
+        elif name == 'Manifest.toml':
+            raw = corpus.checked_file(case['home'], ref).read_text()
+            formats.add('julia-v2' if re.search(r'(?m)^manifest_format\s*=', raw) else 'julia-v1')
+        elif name == 'installed':
+            raw = corpus.checked_file(case['home'], ref).read_bytes()
+            formats.add('apk-adb' if raw.startswith(b'ADB') else 'apk-installed')
+        elif path.suffix in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm'}:
+            formats.add(path.suffix[1:]+'-artifact')
+        elif path.suffix == '.egg-info':
+            formats.add('python-egg-info')
+        elif 'conda-meta' in path.parts and path.suffix == '.json':
+            formats.add('conda-installed')
+        elif 'requirements' in name and path.suffix == '.txt':
+            formats.add('requirements')
+    if 'pyproject.toml' in names and not names & {'uv.lock', 'poetry.lock', 'pdm.lock'}:
+        formats.add('pyproject')
+    if 'package.json' in names and not formats:
+        formats.add('node-package-json')
+    return '+'.join(sorted(formats)) or 'unclassified-input'
+
+
+def interaction_rows(root, cases):
+    model = corpus.read_json(root/'interaction-models.json')
+    corpus.need(model.get('coverage') == 'full-factorial', 'unsupported interaction model')
+    rows, pairs = {}, set()
+    for name, spec in model['models'].items():
+        axes = spec['axes']
+        corpus.need(isinstance(axes, dict) and 2 <= len(axes) <= 8 and all(
+            isinstance(v, list) and 2 <= len(v) <= 8 and all(isinstance(x, str) for x in v)
+            and len(v) == len(set(v)) for v in axes.values()), 'invalid axes')
+        corpus.need(math.prod(len(v) for v in axes.values()) <= len(cases), 'oversized factorial model')
+        assignments = set()
+        for cid, case in cases.items():
+            if not fnmatch.fnmatchcase(cid, spec['case_glob']):
+                continue
+            corpus.need(cid not in rows, 'case belongs to multiple interaction models')
+            ref = case['evidence'].get('evidence/conditions.json')
+            corpus.need(ref, 'missing hashed factor assignment')
+            values = corpus.read_json(corpus.checked_file(case['home'], ref))
+            corpus.need(set(values) == set(axes) and all(values[k] in axes[k] for k in axes), 'invalid assignment')
+            assignment = tuple(values[k] for k in axes)
+            corpus.need(assignment not in assignments, 'duplicate assignment')
+            assignments.add(assignment)
+            tokens = {('pair', name, a, values[a], b, values[b]) for a, b in itertools.combinations(axes, 2)}
+            rows[cid] = {'model': name, 'values': values, 'tokens': tokens}
+            pairs.update(tokens)
+        corpus.need(assignments == set(itertools.product(*axes.values())), 'incomplete factorial input')
+    return rows, pairs
+
+
+def outcome(populations):
+    """A measured symptom vector is not an independent defect/root-cause ID."""
+    vector = []
+    for pop in populations:
+        entries = [('coordinates', pop['coordinates']['coordinate_state'], pop['coordinates'])]
+        entries += [(key, detail['state'], detail) for group in ['relations', 'origins']
+                    for key, detail in sorted(pop.get(group, {}).items())]
+        vector.append([pop['ecosystem'], pop['lifecycle'], [[name, state,
+            len(detail.get('missing', [])), len(detail.get('extra', [])),
+            bool(detail.get('unresolved_edges') or detail.get('unresolved_sources'))]
+            for name, state, detail in entries]])
+    return vector
+
+
+def feature_tokens(case):
+    tokens = set()
+    for pop in case['expected']['populations']:
+        family = pop['ecosystem']
+        for metric in pop['metrics']:
+            tokens.add(('feature', family, pop['lifecycle'], metric))
+        for metric, field in [('dependency_edges', 'dependencies'), ('root_dependencies', 'root_dependencies'),
+                              ('go_replacements', 'replacements'), ('record_dependencies', 'record_dependencies')]:
+            if metric in pop['metrics']:
+                tokens.add(('polarity', family, metric, 'nonempty' if pop[field] else 'empty'))
+        for metric in ['declared_origins', 'recorded_origins']:
+            if metric in pop['metrics']:
+                for p in pop['packages']:
+                    tokens.add(('polarity', family, metric, 'nonempty' if p[metric] else 'empty'))
+        for edge in pop.get('root_dependencies', []):
+            tokens.add(('root-scope', family, edge['scope'], edge['name']))
+        if any(p['version'] is None for p in pop['packages']):
+            tokens.add(('inventory', family, 'unknown-version'))
+        if len({p['name'] for p in pop['packages']}) < len(pop['packages']):
+            tokens.add(('inventory', family, 'multiple-versions'))
+        if len({r['package'] for r in pop.get('source_records', [])}) < len(pop.get('source_records', [])):
+            tokens.add(('records', family, 'equal-coordinate-records'))
+    return tokens
+
+
+def greedy_subset(coverage, mandatory, costs):
+    """A reproducible heuristic, not an optimal/minimum or future-fault guarantee."""
+    required = set().union(*coverage.values())
+    selected = set(mandatory)
+    covered = set().union(*(coverage[c] for c in selected)) if selected else set()
+    while covered != required:
+        candidates = set(coverage)-selected
+        winner = min(candidates, key=lambda c: (-len(coverage[c]-covered), costs[c], c))
+        corpus.need(coverage[winner]-covered, 'uncoverable subset constraint')
+        selected.add(winner)
+        covered.update(coverage[winner])
+    for candidate in sorted(selected-set(mandatory), key=lambda c: (-costs[c], c)):
+        rest = selected-{candidate}
+        if set().union(*(coverage[c] for c in rest)) == required:
+            selected.remove(candidate)
+    return selected, required
+
+
+def source_fault_evidence(path, cases, catalog_sha256):
+    if path is None:
+        return {'state': 'not_run', 'faults': []}
+    data = corpus.read_json(path/'results.json')
+    corpus.need(data.get('state') == 'completed' and data.get('corpus_commit') == corpus.CORPUS_COMMIT,
+                'source fault run is incomplete or uses another corpus')
+    corpus.need(data.get('catalog_sha256') == catalog_sha256, 'source fault catalog mismatch')
+    if 'consumer_sha256' in data:
+        corpus.need(data['consumer_sha256'] == corpus.digest(Path(corpus.__file__)), 'source fault scorer revision differs')
+    corpus.need(re.fullmatch('[0-9a-f]{40}', data.get('source_commit', '')), 'invalid source revision')
+    corpus.need(len(data['faults']) == len(faults.FAULTS) and
+                {f['id'] for f in data['faults']} == set(faults.FAULTS), 'unexpected source seeds')
+    baseline = {row['id']: row for row in data['baseline']}
+    expected = {cid for cid, c in cases.items() if any(faults.eligible(c, f) for f in faults.FAULTS.values())}
+    corpus.need(set(baseline) == expected and all(r['status'] == 'passed' for r in baseline.values()), 'invalid baseline coverage')
+    for phase, rows in [('baseline', data['baseline']), *[(f['id'], f['cases']) for f in data['faults']]]:
+        corpus.need(len(rows) == len({r['id'] for r in rows}), 'duplicate source fault row')
+        if phase != 'baseline':
+            spec = faults.FAULTS[phase]
+            corpus.need({r['id'] for r in rows} == {cid for cid, c in cases.items() if faults.eligible(c, spec)}, 'incomplete source fault scope')
+        for row in rows:
+            home = path/phase/row['id']
+            corpus.need(corpus.digest(home/'ravel.json') == row['stdout_sha256'] and
+                        corpus.digest(home/'scan.log') == row['stderr_sha256'], 'source fault output hash mismatch')
+            doc = corpus.read_json(home/'ravel.json')
+            version = (doc.get('metadata') or {}).get('tool', {}).get('version')
+            corpus.need(version == 'effectiveness-'+data['source_commit']+'-'+phase, 'source fault version mismatch')
+            pops = corpus.score_document(doc, cases[row['id']])
+            state = 'passed' if all(p['status'] == 'passed' for p in pops) else 'mismatch'
+            corpus.need(row['status'] == state and all(p['status'] in {'passed', 'mismatch'} for p in pops), 'source fault score mismatch')
+            corpus.need(row['failed_metrics'] == faults.failed_metrics({'populations': pops}), 'source fault metric attribution mismatch')
+    for fault in data['faults']:
+        corpus.need(all(fault[k] == v for k, v in faults.FAULTS[fault['id']].items()), 'source seed definition mismatch')
+        original = subprocess.check_output(['git', 'show', data['source_commit']+':'+fault['file']],
+                                           cwd=Path(__file__).resolve().parents[1], text=True, timeout=30)
+        changed = faults.apply_fault(original, fault)
+        corpus.need(hashlib.sha256(original.encode()).hexdigest() == fault['source_before_sha256'] and
+                    hashlib.sha256(changed.encode()).hexdigest() == fault['source_after_sha256'], 'source patch hash mismatch')
+        corpus.need(set(fault['killed_by']) == {r['id'] for r in fault['cases'] if r['status'] == 'mismatch'}, 'source fault kill set mismatch')
+        corpus.need(fault['state'] == ('detected' if fault['killed_by'] else 'survived'), 'source fault state mismatch')
+    return data
+
+
+def evaluate(root, reader, fault_path=None):
+    all_cases = corpus.load_corpus(root)
+    cases = {c['descriptor']['id']: c for c in all_cases
+             if c['descriptor']['category'] == 'authored-contract'}
+    result = reader.json('results.json')
+    metadata = result['metadata']
+    corpus.need(re.fullmatch('[0-9a-f]{40}', metadata.get('ravel_commit', '')), 'invalid measured source revision')
+    corpus.need(metadata['corpus_commit'] == corpus.CORPUS_COMMIT and
+                metadata['catalog_sha256'] == corpus.digest(root/'catalog.json'), 'corpus pin mismatch')
+    rows = result['cases']
+    corpus.need(len(rows) == len(cases) and {r['id'] for r in rows} == set(cases), 'analysis requires the complete authored suite')
+    by_id = {r['id']: r for r in rows}
+    rows = [by_id[cid] for cid in cases]
+    for field, filename in [('adapter_sha256', 'compare_benchmark.py'), ('origin_adapter_sha256', 'benchmark_origins.py'),
+                            ('corpus_consumer_sha256', 'benchmark_corpus.py')]:
+        corpus.need(metadata[field] == corpus.digest(Path(__file__).with_name(filename)), 'adapter revision differs from measured results')
+    for tool, reference in [('syft', comparison.SYFT_IMAGE), ('trivy', comparison.TRIVY_IMAGE)]:
+        corpus.need(metadata['tools'][tool]['reference'] == reference, 'producer reference changed')
+    source = source_fault_evidence(fault_path, cases, metadata['catalog_sha256'])
+    model_rows, pair_universe = interaction_rows(root, cases)
+    coverage, costs, summaries = {}, {}, []
+    signatures, expectations, identical_inputs = defaultdict(list), defaultdict(list), defaultdict(list)
+    stats = {'format': defaultdict(lambda: defaultdict(Counter)), 'ecosystem': defaultdict(lambda: defaultdict(Counter)),
+             'metric': defaultdict(lambda: defaultdict(Counter))}
+    for row in rows:
+        cid = row['id']; case = cases[cid]
+        corpus.need(row['state'] == 'completed' and row['descriptor_sha256'] == case['descriptor_sha256'], 'incomplete or changed case')
+        stratum = format_stratum(case)
+        vectors = []
+        for tool in TOOLS:
+            measured = row['tools'][tool]
+            corpus.need(measured['execution_state'] == 'completed' and measured['scan']['exit'] == 0, 'uncompleted scan')
+            duration = measured['scan']['seconds']
+            corpus.need(type(duration) in {int, float} and math.isfinite(duration) and duration >= 0, 'invalid scan duration')
+            argv = measured['scan']['argv']
+            corpus.need('--read-only' in argv and metadata['tools'][tool]['image_id'] in argv, 'unverified execution image')
+            for flag, value in [('--memory', '1g'), ('--memory-swap', '1g'), ('--network', 'none'), ('--cpus', '2')]:
+                corpus.need(flag in argv and argv[argv.index(flag)+1] == value, 'inconsistent scanner resources')
+            for field, suffix in [('stdout_sha256', '.json'), ('stderr_sha256', '.log')]:
+                corpus.need(hashlib.sha256(reader.bytes(cid+'/'+tool+suffix)).hexdigest() == measured['scan'][field], 'raw scan hash mismatch')
+            doc = reader.json(cid+'/'+tool+'.json')
+            coordinates, populations = comparison.adapt_output(tool, doc, case)
+            coordinates, populations = json.loads(canonical([coordinates, populations]))
+            corpus.need(all(coordinates[k] == measured['coordinates'][k] for k in FIELDS), 'coordinate replay differs')
+            corpus.need(len(populations) == len(measured['populations']), 'population count differs')
+            for p, recorded in zip(populations, measured['populations']):
+                corpus.need(p['id'] == recorded['id'] and all(p.get(k) == recorded.get(k) for k in ['relations', 'origins']), 'metric replay differs')
+                observations = [('coordinates', p['coordinates']['coordinate_state'])]
+                observations += [(m, v['state']) for key in ['relations', 'origins'] for m, v in p.get(key, {}).items()]
+                for metric, state in observations:
+                    stats['format'][stratum][tool+'/'+metric][state] += 1
+                    stats['ecosystem'][p['ecosystem']][tool+'/'+metric][state] += 1
+                    stats['metric'][metric][tool][state] += 1
+            if tool == 'ravel':
+                version = (doc.get('metadata') or {}).get('tool', {}).get('version', '')
+                corpus.need(metadata['ravel_commit'] in version, 'measured Ravel version mismatch')
+                corpus.need(all(p['status'] == 'passed' for p in corpus.score_document(doc, case)), 'native baseline not fully passing')
+            vectors.append([tool, outcome(populations)])
+        signature = fingerprint(vectors)
+        tokens = feature_tokens(case) | {('observed-outcome', stratum, signature)}
+        if cid in model_rows:
+            tokens.update(model_rows[cid]['tokens'])
+        for fault in source['faults']:
+            if cid in fault['killed_by']:
+                tokens.add(('source-fault', fault['id']))
+        coverage[cid] = tokens
+        costs[cid] = sum(row['tools'][t]['scan']['seconds'] for t in TOOLS)
+        signatures[signature].append(cid)
+        expectations[case['descriptor']['expectations']['sha256']].append(cid)
+        identical_inputs[fingerprint(sorted((r['path'], r['sha256']) for r in case['descriptor']['target']['files']))].append(cid)
+        summaries.append({'id': cid, 'stratum': stratum, 'model': model_rows.get(cid, {}).get('model'),
+                          'observed_signature': signature, 'historical_scan_seconds': costs[cid]})
+    mandatory = set(cases)-set(model_rows)  # Keep all hand-authored exceptions lacking a bounded model.
+    selected, required = greedy_subset(coverage, mandatory, costs)
+    selected_pairs = {t for cid in selected for t in coverage[cid] if t[0] == 'pair'}
+    corpus.need(selected_pairs == pair_universe, 'lost pairwise coverage')
+    model_retention = {}
+    for model in sorted({r['model'] for r in model_rows.values()}):
+        complete = [r['values'] for r in model_rows.values() if r['model'] == model]
+        retained = [r['values'] for cid, r in model_rows.items() if r['model'] == model and cid in selected]
+        strengths = {}
+        for strength in range(2, len(complete[0])+1):
+            def tuples(rows):
+                return {(axes, tuple(row[k] for k in axes)) for row in rows
+                        for axes in itertools.combinations(complete[0], strength)}
+            strengths[str(strength)] = {'covered': len(tuples(retained)), 'full': len(tuples(complete))}
+        model_retention[model] = {'cases': len(retained), 'full_cases': len(complete), 'strengths': strengths}
+    curves = []
+    seen = set()
+    for i, row in enumerate(summaries, 1):
+        seen.update(coverage[row['id']])
+        curves.append({'cases': i, 'observed_outcomes': sum(t[0] == 'observed-outcome' for t in seen),
+                       'source_seeds_detected': sum(t[0] == 'source-fault' for t in seen),
+                       'factor_pairs': sum(t[0] == 'pair' for t in seen)})
+    macro = {}
+    macro['population_weighted'] = {t: stats['metric']['coordinates'][t]['exact']/sum(stats['metric']['coordinates'][t].values()) for t in TOOLS}
+    for dimension in ['format', 'ecosystem']:
+        macro[dimension] = {}
+        for tool in TOOLS:
+            buckets = [metrics[tool+'/coordinates'] for metrics in stats[dimension].values()]
+            macro[dimension][tool] = sum(c['exact']/sum(c.values()) for c in buckets)/len(buckets)
+    modes = {f['mode'] for f in source['faults']}
+    return {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT, 'comparison_metadata': metadata,
+            'catalog_sha256': metadata['catalog_sha256'], 'interaction_models_sha256': corpus.digest(root/'interaction-models.json'),
+            'authored_cases': len(cases), 'observed_images_excluded': len(all_cases)-len(cases), 'case_summaries': summaries,
+            'stratified': stats, 'coordinate_macro_by_population': macro,
+            'symptom_groups': [v for v in signatures.values()],
+            'identical_expected_files': [v for v in expectations.values() if len(v) > 1],
+            'identical_input_files': [v for v in identical_inputs.values() if len(v) > 1],
+            'source_mutation': {'state': source.get('state'), 'source_commit': source.get('source_commit'),
+                'runner_sha256': source.get('runner_sha256'),
+                'operators': len(source['faults']), 'mode_families': len(modes),
+                'detected': sum(bool(f['killed_by']) for f in source['faults']),
+                'coordinate_only_detected': sum(any(metric.startswith('coordinate_') for row in f['cases']
+                    for _, metric in row['failed_metrics']) for f in source['faults']),
+                'faults': [{k: f[k] for k in ['id', 'mode', 'state', 'killed_by']} for f in source['faults']]},
+            'fast_subset_proposal': {'case_ids': sorted(selected), 'mandatory_unmodelled_cases': sorted(mandatory),
+                'constraints': len(required), 'factor_pairs_preserved': len(pair_universe),
+                'model_retention': model_retention,
+                'historical_scan_seconds': sum(costs[c] for c in selected),
+                'full_historical_scan_seconds': sum(costs.values()),
+                'selection': 'greedy gain, historical scan-time tie break, reverse-delete; not optimal'},
+            'catalog_order_gain_curve': curves,
+            'limits': ['観測結果の署名は、独立した欠陥や原因の数ではない。',
+                       '2解析器・4ソースシードに限定した実験であり、解析器全体のミューテーションスコアではない。',
+                       'サブセットは選定条件を保持するが、全因子組合せは保持しない。',
+                       '固定ツール版の結果に依存する事後選定で、過学習し得る。全件ゲートは維持する。',
+                       '走査時間の履歴合計にはセットアップやレポート生成時間を含めない。',
+                       '未知の実プロジェクトや将来の欠陥への統計的な一般化は行わない。']}
+
+
+def write_report(path, result):
+    subset = result['fast_subset_proposal']; mutation = result['source_mutation']
+    lines = ['# ベンチマークの評価能力', '',
+             f"人工fixture {result['authored_cases']}件。実イメージ{result['observed_images_excluded']}件は別母集団として除外。", '',
+             f"- 固定ツール版での観測結果パターン: {len(result['symptom_groups'])}種類。独立欠陥数ではない。",
+             f"- 同一正解ファイルのグループ: {len(result['identical_expected_files'])}。入力が異なれば冗長とは断定しない。",
+             f"- 同一入力ファイル集合のグループ: {len(result['identical_input_files'])}。",
+             (f"- ソース改変シード: {mutation['detected']}/{mutation['operators']}検出、故障モデル{mutation['mode_families']}種類。"
+              if mutation['state'] == 'completed' else '- ソース改変シード: 未実施。'),
+             f"- 名前・版の指標だけで検出できるシード: {mutation['coordinate_only_detected']}。", '',
+             '| 座標完全一致率の平均方法 | Ravel | Syft | Trivy |', '| --- | ---: | ---: | ---: |']
+    rates = result['coordinate_macro_by_population']['population_weighted']
+    lines.append('| 全populationを均等に集計 | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
+    for dimension, title in [('format', '入力形式層ごとの単純平均'), ('ecosystem', 'エコシステムごとの単純平均')]:
+        rates = result['coordinate_macro_by_population'][dimension]
+        lines.append('| '+title+' | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
+    lines += ['', '各層内は評価対象population単位の完全一致。分類不能も分母に残す。',
+              '取得元アダプターの未対応をツールの不正解と読み替えず、全指標の状態別件数はJSONに保持する。', '',
+              '## 高速サブセット案', '',
+              f"{len(subset['case_ids'])}/{result['authored_cases']}件。因子モデル外の{len(subset['mandatory_unmodelled_cases'])}件は全保持。",
+              f"{subset['factor_pairs_preserved']}因子ペア、評価項目・肯定/否定条件、形式別の観測差分パターン、検出済みソースシードを保持。",
+              f"走査時間の履歴合計: {subset['historical_scan_seconds']:.1f}秒 / 全件{subset['full_historical_scan_seconds']:.1f}秒。再実行実測ではない。",
+              '全因子組合せや未知の欠陥の検出能力を同等と証明したものではなく、既存の全件ゲートは変更しない。', '',
+              '| 因子モデル | 選定/全件 | 2-way | 3-way |', '| --- | ---: | ---: | ---: |']
+    for model, values in subset['model_retention'].items():
+        strengths = values['strengths']
+        third = strengths.get('3')
+        lines.append(f"| {model} | {values['cases']}/{values['full_cases']} | "
+                     f"{strengths['2']['covered']}/{strengths['2']['full']} | "
+                     +(f"{third['covered']}/{third['full']}" if third else '適用外')+' |')
+    lines += ['',
+              '## ケース追加順での増分（同一ツール版による事後分析）', '',
+              '| 先頭ケース数 | 形式別の観測パターン | 検出シード | 因子ペア |', '| ---: | ---: | ---: | ---: |']
+    for point in result['catalog_order_gain_curve']:
+        if point['cases'] % 100 == 0 or point['cases'] == result['authored_cases']:
+            lines.append('| '+' | '.join(str(point[k]) for k in ['cases', 'observed_outcomes', 'source_seeds_detected', 'factor_pairs'])+' |')
+    lines += ['', 'これは実開発で発見された欠陥数の履歴ではない。ソースシードの追加がなければ、その種類の欠陥検出能力は未検証のまま。', '',
+              '## 検出シード', '']
+    for fault in mutation['faults']:
+        lines.append(f"- {fault['id']}: {fault['state']}、{len(fault['killed_by'])}ケース。故障モデル: {fault['mode']}。")
+    lines += ['', '形式別・エコシステム別・評価項目別の全件数、選定ケース、重複候補、増分曲線はresults.jsonに保存。', '', '## 限界', '']
+    lines += ['- '+limit for limit in result['limits']]
+    path.write_text('\n'.join(lines)+'\n')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--corpus', type=Path, required=True)
+    parser.add_argument('--comparison', type=Path, required=True, help='comparison directory or artifact ZIP')
+    parser.add_argument('--source-faults', type=Path)
+    parser.add_argument('--artifact-metadata', type=Path, help='trusted GitHub artifact API metadata for the ZIP')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    corpus.need(subprocess.check_output(['git', '-C', str(args.corpus), 'rev-parse', 'HEAD'], text=True).strip() == corpus.CORPUS_COMMIT,
+                'wrong corpus checkout revision')
+    corpus.need(subprocess.run(['git', '-C', str(args.corpus), 'diff', '--quiet', 'HEAD', '--']).returncode == 0, 'modified corpus checkout')
+    corpus.need(not args.output.resolve().is_relative_to(args.corpus.resolve()), 'output inside corpus')
+    args.output.mkdir(parents=True, exist_ok=False)
+    reader = Results(args.comparison)
+    try:
+        result = evaluate(args.corpus.resolve(), reader, args.source_faults)
+        if args.artifact_metadata:
+            artifact = corpus.read_json(args.artifact_metadata)
+            corpus.need(args.comparison.is_file() and artifact['digest'] == 'sha256:'+corpus.digest(args.comparison), 'artifact digest mismatch')
+            corpus.need(artifact['workflow_run']['head_sha'] == result['comparison_metadata']['ravel_commit'], 'artifact source mismatch')
+            result['artifact_metadata'] = artifact
+        result['analyzer_sha256'] = corpus.digest(Path(__file__))
+        result['fault_definition_validator_sha256'] = corpus.digest(Path(faults.__file__))
+        corpus.dump(args.output/'results.json', result)
+        write_report(args.output/'report-ja.md', result)
+    finally:
+        reader.close()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

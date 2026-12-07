@@ -1,0 +1,118 @@
+name: SBOM benchmark effectiveness
+
+on:
+  workflow_dispatch:
+    inputs:
+      comparison_run_id:
+        description: Successful full SBOM coordinate comparison run in this repository
+        type: string
+        required: true
+      source_faults:
+        description: Compile and scan the four bounded source regression seeds
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sbom-benchmark-effectiveness
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      COMPARISON_RUN_ID: ${{ inputs.comparison_run_id }}
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: 512MiB
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Export the consumer's immutable corpus reference
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, 'scripts')
+          import benchmark_corpus
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('CORPUS_COMMIT='+benchmark_corpus.CORPUS_COMMIT+'\n')
+          PY
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: Pirikara/sbom-benchmark
+          ref: ${{ env.CORPUS_COMMIT }}
+          path: .benchmark-corpus
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        if: inputs.source_faults
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download and verify the selected comparison artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess
+          run_id=os.environ['COMPARISON_RUN_ID']
+          assert re.fullmatch(r'[1-9][0-9]{0,18}',run_id), 'invalid run ID'
+          repo=os.environ['GITHUB_REPOSITORY']
+          def api(route):
+              return json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/'+route],text=True))
+          run=api('actions/runs/'+run_id)
+          assert run['path']=='.github/workflows/benchmark-compare.yml', 'wrong source workflow'
+          assert run['status']=='completed' and run['conclusion']=='success', 'comparison did not complete'
+          expected='sbom-coordinate-comparison-'+run_id+'-'+str(run['run_attempt'])
+          items=api('actions/runs/'+run_id+'/artifacts')['artifacts']
+          artifacts=[a for a in items if a['name']==expected and not a['expired']]
+          assert len(artifacts)==1 and artifacts[0]['size_in_bytes']<=64*1024**2, 'missing/oversized artifact'
+          artifact=artifacts[0]
+          home=pathlib.Path(os.environ['RUNNER_TEMP'])/'benchmark-effectiveness'
+          home.mkdir()
+          path=home/'comparison.zip'
+          with path.open('wb') as output:
+              subprocess.run(['gh','api','repos/'+repo+'/actions/artifacts/'+str(artifact['id'])+'/zip'],stdout=output,check=True)
+          assert artifact['digest']=='sha256:'+hashlib.file_digest(path.open('rb'),'sha256').hexdigest(), 'artifact hash mismatch'
+          (home/'comparison-artifact.json').write_text(json.dumps(artifact,indent=2)+'\n')
+          (home/'comparison-run.json').write_text(json.dumps(run,indent=2)+'\n')
+          PY
+      - name: Test the analysis and source fault controls
+        run: python3 -m unittest discover -s scripts -p 'test_*benchmark*.py'
+      - name: Replay bounded source faults offline
+        if: inputs.source_faults
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          export TMPDIR="$RUNNER_TEMP"
+          python3 scripts/benchmark_faults.py --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --output "$RUNNER_TEMP/benchmark-effectiveness/source-faults" \
+            2>&1 | tee "$RUNNER_TEMP/benchmark-effectiveness/source-faults.log"
+      - name: Analyze all measured cases and propose a smoke subset
+        run: |
+          extra=()
+          if test -f "$RUNNER_TEMP/benchmark-effectiveness/source-faults/results.json"; then
+            extra+=(--source-faults "$RUNNER_TEMP/benchmark-effectiveness/source-faults")
+          fi
+          python3 scripts/benchmark_effectiveness.py --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --comparison "$RUNNER_TEMP/benchmark-effectiveness/comparison.zip" \
+            --artifact-metadata "$RUNNER_TEMP/benchmark-effectiveness/comparison-artifact.json" \
+            --output "$RUNNER_TEMP/benchmark-effectiveness/analysis" "${extra[@]}"
+      - name: Publish the measured limits and subset proposal
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md"; then
+            cat "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Effectiveness evaluation did not complete. Invalid builds and scan failures are not killed mutants.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: sbom-effectiveness-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/benchmark-effectiveness
+          retention-days: 14
+          if-no-files-found: warn

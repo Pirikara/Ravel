@@ -1,0 +1,104 @@
+"""Negative checks for empirical claims, artifact integrity and subset constraints."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+import benchmark_corpus as corpus
+import benchmark_effectiveness as analysis
+import benchmark_faults as faults
+
+
+class EffectivenessTests(unittest.TestCase):
+    def test_subset_keeps_exceptions_pairs_and_fault_witnesses(self):
+        coverage = {'exception': {'format'}, 'cheap': {'pair-a', 'fault'},
+                    'b': {'pair-b'}, 'costly': {'pair-a', 'fault'}, 'c': {'pair-a'}}
+        selected, required = analysis.greedy_subset(coverage, {'exception'},
+            {'exception': 100, 'cheap': 1, 'b': 2, 'costly': 10, 'c': 1})
+        self.assertIn('exception', selected)
+        self.assertEqual(set().union(*(coverage[c] for c in selected)), required)
+        self.assertTrue(any('fault' in coverage[c] for c in selected))
+        self.assertNotIn('costly', selected)
+        self.assertLess(len(selected), len(coverage))
+
+    def test_selection_is_order_independent(self):
+        coverage = {'z': {'a'}, 'a': {'a'}, 'b': {'b'}}
+        first = analysis.greedy_subset(coverage, set(), {c: 1 for c in coverage})
+        second = analysis.greedy_subset(dict(reversed(list(coverage.items()))), set(), {c: 1 for c in coverage})
+        self.assertEqual(first, second)
+
+    def test_same_inventory_does_not_hide_relation_or_adapter_differences(self):
+        def pop(state):
+            return [{'ecosystem': 'npm', 'lifecycle': 'resolved-declaration',
+                     'coordinates': {'coordinate_state': 'exact', 'missing': [], 'extra': []},
+                     'relations': {'dependency_edges': {'state': state, 'missing': [], 'extra': []}}}]
+        self.assertNotEqual(analysis.outcome(pop('exact')), analysis.outcome(pop('mismatch')))
+        self.assertNotEqual(analysis.outcome(pop('unsupported')), analysis.outcome(pop('exact')))
+
+    def test_extra_and_missing_are_distinct_symptoms(self):
+        p = {'ecosystem': 'npm', 'lifecycle': 'declared', 'coordinates': {'coordinate_state': 'mismatch', 'missing': [['a','1']], 'extra': []}}
+        before = analysis.outcome([p]);p['coordinates'].update(missing=[], extra=[['b','1']])
+        self.assertNotEqual(before, analysis.outcome([p]))
+
+    def test_empty_and_positive_assertions_are_preserved(self):
+        case = {'expected': {'populations': [{'ecosystem': 'npm', 'lifecycle': 'resolved-declaration',
+                'metrics': ['dependency_edges', 'declared_origins'], 'dependencies': [],
+                'packages': [{'id':'a','name':'a','version':'1','declared_origins': []},
+                             {'id':'b','name':'b','version':'1','declared_origins': [{'kind':'download_url','url':'https://example.invalid/b'}]}]}]}}
+        tokens = analysis.feature_tokens(case)
+        self.assertIn(('polarity', 'npm', 'dependency_edges', 'empty'), tokens)
+        self.assertIn(('polarity', 'npm', 'declared_origins', 'empty'), tokens)
+        self.assertIn(('polarity', 'npm', 'declared_origins', 'nonempty'), tokens)
+
+    def test_artifact_reader_does_not_extract_and_rejects_duplicate_names(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)/'result.zip'
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('comparison-results/results.json', '{"schema_version":1}')
+                z.writestr('../../outside', 'never extract')
+            reader = analysis.Results(path)
+            try:self.assertEqual(reader.json('results.json'), {'schema_version': 1})
+            finally:reader.close()
+            self.assertFalse((Path(td).parent/'outside').exists())
+            with zipfile.ZipFile(path, 'a') as z:
+                z.writestr('results.json', '{}')
+            with self.assertRaises(corpus.CorpusError):analysis.Results(path)
+
+    def test_duplicate_json_fields_are_invalid(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td);(p/'results.json').write_text('{"a":1,"a":2}')
+            reader = analysis.Results(p)
+            with self.assertRaises(corpus.CorpusError):reader.json('results.json')
+
+    def test_invalid_or_other_corpus_fault_runs_are_not_scores(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td);(p/'results.json').write_text(json.dumps({'state': 'invalid_experiment'}))
+            with self.assertRaises(corpus.CorpusError):analysis.source_fault_evidence(p, {}, '0'*64)
+
+
+class SourceFaultTests(unittest.TestCase):
+    def test_source_edits_must_match_once(self):
+        seed = {'before': 'normal', 'after': 'wrong'}
+        self.assertEqual(faults.apply_fault('use normal value', seed), 'use wrong value')
+        for text in ['different', 'normal normal']:
+            with self.assertRaises(corpus.CorpusError):faults.apply_fault(text, seed)
+
+    def test_timeouts_and_adapter_errors_do_not_kill_mutants(self):
+        for status, code in [('timeout', 124), ('adapter_error', 0), ('scan_error', 1), ('unsupported', 0)]:
+            with self.assertRaises(corpus.CorpusError):
+                faults.checked_row({'id':'test','status':status,'scan':{'exit':code}})
+        with self.assertRaises(corpus.CorpusError):
+            faults.checked_row({'id':'test','status':'mismatch','scan':{'exit':0}}, baseline=True)
+
+    def test_source_faults_are_selected_by_input_not_expected_names(self):
+        case = {'descriptor': {'category': 'authored-contract', 'target': {'files': [{'path':'input/pnpm-lock.yaml'}]}},
+                'expected': {'populations': [{'packages': []}]}}
+        self.assertTrue(faults.eligible(case, faults.FAULTS['pnpm-dev-scope']))
+        self.assertFalse(faults.eligible(case, faults.FAULTS['classic-dev-scope']))
+        case['expected']['populations'][0]['packages'] = [{'name':'anything'}]
+        self.assertTrue(faults.eligible(case, faults.FAULTS['pnpm-dev-scope']))
+
+
+if __name__ == '__main__':
+    unittest.main()
