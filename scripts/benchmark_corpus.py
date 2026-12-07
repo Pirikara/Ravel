@@ -16,10 +16,10 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '3eda28f3a8dff4d37ec0de57096bc21856a1c712'
+CORPUS_COMMIT = 'e288cb49b625ed5bc3c9cf53d2de56e6d7df8fbd'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
-           'source_records', 'empty_inventory', 'root_dependencies', 'go_replacements'}
+           'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
             'rpm', 'cocoapods', 'hackage'}
@@ -194,11 +194,13 @@ def load_corpus(root):
             if 'root_dependencies' in pop['metrics']:
                 need(pop['closed_world'] and isinstance(pop.get('root_dependencies'),list), 'undefined root dependency set')
                 for edge in pop['root_dependencies']:
-                    need(edge.get('to') in ids and edge.get('scope') in {'base','extra','group','maven','nuget','go','cargo'}, 'invalid root dependency')
+                    need(edge.get('to') in ids and edge.get('scope') in {'base','extra','group','maven','nuget','go','cargo','node'}, 'invalid root dependency')
                     need((edge['scope']=='maven') == (pop['ecosystem']=='maven'), 'root scope ecosystem mismatch')
                     need((edge['scope']=='nuget') == (pop['ecosystem']=='nuget'), 'root scope ecosystem mismatch')
                     need((edge['scope']=='go') == (pop['ecosystem']=='golang'), 'root scope ecosystem mismatch')
                     need((edge['scope']=='cargo') == (pop['ecosystem']=='cargo'), 'root scope ecosystem mismatch')
+                    need((edge['scope']=='node') == (pop['ecosystem']=='npm'), 'root scope ecosystem mismatch')
+                    need(edge['scope']!='node' or edge.get('name') in {'prod','dev','optional'}, 'invalid Node scope')
                     need(edge['scope']!='go' or edge.get('name')=='direct', 'invalid Go root scope')
                     need(edge['scope']!='maven' or edge.get('name') in {'compile','runtime','test','provided','system'}, 'invalid Maven scope')
                     need(isinstance(edge.get('name'),str) and (not edge['name'] if edge['scope']=='base' else bool(edge['name'])), 'invalid root scope')
@@ -224,6 +226,20 @@ def load_corpus(root):
                         expected_origin_key(origin)
                         need(origin in packages_by_id[record['package']].get('declared_origins',[]), 'source origin outside coordinate union')
                 need({r['package'] for r in pop['source_records']} == ids, 'source records omit expected coordinates')
+            if 'record_dependencies' in pop['metrics']:
+                need(pop['closed_world'] and 'source_records' in pop['metrics'] and isinstance(pop.get('record_dependencies'),list), 'undefined record dependency set')
+                edge_keys=set()
+                for edge in pop['record_dependencies']:
+                    need(edge.get('relationship')=='depends_on' and set(edge)=={'from','to','relationship'}, 'invalid record relationship')
+                    ends=[]
+                    for field in ['from','to']:
+                        end=edge[field]
+                        need(isinstance(end,dict) and set(end)=={'input','pointer'}, 'invalid record endpoint')
+                        key=end['input'],end['pointer']
+                        need(key in seen_records, 'dangling record endpoint')
+                        ends.append(key)
+                    need(tuple(ends) not in edge_keys, 'duplicate record edge')
+                    edge_keys.add(tuple(ends))
         cases.append({'descriptor': case, 'expected': expected, 'home': home,
                       'descriptor_sha256': digest(path), 'evidence': evidence})
     return cases
@@ -323,6 +339,48 @@ def sorted_values(values):
     return sorted(values, key=lambda v: json.dumps(v, ensure_ascii=False))
 
 
+def source_selector(ev, case):
+    """Canonical logical records; YAML pointers address a decoded document stream."""
+    collector,pointer=ev.get('collector'),ev.get('pointer','')
+    if collector=='pnpm-lock' and re.fullmatch(r'/documents/[0-9]+/(?:packages|snapshots)/.+',pointer):
+        pointer=pointer.removeprefix('/documents')
+    elif collector=='yarn-berry' and pointer.startswith('/'):
+        # A mapping key is one RFC 6901 token, not a synthetic hash or child path.
+        if '/' in pointer[1:]:return None
+        pointer='/0'+pointer
+    elif not ((collector=='npm-lock' and pointer.startswith('/packages/')) or
+              (collector in {'cargo-lock','uv-lock','poetry-lock','pdm-lock'} and re.fullmatch(r'/package/[0-9]+',pointer))):
+        return None
+    value=ev.get('inputPath','').split('!/',1)[-1].lstrip('/')
+    if value.startswith('input/'):value=value[len('input/'):]
+    return case['descriptor']['target']['directory']+'/'+value,pointer
+
+
+def record_dependencies_metric(doc, selected, pop, case):
+    want={tuple((e[k]['input'],e[k]['pointer']) for k in ['from','to']) for e in pop['record_dependencies']}
+    selectors={c['id']:{s for ev in c.get('evidence',[]) if (s:=source_selector(ev,case)) is not None} for c in selected}
+    unknown=sorted(k for k,v in selectors.items() if len(v)!=1)
+    got={(next(iter(selectors[e['from']])),next(iter(selectors[e['to']]))) for e in doc['edges']
+         if e.get('kind') in {'depends_on','requires'} and e.get('from') in selectors and e.get('to') in selectors
+         and len(selectors[e['from']])==len(selectors[e['to']])==1}
+    return ({'expected':len(want),'matched':len(want & got),'missing':sorted_values(want-got),
+             'extra':sorted_values(got-want),'unclassified_records':unknown},want==got and not unknown)
+
+
+def record_origin_pointer(ev, origin_evidence):
+    pointer=ev.get('pointer','');op=origin_evidence.get('pointer','')
+    if op==pointer or op.startswith(pointer+'/'):return True
+    # pnpm v9 snapshots carry graph context and inherit distribution metadata
+    # from the corresponding base package key in this same hashed input.
+    match=re.fullmatch(r'(/documents/[0-9]+)/snapshots/([^/]+)',pointer)
+    if ev.get('collector')=='pnpm-lock' and match:
+        key=match[2].replace('~1','/').replace('~0','~').split('(',1)[0]
+        token=key.replace('~','~0').replace('/','~1')
+        metadata=match[1]+'/packages/'+token
+        return op==metadata or op.startswith(metadata+'/')
+    return False
+
+
 def source_records_metric(doc, selected, pop, case):
     """Compare logical source records and their own origins, never a coordinate-wide URL union."""
     family = pop['ecosystem']
@@ -332,21 +390,15 @@ def source_records_metric(doc, selected, pop, case):
                     for r in pop['source_records'] for o in r['declared_origins']}
     got, got_origins, unlocated = set(), set(), []
 
-    def input_path(value):
-        value = value.split('!/', 1)[-1].lstrip('/')
-        if value.startswith('input/'):
-            value = value[len('input/'):]
-        return case['descriptor']['target']['directory']+'/'+value
-
     for component in selected:
         located = False
         for ev in component.get('evidence', []):
-            pointer = ev.get('pointer', '')
-            if not ((ev.get('collector') == 'npm-lock' and pointer.startswith('/packages/')) or
-                    (ev.get('collector') in {'cargo-lock','uv-lock','poetry-lock','pdm-lock'} and re.fullmatch(r'/package/[0-9]+', pointer))):
+            selector = source_selector(ev, case)
+            if selector is None:
                 continue
+            pointer = ev['pointer']
             located = True
-            key = coordinate(component, family), input_path(ev.get('inputPath','')), pointer
+            key = coordinate(component, family), *selector
             got.add(key)
             for origin in doc.get('origins', []):
                 oe = origin.get('evidence') or {}
@@ -354,7 +406,7 @@ def source_records_metric(doc, selected, pop, case):
                 if (origin.get('occurrence') != component['id'] or origin.get('status') != 'declared'
                         or origin.get('kind') not in {'declared_registry','download_url','vcs'}
                         or oe.get('inputPath') != ev.get('inputPath')
-                        or not (op == pointer or op.startswith(pointer+'/'))):
+                        or not record_origin_pointer(ev,oe)):
                     continue
                 got_origins.add((key, origin['kind'], origin.get('safeUrl',''), origin.get('revision',''),
                                  origin.get('target','').removeprefix('subdirectory=') if origin.get('target','').startswith('subdirectory=') else ''))
@@ -400,16 +452,24 @@ def go_replacements_metric(doc, pairs, pop, gold):
 
 def root_dependencies_metric(doc, pairs, pop, gold):
     """Compare potential root targets and named scopes, not marker activation."""
-    want = {(gold[e['to']], e['scope'], e['name'] if e['scope'] in {'nuget','cargo'} else normalize(e['name'],None,'pypi')[0]) for e in pop['root_dependencies']}
+    want = {(gold[e['to']], e['scope'], e['name'] if e['scope'] in {'nuget','cargo','node'} else normalize(e['name'],None,'pypi')[0]) for e in pop['root_dependencies']}
     got, unknown = set(), []
     components={c['id']:c for c in doc['components']}
     projects={c['id'] for c in doc['components'] if c.get('kind')=='application' and any(
-        e.get('collector') in {'nuget-lock','nuget-assets'} for e in c.get('evidence',[]))}
+        e.get('collector') in {'nuget-lock','nuget-assets','yarn-berry','yarn-workspace-manifest'} for e in c.get('evidence',[]))}
     for edge in doc['edges']:
-        project_edge=(pop['ecosystem']=='nuget' and edge.get('kind')=='depends_on' and edge.get('from') in projects)
+        project_edge=(pop['ecosystem'] in {'nuget','npm'} and edge.get('kind')=='depends_on' and edge.get('from') in projects)
         if (edge.get('kind') not in {'direct','direct_dev'} and not project_edge) or edge.get('from') in pairs or edge.get('to') not in pairs:
             continue
         condition = edge.get('condition','')
+        if pop['ecosystem']=='npm':
+            tokens=set(condition.split(' && '))
+            scopes=({'dev'} if edge['kind']=='direct_dev' or 'group=dev' in tokens else set()) | ({'optional'} if 'optional' in tokens else set())
+            if len(scopes)>1 or 'manifest_dependency_unmatched' in tokens or any(
+                    t.startswith('group=') and t!='group=dev' for t in tokens):
+                unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
+            else:got.add((pairs[edge['to']],'node',next(iter(scopes),'prod')))
+            continue
         if pop['ecosystem']=='golang':
             got.add((pairs[edge['to']],'go','direct'))
             continue
@@ -454,11 +514,11 @@ def score_document(doc, case):
             unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
         if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project','artifact'}:
             unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
-        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget','golang','cargo'}:
+        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget','golang','cargo','npm'}:
             unsupported.append('root_dependencies:ecosystem')
         if 'source_records' in pop.get('metrics', []):
             if pop.get('ecosystem') not in {'npm','cargo','pypi'} or any(
-                    not (pop['ecosystem'] == 'npm' and r['pointer'].startswith('/packages/') or
+                    not (pop['ecosystem'] == 'npm' and (r['pointer'].startswith('/packages/') or Path(r['input']).name=='pnpm-lock.yaml' and re.fullmatch(r'/[0-9]+/(packages|snapshots)/.+',r['pointer']) or Path(r['input']).name=='yarn.lock' and re.fullmatch(r'/0/[^/]+',r['pointer'])) or
                          pop['ecosystem'] == 'cargo' and re.fullmatch(r'/package/[0-9]+', r['pointer']) or
                          pop['ecosystem'] == 'pypi' and Path(r['input']).name in {'uv.lock','poetry.lock','pdm.lock'}
                          and re.fullmatch(r'/package/[0-9]+', r['pointer']))
@@ -529,6 +589,9 @@ def score_document(doc, case):
         if 'source_records' in pop['metrics']:
             metrics['source_records'], source_passed = source_records_metric(doc, selected, pop, case)
             passed &= source_passed
+        if 'record_dependencies' in pop['metrics']:
+            metrics['record_dependencies'], record_passed = record_dependencies_metric(doc,selected,pop,case)
+            passed &= record_passed
         if 'root_dependencies' in pop['metrics']:
             metrics['root_dependencies'], root_passed = root_dependencies_metric(doc, pairs, pop, gold_by_id)
             passed &= root_passed
@@ -729,7 +792,7 @@ def write_reports(output, metadata, rows, setup_error=None):
             if pop.get('unclassified_components'):
                 lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
             for metric, detail in pop.get('metrics', {}).items():
-                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes', 'unclassified_replacements']:
+                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes', 'unclassified_replacements', 'unclassified_records']:
                     if detail.get(key):
                         lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
         if row.get('scan', {}).get('exit'):

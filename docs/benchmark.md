@@ -11,8 +11,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`3eda28f3a8dff4d37ec0de57096bc21856a1c712`: **422 authored metadata contracts
-and 7 observed container images**, with 439 separately scoped populations.
+`e288cb49b625ed5bc3c9cf53d2de56e6d7df8fbd`: **532 authored metadata contracts
+and 7 observed container images**, with 549 separately scoped populations.
 The authored contracts contain small first-party metadata fixtures, not copies
 of real projects. Recent research-derived contracts cover standalone PEP 621/735
 declarations, requirements entrypoints, and Maven version requirements; each
@@ -21,7 +21,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/3eda28f3a8dff4d37ec0de57096bc21856a1c712/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/e288cb49b625ed5bc3c9cf53d2de56e6d7df8fbd/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -32,13 +32,16 @@ JAR/WAR, Wheel, NuGet, DEB and RPM file identities; CocoaPods, Rebar,
 Cabal/Stack and isolated RPM SQLite records have dedicated contracts. JAR/WAR
 package inventory is scored without asserting a runtime dependency graph.
 
-Six bounded interaction models now contain 324 complete assignments:
-48 npm, 36 uv, 72 Maven, 48 NuGet, 72 Go and 48 Cargo. The latest increment
-adds 120 Go/Cargo assignments and three focused vendor contracts. Go cases
-separate required coordinates from explicit module/local replacements,
-checksum history and unused exclusions. Cargo cases check literal workspace
-members, dependency aliases and potential normal/optional/target conditions.
-Only the specified axes and values are exhausted; these cases are not
+Nine bounded interaction models contain 432 complete assignments:
+48 npm, 36 uv, 72 Maven, 48 NuGet, 72 Go, 48 Cargo, 48 pnpm,
+36 Yarn Berry and 24 Yarn Classic. The latest increment adds 108 complete
+pnpm/Yarn assignments and two focused pnpm v6 record-layout contracts.
+Their assertions distinguish prod/dev/optional declarations, peer contexts,
+aliases, locked overrides, merged selectors and parent-bound patch descriptors.
+`record_dependencies` checks exact logical source-record endpoints for pnpm and
+Berry, including equal-coordinate records. It does not assert physical
+placements or effective peer/marker resolution. Missing registry URLs remain
+unknown. Only the specified axes and values are exhausted; these cases are not
 independent random samples for real-world accuracy confidence intervals.
 
 | Input | Default | Meaning |
@@ -114,7 +117,7 @@ case failures do not prevent the remaining selected cases from being attempted.
 
 The adapter in [scripts/benchmark_corpus.py](../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/3eda28f3a8dff4d37ec0de57096bc21856a1c712/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/e288cb49b625ed5bc3c9cf53d2de56e6d7df8fbd/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -195,10 +198,12 @@ revision; the workflow itself builds and supplies the checked-out revision.
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 422 authored contracts** and their
-425 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **all 532 authored contracts** and their
+535 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
-comparison. `reviewed20` retains the previous 20-case selection from corpus
+comparison. Logical source-record links and named Node scopes are evaluated
+by the native Ravel contract; they remain unscored in the common three-tool
+projection. `reviewed20` retains the previous 20-case selection from corpus
 PRs #10 and #11. Neither selection represents a random project sample or supports
 an overall tool ranking.
 
@@ -215,7 +220,9 @@ The optional `case_id` selects a contract within the selected suite;
 Linux ARM64. Corpus, Syft/Trivy manifests and Trivy's Java DB are pinned by
 immutable digests. Ravel is built from the selected workflow revision. Tools
 and the approximately 1 GB compressed Java DB are acquired before scanning.
-The consumer verifies the unpacked DB's SHA-256; it never substitutes a newer
+Per-tool execution states and partial results are saved in each case directory;
+the aggregate report is refreshed after each case, avoiding repeated rewrites
+of the entire suite around each individual scan. The consumer verifies the unpacked DB's SHA-256; it never substitutes a newer
 snapshot on failure. Scans run sequentially and offline with a 1 GiB combined
 memory/swap limit. The scan step has a 25-minute limit and the whole job a
 40-minute limit; increasing a per-scan timeout does not extend those limits.

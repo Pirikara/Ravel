@@ -133,6 +133,9 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 			for name, version := range group.deps {
 				count++
 				condition := ""
+				if group.name == "devDependencies" {
+					condition = "group=dev"
+				}
 				if group.name == "optionalDependencies" {
 					condition = "optional"
 				}
