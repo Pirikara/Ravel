@@ -1,5 +1,9 @@
 # Run the shared SBOM benchmark
 
+To measure corpus redundancy, stratified outcomes and bounded source-fault
+detection, see [benchmark effectiveness](benchmark-effectiveness.md). This is
+separate from the full benchmark gate.
+
 The manual [SBOM benchmark workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark.yml)
 evaluates the selected Ravel revision against data from
 [Pirikara/sbom-benchmark](https://github.com/Pirikara/sbom-benchmark).
