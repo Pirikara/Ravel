@@ -16,7 +16,7 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = '3644de96a43a950fa41297b4e3256541d44b7eec'
+CORPUS_COMMIT = '9b4064c8914750303e94dfb75ef822761491eb3c'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -195,13 +195,14 @@ def load_corpus(root):
             if 'root_dependencies' in pop['metrics']:
                 need(pop['closed_world'] and isinstance(pop.get('root_dependencies'),list), 'undefined root dependency set')
                 for edge in pop['root_dependencies']:
-                    need(edge.get('to') in ids and edge.get('scope') in {'base','extra','group','maven','nuget','go','cargo','node'}, 'invalid root dependency')
-                    need((edge['scope']=='maven') == (pop['ecosystem']=='maven'), 'root scope ecosystem mismatch')
-                    need((edge['scope']=='nuget') == (pop['ecosystem']=='nuget'), 'root scope ecosystem mismatch')
-                    need((edge['scope']=='go') == (pop['ecosystem']=='golang'), 'root scope ecosystem mismatch')
-                    need((edge['scope']=='cargo') == (pop['ecosystem']=='cargo'), 'root scope ecosystem mismatch')
-                    need((edge['scope']=='node') == (pop['ecosystem']=='npm'), 'root scope ecosystem mismatch')
+                    scopes = {'pypi':{'base','extra','group'}, 'maven':{'maven'}, 'nuget':{'nuget'},
+                              'golang':{'go'}, 'cargo':{'cargo'}, 'npm':{'node','deno'},
+                              'jsr':{'deno'}, 'composer':{'composer'}, 'gem':{'bundler'}}
+                    need(edge.get('to') in ids and edge.get('scope') in scopes.get(pop['ecosystem'],set()), 'root scope ecosystem mismatch')
                     need(edge['scope']!='node' or edge.get('name') in {'prod','dev','optional'}, 'invalid Node scope')
+                    need(edge['scope']!='deno' or edge.get('name')=='runtime', 'invalid Deno scope')
+                    need(edge['scope']!='composer' or edge.get('name') in {'prod','dev'}, 'invalid Composer scope')
+                    need(edge['scope']!='bundler' or edge.get('name')=='declared', 'invalid Bundler scope')
                     need(edge['scope']!='go' or edge.get('name')=='direct', 'invalid Go root scope')
                     need(edge['scope']!='maven' or edge.get('name') in {'compile','runtime','test','provided','system'}, 'invalid Maven scope')
                     need(isinstance(edge.get('name'),str) and (not edge['name'] if edge['scope']=='base' else bool(edge['name'])), 'invalid root scope')
@@ -509,12 +510,31 @@ def root_dependencies_metric(doc, pairs, pop, gold):
         e.get('collector') in {'nuget-lock','nuget-assets','yarn-berry','yarn-workspace-manifest'} for e in c.get('evidence',[]))}
     for edge in doc['edges']:
         project_edge=(pop['ecosystem'] in {'nuget','npm'} and edge.get('kind')=='depends_on' and edge.get('from') in projects)
-        if (edge.get('kind') not in {'direct','direct_dev'} and not project_edge) or edge.get('from') in pairs or edge.get('to') not in pairs:
+        deno_edge=(pop['ecosystem'] in {'npm','jsr'} and edge.get('kind')=='depends_on'
+                   and edge.get('from')=='root' and edge.get('evidence',{}).get('collector','').startswith('deno-'))
+        optional_root=(pop['ecosystem']=='npm' and edge.get('kind')=='optional'
+                       and (edge.get('from')=='root' or edge.get('from') in projects))
+        if (edge.get('kind') not in {'direct','direct_dev'} and not project_edge and not deno_edge and not optional_root) or edge.get('from') in pairs or edge.get('to') not in pairs:
             continue
         condition = edge.get('condition','')
+        if deno_edge:
+            if edge.get('evidence',{}).get('collector')=='deno-source':
+                got.add((pairs[edge['to']],'deno','runtime'))
+            else:
+                unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
+            continue
+        if pop['ecosystem']=='composer':
+            tokens=set(condition.split(' && '))
+            if any(t and t not in {'group=dev','composer_constraint=unverified'} for t in tokens):
+                unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
+            else:got.add((pairs[edge['to']],'composer','dev' if 'group=dev' in tokens else 'prod'))
+            continue
+        if pop['ecosystem']=='gem':
+            got.add((pairs[edge['to']],'bundler','declared'))
+            continue
         if pop['ecosystem']=='npm':
             tokens=set(condition.split(' && '))
-            scopes=({'dev'} if edge['kind']=='direct_dev' or 'group=dev' in tokens else set()) | ({'optional'} if 'optional' in tokens else set())
+            scopes=({'dev'} if edge['kind']=='direct_dev' or 'group=dev' in tokens else set()) | ({'optional'} if optional_root or 'optional' in tokens else set())
             if len(scopes)>1 or 'manifest_dependency_unmatched' in tokens or any(
                     t.startswith('group=') and t!='group=dev' for t in tokens):
                 unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
@@ -564,7 +584,7 @@ def score_document(doc, case):
             unsupported.append('ecosystem:'+str(pop.get('ecosystem')))
         if pop.get('lifecycle') not in {'installed','installed-metadata','resolved-declaration','declared','declared-project','artifact'}:
             unsupported.append('lifecycle:'+str(pop.get('lifecycle')))
-        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget','golang','cargo','npm'}:
+        if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget','golang','cargo','npm','jsr','composer','gem'}:
             unsupported.append('root_dependencies:ecosystem')
         if 'source_records' in pop.get('metrics', []):
             if pop.get('ecosystem') not in {'npm','cargo','pypi'} or any(

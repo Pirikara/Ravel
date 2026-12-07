@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     env:
-      CORPUS_COMMIT: 3644de96a43a950fa41297b4e3256541d44b7eec
+      CORPUS_COMMIT: 9b4064c8914750303e94dfb75ef822761491eb3c
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: Pirikara/sbom-benchmark
-          ref: 3644de96a43a950fa41297b4e3256541d44b7eec
+          ref: 9b4064c8914750303e94dfb75ef822761491eb3c
           path: .benchmark-corpus
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0

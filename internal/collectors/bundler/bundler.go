@@ -32,8 +32,9 @@ type remote struct {
 }
 
 type dependency struct {
-	name string
-	line int
+	name       string
+	line       int
+	constraint string
 }
 
 type entry struct {
@@ -69,6 +70,7 @@ func Collect(path, project string) (model.Document, error) {
 	blockNumber := 0
 	occurrenceCount := map[string]int{}
 	foundDirectSection := false
+	foundSpecsSection := false
 	scanner := bufio.NewScanner(strings.NewReader(string(data)))
 	scanner.Buffer(make([]byte, 4096), 8*1024*1024)
 	lineNumber := 0
@@ -107,6 +109,7 @@ func Collect(path, project string) (model.Document, error) {
 			}
 			if line == "  specs:" {
 				inSpecs = true
+				foundSpecsSection = true
 				continue
 			}
 			if !inSpecs {
@@ -134,7 +137,7 @@ func Collect(path, project string) (model.Document, error) {
 			if strings.HasPrefix(line, "      ") && !strings.HasPrefix(line, "       ") && owner != nil {
 				parts := strings.Fields(strings.TrimSpace(line))
 				if len(parts) > 0 {
-					owner.deps = append(owner.deps, dependency{name: strings.TrimSuffix(parts[0], "!"), line: lineNumber})
+					owner.deps = append(owner.deps, parseDependency(line, lineNumber))
 				}
 			}
 			continue
@@ -142,7 +145,7 @@ func Collect(path, project string) (model.Document, error) {
 		if section == "DEPENDENCIES" && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
 			parts := strings.Fields(strings.TrimSpace(line))
 			if len(parts) > 0 {
-				direct = append(direct, dependency{name: strings.TrimSuffix(parts[0], "!"), line: lineNumber})
+				direct = append(direct, parseDependency(line, lineNumber))
 			}
 		}
 		if section == "PLATFORMS" && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
@@ -152,7 +155,7 @@ func Collect(path, project string) (model.Document, error) {
 	if err := scanner.Err(); err != nil {
 		return model.Document{}, err
 	}
-	if len(entries) == 0 {
+	if len(entries) == 0 && (!foundSpecsSection || !foundDirectSection || len(direct) != 0) {
 		return model.Document{}, fmt.Errorf("no Bundler packages found in %s", filepath.Base(path))
 	}
 	doc.Coverage.Platforms = platforms
@@ -210,8 +213,23 @@ func Collect(path, project string) (model.Document, error) {
 	}
 	resolve := func(dep dependency) string {
 		matches := byName[dep.name]
+		filtered := make([]*entry, 0, len(matches))
+		for _, candidate := range matches {
+			if compatible, _ := literalGemConstraintMatch(dep.constraint, candidate.component.Version); compatible {
+				filtered = append(filtered, candidate)
+			}
+		}
+		if len(matches) > 0 && len(filtered) == 0 {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: dep.name, Line: dep.line})
+			return ""
+		}
+		matches = filtered
 		switch len(matches) {
 		case 1:
+			_, verified := literalGemConstraintMatch(dep.constraint, matches[0].component.Version)
+			if !verified {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: dep.name, Line: dep.line})
+			}
 			return matches[0].component.ID
 		case 0:
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: dep.name, Line: dep.line})
@@ -243,7 +261,10 @@ func Collect(path, project string) (model.Document, error) {
 	}
 	if len(platforms) > 1 {
 		for i := range doc.Edges {
-			doc.Edges[i].Condition = "platform=unspecified"
+			if doc.Edges[i].Condition != "" {
+				doc.Edges[i].Condition += " && "
+			}
+			doc.Edges[i].Condition += "platform=unspecified"
 		}
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "multiple_platforms"})
 	}
@@ -252,7 +273,7 @@ func Collect(path, project string) (model.Document, error) {
 	}
 	for _, issue := range doc.Coverage.Issues {
 		switch issue.Code {
-		case "unresolved_dependency", "ambiguous_dependency", "missing_direct_dependencies", "duplicate_spec", "multiple_platforms":
+		case "dependency_constraint_mismatch", "dependency_constraint_unverified", "unresolved_dependency", "ambiguous_dependency", "missing_direct_dependencies", "duplicate_spec", "multiple_platforms":
 			doc.Coverage.GraphState = "partial"
 		default:
 			doc.Coverage.OriginState = "partial"
