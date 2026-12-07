@@ -71,7 +71,8 @@ def format_stratum(case):
     fixed = {'Cargo.lock': 'cargo-lock', 'Gemfile.lock': 'bundler', 'benchmark.gemspec': 'gemspec',
              'Pipfile.lock': 'pipenv', 'Podfile.lock': 'cocoapods', 'bun.lock': 'bun',
              'cabal.project.freeze': 'cabal', 'composer.lock': 'composer-lock',
-             'gradle.lockfile': 'gradle-lock', 'installed.json': 'composer-installed',
+             'gradle.lockfile': 'gradle-lock', 'buildscript-gradle.lockfile': 'gradle-lock',
+             'installed.json': 'composer-installed',
              'mix.lock': 'mix', 'packages.config': 'nuget-packages-config',
              'packages.lock.json': 'nuget-lock', 'project.assets.json': 'nuget-assets',
              'pdm.lock': 'pdm', 'poetry.lock': 'poetry', 'pubspec.lock': 'pub',
@@ -176,6 +177,9 @@ def feature_tokens(case):
                     tokens.add(('polarity', family, metric, 'nonempty' if p[metric] else 'empty'))
         for edge in pop.get('root_dependencies', []):
             tokens.add(('root-scope', family, edge['scope'], edge['name']))
+        for membership in pop.get('configuration_memberships', []):
+            for name in membership['configurations']:
+                tokens.add(('configuration', family, Path(membership['input']).name, name))
         if any(p['version'] is None for p in pop['packages']):
             tokens.add(('inventory', family, 'unknown-version'))
         if len({p['name'] for p in pop['packages']}) < len(pop['packages']):

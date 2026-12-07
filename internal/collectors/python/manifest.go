@@ -129,8 +129,20 @@ func CollectProject(file, project string) (model.Document, error) {
 	} else if manifest.Groups == nil {
 		issue("python_manifest_metadata_unavailable", "project")
 	}
+	visitProjectGroups(manifest.Groups, add, issue)
+	collectProjectDevelopment(&doc, file)
+	common.Finalize(&doc)
+	return doc, nil
+}
+
+// visitProjectGroups expands PEP 735 includes without evaluating environments.
+// Reuse the same bounded traversal for standalone and lock-backed manifests.
+func visitProjectGroups(declarations map[string][]any, add func(string, string, string), issue func(string, string)) {
+	pointerKey := func(value string) string {
+		return strings.NewReplacer("~", "~0", "/", "~1").Replace(value)
+	}
 	groups := map[string]string{}
-	for _, group := range sortedProjectKeys(manifest.Groups) {
+	for _, group := range sortedProjectKeys(declarations) {
 		key := normalized(group)
 		if _, exists := groups[key]; exists {
 			groups[key] = ""
@@ -140,21 +152,24 @@ func CollectProject(file, project string) (model.Document, error) {
 		}
 	}
 	visits := 0
+	requirements := 0
 	var visit func(string, string, map[string]bool)
 	visit = func(group, selected string, active map[string]bool) {
 		visits++
-		if active[group] || len(active) >= 64 || count > maxProjectRequirements || visits > maxProjectRequirements {
+		if active[group] || len(active) >= 64 || requirements >= maxProjectRequirements || visits > maxProjectRequirements {
 			issue("python_manifest_group_unresolved", group)
 			return
 		}
 		active[group] = true
 		defer delete(active, group)
-		for i, entry := range manifest.Groups[group] {
-			if count > maxProjectRequirements || visits > maxProjectRequirements {
+		for i, entry := range declarations[group] {
+			if requirements >= maxProjectRequirements || visits > maxProjectRequirements {
+				issue("python_manifest_requirements_limited", group)
 				return
 			}
 			pointer := fmt.Sprintf("/dependency-groups/%s/%d", pointerKey(group), i)
 			if text, ok := entry.(string); ok {
+				requirements++
 				add(text, pointer, "group="+normalized(selected))
 				continue
 			}
@@ -167,14 +182,11 @@ func CollectProject(file, project string) (model.Document, error) {
 			visit(groups[normalized(name)], selected, active)
 		}
 	}
-	for _, group := range sortedProjectKeys(manifest.Groups) {
+	for _, group := range sortedProjectKeys(declarations) {
 		if groups[normalized(group)] != "" {
 			visit(group, group, map[string]bool{})
 		}
 	}
-	collectProjectDevelopment(&doc, file)
-	common.Finalize(&doc)
-	return doc, nil
 }
 
 func readProjectManifest(file string) ([]byte, error) {
