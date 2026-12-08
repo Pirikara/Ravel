@@ -11,6 +11,16 @@ import (
 // may be depended upon by several deployment containers, but its packages have
 // one containing image and their bom-refs must occur exactly once.
 func nestContainedComponents(root component, components []component, edges []model.Edge) (component, []component, error) {
+	hasContainment := false
+	for _, e := range edges {
+		if e.Kind == "contains" && e.Condition == "" {
+			hasContainment = true
+			break
+		}
+	}
+	if !hasContainment {
+		return root, components, nil
+	}
 	children := map[string][]string{}
 	parents := map[string]string{}
 	byID := map[string]component{root.BomRef: root}

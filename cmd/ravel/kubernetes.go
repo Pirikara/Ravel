@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/Pirikara/Ravel/internal/collectors/kubernetes"
 )
@@ -24,7 +25,30 @@ func runScanKubernetes(path, platform, network, format, output, report string, s
 		fmt.Fprintln(os.Stderr, "ravel: output and report must be distinct from manifest inputs")
 		return 2
 	}
-	plan, err := kubernetes.Read(path, recursive, output, report, document.MetadataFile)
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		for _, target := range []string{output, report} {
+			if target == "" || target == "-" {
+				continue
+			}
+			parent, err := filepath.Abs(filepath.Dir(target))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "ravel:", err)
+				return 2
+			}
+			for {
+				if samePath(parent, path) {
+					fmt.Fprintln(os.Stderr, "ravel: output and report must be outside the manifest directory")
+					return 2
+				}
+				next := filepath.Dir(parent)
+				if next == parent {
+					break
+				}
+				parent = next
+			}
+		}
+	}
+	plan, err := kubernetes.Read(path, recursive, document.MetadataFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1

@@ -15,6 +15,8 @@ Ravel reads `.yaml`, `.yml`, and `.json` files; add `--recursive` to include
 subdirectories. Multi-document YAML, Kubernetes `List`, and supported workload
 lists are accepted. Kubernetes mode is explicit and requires both registry
 network access and a target platform.
+For directory inputs, put SBOM and coverage output files outside the input
+directory so they cannot replace or become deployment inputs.
 
 Rendered output can also be streamed without creating an intermediate file:
 

@@ -249,4 +249,18 @@ func TestKubernetesInputPolicyAndEmptyState(t *testing.T) {
 	if _, err := os.Stat(output); err != nil {
 		t.Fatal(err)
 	}
+	manifests := filepath.Join(dir, "manifests")
+	if err := os.Mkdir(manifests, 0700); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(manifests, "resource.yaml")
+	original := qualityRead(t, input)
+	qualityWrite(t, inside, original)
+	for _, target := range []string{inside, filepath.Join(manifests, "sbom.json")} {
+		qualityCLI(t, 2, "scan", manifests, "--manager", "kubernetes", "--network", "allow", "--platform", "linux/amd64", "--output", target)
+	}
+	if string(qualityRead(t, inside)) != string(original) {
+		t.Fatal("directory scan overwrote a manifest")
+	}
+	qualityCLI(t, 0, "scan", manifests, "--manager", "kubernetes", "--network", "allow", "--platform", "linux/amd64", "--output", output)
 }
