@@ -165,8 +165,18 @@ func SPDX23(doc model.Document) ([]byte, error) {
 			purpose = "FILE"
 		} else if c.Kind == "application" {
 			purpose = "APPLICATION"
+		} else if c.Kind == "container" {
+			purpose = "CONTAINER"
 		}
 		item := spdxPackage{ID: id, Name: c.Name, Version: c.Version, Purpose: purpose, DownloadLocation: "NOASSERTION", LicenseConcluded: "NOASSERTION", LicenseDeclared: "NOASSERTION", CopyrightText: "NOASSERTION"}
+		if c.Kubernetes != nil {
+			data, _ := json.Marshal(c.Kubernetes)
+			item.Comment = "Ravel Kubernetes declaration: " + string(data)
+		}
+		if c.Image != nil {
+			data, _ := json.Marshal(c.Image)
+			item.Comment = "Ravel image identity: " + string(data)
+		}
 		item.Supplier = "NOASSERTION"
 		applySPDXEntities(&item, c.Supplier, c.Manufacturer)
 		applySPDXLicenses(&item, c.Licenses)
@@ -238,7 +248,7 @@ func SPDX23(doc model.Document) ([]byte, error) {
 			return nil, fmt.Errorf("dependency references unknown component: %q -> %q", e.From, e.To)
 		}
 		relType := "DEPENDS_ON"
-		if e.Kind == "observed" {
+		if e.Kind == "observed" || e.Kind == "contains" {
 			relType = "CONTAINS"
 		}
 		rel := spdxRelationship{From: from, Type: relType, To: to}

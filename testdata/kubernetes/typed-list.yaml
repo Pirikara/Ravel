@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: PodList
+items:
+  - metadata: {name: observed-definition, namespace: demo}
+    spec:
+      containers:
+        - {name: main, image: 'registry.example.invalid/core:1'}
+      ephemeralContainers:
+        - {name: debug, image: 'registry.example.invalid/debug:1'}

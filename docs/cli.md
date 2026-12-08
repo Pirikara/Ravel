@@ -185,6 +185,21 @@ Registry references are resolved and authenticated each time; a cache hit avoids
 
 The cache stores compressed package metadata in `images-v1`, using private file permissions. Entries larger than 64 MiB before compression are skipped. Older entries are removed as new entries are saved to keep a best-effort 512 MiB disk budget across binary versions; concurrent writes can temporarily exceed that budget. Missing, incomplete, or incompatible entries are reanalyzed. An unavailable cache directory does not prevent scanning. `--no-cache` disables both reads and writes. To clear cached analyses, remove only the `images-v1` subdirectory of your chosen Ravel cache directory. Cache metadata can include information from private images; choose CI cache sharing accordingly.
 
+### Images declared by Kubernetes workloads
+
+```sh
+ravel scan ./rendered.yaml --manager kubernetes \
+  --network allow --platform linux/amd64 \
+  --output deployment.cdx.json --report deployment.coverage.json
+```
+
+Supply rendered Kubernetes YAML/JSON, a directory (optionally `--recursive`), or
+stdin (`-`). Ravel scans declared container images sequentially and preserves
+workload/container membership, selected manifest digests, and image-specific
+package occurrences. Network access and a target platform are required. See
+[Kubernetes image collections](kubernetes.md) for supported workloads, streamed
+input, deployment pinning, and diagnostics.
+
 ### Inspect, compare, and combine
 
 ```sh

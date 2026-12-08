@@ -31,6 +31,7 @@ type component struct {
 	Licenses           []licenseChoice `json:"licenses,omitempty"`
 	Supplier           *organization   `json:"supplier,omitempty"`
 	Manufacturer       *organization   `json:"manufacturer,omitempty"`
+	Components         []component     `json:"components,omitempty"`
 }
 
 type dependency struct {
@@ -81,13 +82,8 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		}
 	}
 	applyCycloneDXDevelopment(&root, rootDevelopment, nil)
-	metadata, err := cycloneDXMetadata(doc, root)
-	if err != nil {
-		return nil, err
-	}
 	out := bom{
 		BomFormat: "CycloneDX", SpecVersion: "1.7", Version: 1,
-		Metadata:   metadata,
 		Components: []component{},
 	}
 	lockAnnotations := imageLockAnnotations(doc)
@@ -105,8 +101,18 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 			kind = "file"
 		} else if c.Kind == "application" {
 			kind = "application"
+		} else if c.Kind == "container" {
+			kind = "container"
 		}
 		item := component{Type: kind, BomRef: c.ID, Name: c.Name, Version: c.Version, PURL: c.PURL, Hashes: c.Hashes}
+		if c.Kubernetes != nil {
+			data, _ := json.Marshal(c.Kubernetes)
+			item.Properties = append(item.Properties, property{Name: "ravel:kubernetes", Value: string(data)})
+		}
+		if c.Image != nil {
+			data, _ := json.Marshal(c.Image)
+			item.Properties = append(item.Properties, property{Name: "ravel:image", Value: string(data)})
+		}
 		applyCycloneDXEntities(&item, c.Supplier, c.Manufacturer)
 		applyCycloneDXLicenses(&item, c.Licenses)
 		if c.PURLBasis != "" {
@@ -173,7 +179,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 	}
 	edges := map[string][]string{}
 	for _, e := range doc.Edges {
-		if e.Condition != "" || e.Kind == "observed" {
+		if e.Condition != "" || e.Kind == "observed" || e.Kind == "contains" {
 			continue
 		}
 		edges[e.From] = append(edges[e.From], e.To)
@@ -195,6 +201,15 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 			children = []string{}
 		}
 		out.Dependencies = append(out.Dependencies, dependency{Ref: ref, DependsOn: children})
+	}
+	var err error
+	root, out.Components, err = nestContainedComponents(root, out.Components, doc.Edges)
+	if err != nil {
+		return nil, err
+	}
+	out.Metadata, err = cycloneDXMetadata(doc, root)
+	if err != nil {
+		return nil, err
 	}
 	return json.MarshalIndent(out, "", "  ")
 }

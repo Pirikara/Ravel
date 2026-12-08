@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: demo
+spec:
+  replicas: 3
+  template:
+    spec:
+      initContainers:
+        - name: prepare
+          image: registry.example.invalid/prepare:1
+      containers:
+        - name: web
+          image: registry.example.invalid/web:2
+          env:
+            - name: EXAMPLE
+              value: registry.example.invalid/not-an-image:1
+        - name: helper
+          image: registry.example.invalid/prepare:1
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: housekeeping
+  namespace: demo
+spec:
+  schedule: '0 1 * * *'
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: run
+              image: registry.example.invalid/prepare:1
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: example
+  namespace: demo
+data:
+  image: registry.example.invalid/not-an-image:1

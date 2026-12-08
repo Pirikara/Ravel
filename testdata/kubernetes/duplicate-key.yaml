@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: duplicate}
+spec:
+  containers:
+    - name: main
+      image: registry.example.invalid/first:1
+      image: registry.example.invalid/second:1

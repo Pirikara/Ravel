@@ -538,6 +538,12 @@
           "items": {
             "$ref": "#/$defs/patch"
           }
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesIdentity"
+        },
+        "image": {
+          "$ref": "#/$defs/imageIdentity"
         }
       }
     },
@@ -620,6 +626,52 @@
           "items": {
             "$ref": "#/$defs/evidence"
           }
+        }
+      }
+    },
+    "kubernetesIdentity": {
+      "type": "object",
+      "required": [
+        "apiVersion",
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "apiVersion": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "container": {
+          "type": "string"
+        },
+        "containerType": {
+          "type": "string"
+        },
+        "declaredImage": {
+          "type": "string"
+        }
+      }
+    },
+    "imageIdentity": {
+      "type": "object",
+      "required": [
+        "reference",
+        "platform"
+      ],
+      "properties": {
+        "reference": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
         }
       }
     }

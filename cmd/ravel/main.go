@@ -282,7 +282,7 @@ func runScan(args []string) int {
 
 func runScanWithProgress(args []string, progress bool) int {
 	path := "."
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+	if len(args) > 0 && (args[0] == "-" || !strings.HasPrefix(args[0], "-")) {
 		path = args[0]
 		args = args[1:]
 	}
@@ -330,6 +330,13 @@ func runScanWithProgress(args []string, progress bool) int {
 	if *imageSource != "registry" && *imageSource != "docker" {
 		fmt.Fprintln(os.Stderr, "ravel: --image-source must be registry or docker")
 		return 2
+	}
+	if *manager == "kubernetes" {
+		if *all || *resolve || *allowExec || *imageSource != "registry" || *configuration != "runtimeClasspath" || *includeTestVendor || *includeBinaries || *includeArchives || *gitRef != "" || *gitSubmodules {
+			fmt.Fprintln(os.Stderr, "ravel: Kubernetes scans accept rendered local manifests and registry images; resolver, Git, --all and --image-source options are not applicable")
+			return 2
+		}
+		return runScanKubernetes(path, *platform, *network, *format, *output, *report, *strict, *recursive, *noCache, progress, *cacheDir, *document)
 	}
 	if *gitRef != "" || *gitSubmodules || strings.HasPrefix(strings.ToLower(path), "https://") || strings.HasPrefix(strings.ToLower(path), "file://") || strings.HasPrefix(strings.ToLower(path), "ssh://") {
 		if *cacheDir != "" || *noCache {
