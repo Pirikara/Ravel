@@ -65,6 +65,7 @@ func CollectInstalled(data []byte, source, project, metadataPath string) (model.
 	doc := common.NewDocument(source, project, "composer-installed", nil)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "composer_installed_files_unverified", Name: metadataPath})
 	byName := map[string][]string{}
+	versions := map[string]string{}
 	byCapability := map[string][]string{}
 	refs := make([]string, len(packages))
 	seen := map[string]bool{}
@@ -79,6 +80,7 @@ func CollectInstalled(data []byte, source, project, metadataPath string) (model.
 		seen[name] = true
 		ref := "composer-installed:" + common.ID(metadataPath+"\x00"+name+"\x00"+pkg.Version)
 		refs[i] = ref
+		versions[ref] = pkg.Version
 		byName[name] = append(byName[name], ref)
 		for capability := range pkg.Provide {
 			if validInstalledPackageName(capability) {
@@ -160,7 +162,7 @@ func CollectInstalled(data []byte, source, project, metadataPath string) (model.
 				continue
 			}
 			condition := ""
-			if constraint != "*" {
+			if virtual && constraint != "*" {
 				condition = "composer_constraint=unverified"
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: pkg.Name})
 			}
@@ -185,9 +187,21 @@ func CollectInstalled(data []byte, source, project, metadataPath string) (model.
 				if target == refs[i] {
 					continue // A package's own capability needs no dependency edge.
 				}
+				targetCondition := condition
+				if !virtual {
+					matches, verified := literalConstraintMatch(constraint, versions[target])
+					if !matches {
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: pkg.Name})
+						continue
+					}
+					if !verified {
+						targetCondition = appendInstalledCondition(targetCondition, "composer_constraint=unverified")
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: pkg.Name})
+					}
+				}
 				dependencyEvidence := evidence
 				dependencyEvidence.Pointer = fmt.Sprintf("%s/%d/require/%s", packagePath, i, installedPointerToken(name))
-				doc.Edges = append(doc.Edges, model.Edge{From: refs[i], To: target, Kind: "depends_on", Condition: condition, Evidence: dependencyEvidence})
+				doc.Edges = append(doc.Edges, model.Edge{From: refs[i], To: target, Kind: "depends_on", Condition: targetCondition, Evidence: dependencyEvidence})
 			}
 		}
 	}

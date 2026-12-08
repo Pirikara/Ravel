@@ -455,6 +455,8 @@ def compare_relations(tool, doc, records, pop):
     graph = []
     if tool == 'ravel':
         graph = [(e.get('from'),e.get('to')) for e in doc[field] if e.get('kind') in {'depends_on','requires','direct','direct_dev'}]
+        graph += [(e.get('from'),e.get('to')) for e in doc[field] if e.get('kind')=='optional'
+                  and by_id.get(e.get('from'),{}).get('role')=='project']
     elif tool == 'syft':
         graph = [(e.get('child'),e.get('parent')) for e in doc[field] if e.get('type')=='dependency-of']
         # NuGet lock records explicitly retain Direct even without an emitted

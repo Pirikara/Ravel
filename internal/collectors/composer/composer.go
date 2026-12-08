@@ -37,9 +37,10 @@ type manifest struct {
 }
 
 type node struct {
-	ref string
-	pkg lockedPackage
-	dev bool
+	ref                string
+	pkg                lockedPackage
+	dev                bool
+	constraintVerified bool
 }
 
 var commit = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
@@ -117,9 +118,25 @@ func Collect(file, project string) (model.Document, error) {
 			}
 		}
 	}
-	resolve := func(name string) node {
+	resolve := func(name, constraint, owner string) node {
 		candidates := byName[strings.ToLower(name)]
+		filtered := make([]node, 0, len(candidates))
+		for _, candidate := range candidates {
+			matches, verified := literalConstraintMatch(constraint, candidate.pkg.Version)
+			if matches {
+				candidate.constraintVerified = verified
+				filtered = append(filtered, candidate)
+			}
+		}
+		if len(candidates) > 0 && len(filtered) == 0 {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: owner})
+			return node{}
+		}
+		candidates = filtered
 		if len(candidates) == 1 {
+			if !candidates[0].constraintVerified {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: owner})
+			}
 			return candidates[0]
 		}
 		code := "unresolved_dependency"
@@ -130,11 +147,11 @@ func Collect(file, project string) (model.Document, error) {
 		return node{}
 	}
 	for _, n := range nodes {
-		for name := range n.pkg.Require {
+		for name, constraint := range n.pkg.Require {
 			if isPlatform(name) {
 				continue
 			}
-			to := resolve(name)
+			to := resolve(name, constraint, n.pkg.Name)
 			if to.ref == "" {
 				continue
 			}
@@ -156,11 +173,11 @@ func Collect(file, project string) (model.Document, error) {
 			return model.Document{}, fmt.Errorf("invalid composer.json: %w", err)
 		}
 		for group, requires := range []map[string]string{m.Require, m.RequireDev} {
-			for name := range requires {
+			for name, constraint := range requires {
 				if isPlatform(name) {
 					continue
 				}
-				to := resolve(name)
+				to := resolve(name, constraint, "root")
 				if to.ref == "" {
 					continue
 				}
