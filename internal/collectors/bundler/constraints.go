@@ -1,9 +1,10 @@
 package bundler
 
 import (
-	"github.com/Pirikara/Ravel/internal/rubyversion"
 	"regexp"
 	"strings"
+
+	"github.com/Pirikara/Ravel/internal/rubyversion"
 )
 
 var numericGemRequirement = regexp.MustCompile(`^(>=|<=|~>|!=|=|>|<)?\s*([0-9]+(?:\.[0-9]+)*)$`)
