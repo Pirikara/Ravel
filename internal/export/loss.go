@@ -29,7 +29,7 @@ func Losses(doc model.Document, format string) []Loss {
 			annotatedEdges++
 		} else if edge.Condition != "" {
 			conditional++
-		} else if edge.Kind != "" {
+		} else if edge.Kind != "" && edge.Kind != "contains" {
 			edgeKinds++
 		}
 	}

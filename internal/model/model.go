@@ -32,6 +32,27 @@ type Component struct {
 	Licenses     []LicenseDeclaration `json:"licenses,omitempty"`
 	Supplier     *EntityAssertion     `json:"supplier,omitempty"`
 	Manufacturer *EntityAssertion     `json:"manufacturer,omitempty"`
+	Kubernetes   *KubernetesIdentity  `json:"kubernetes,omitempty"`
+	Image        *ImageIdentity       `json:"image,omitempty"`
+}
+
+// KubernetesIdentity describes a declaration, not an observed running Pod.
+// An empty namespace remains unspecified instead of borrowing kubeconfig state.
+type KubernetesIdentity struct {
+	APIVersion    string `json:"apiVersion"`
+	Kind          string `json:"kind"`
+	Namespace     string `json:"namespace,omitempty"`
+	Name          string `json:"name"`
+	Container     string `json:"container,omitempty"`
+	ContainerType string `json:"containerType,omitempty"`
+	DeclaredImage string `json:"declaredImage,omitempty"`
+}
+
+// ImageIdentity records the selected immutable manifest, not a mutable tag or
+// an assertion that this image has been deployed.
+type ImageIdentity struct {
+	Reference string `json:"reference"`
+	Platform  string `json:"platform"`
 }
 
 // LicenseDeclaration records package metadata, not a license conclusion or a

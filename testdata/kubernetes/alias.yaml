@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: aliases}
+spec:
+  containers:
+    - &main {name: main, image: 'registry.example.invalid/core:1'}
+    - *main

@@ -1,0 +1,5 @@
+apiVersion: example.invalid/v1
+kind: ExampleDatabase
+metadata: {name: database}
+spec:
+  image: registry.example.invalid/not-statically-resolved:1

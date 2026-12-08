@@ -51,6 +51,10 @@ ravel scan ./app.jar --output artifact.cdx.json
 
 # A container image from a registry
 ravel scan alpine:3.23 --output image.cdx.json
+
+# Images declared by rendered Kubernetes manifests
+ravel scan ./rendered.yaml --manager kubernetes \
+  --network allow --platform linux/amd64 --output deployment.cdx.json
 ```
 
 For a remote Git repository, choose a revision explicitly:
@@ -71,6 +75,7 @@ Git scans record the resolved commit; image scans record the selected manifest d
 | Go, Rust & native packages | Go modules and binaries, Cargo, SwiftPM, CocoaPods, Conan |
 | More language ecosystems | Bundler, RubyGems, Composer, Dart Pub, Julia, Mix/Rebar, R, Conda |
 | Systems & applications | Debian, Alpine, RPM, container images, WordPress plugins |
+| Kubernetes deployments | Rendered YAML/JSON, workload and container identities, image SBOMs |
 
 See the [full input matrix](docs/supported-inputs.md) for supported formats, versions, and layouts, and [known limits](docs/limitations.md) for their boundaries.
 
