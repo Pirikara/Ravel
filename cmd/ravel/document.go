@@ -10,6 +10,7 @@ import (
 )
 
 type documentOptions struct {
+	result       *model.Document
 	Author       string
 	Email        string
 	Organization string

@@ -3,6 +3,7 @@ module github.com/Pirikara/Ravel
 go 1.27
 
 require (
+	deps.dev/util/semver v0.0.0-20261210221507-d305aa4f6a17
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/anchore/go-rpmdb v0.2.2
 	github.com/aws/aws-sdk-go-v2 v1.49.1
