@@ -91,6 +91,26 @@ func TestVulnRepositoryLifecycle(t *testing.T) {
 	if string(before) != string(after) || calls != 2 {
 		t.Fatal("snapshot replay differs or used the network")
 	}
+	// A correction that explicitly excludes this release conflicts with the
+	// repository advisory. Keep both publisher assertions and clear the CI gate.
+	raw, err := os.ReadFile(corpus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correction := strings.ReplaceAll(string(raw), `"status":"affected"`, `"status":"unaffected"`)
+	if err := os.WriteFile(corpus, []byte(correction), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code := runVuln(append(args, "--cve-list", corpus, "--fail-on", "high")); code != 0 {
+		t.Fatal(code)
+	}
+	r = read()
+	if len(r.Findings) != 2 || r.Findings[0].Status != "conflicting" || !r.Partial || r.ThresholdMet {
+		t.Fatalf("conflict lost: %+v", r)
+	}
+	if err := os.WriteFile(corpus, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	withdrawn = "2099-02-01"
 	if code := runVuln(append(args, "--cve-list", corpus)); code != 0 {
 		t.Fatal(code)
