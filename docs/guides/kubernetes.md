@@ -27,7 +27,7 @@ helm template example ./chart | ravel scan - --manager kubernetes \
 
 Helm is one possible producer of this input. Ravel itself reads the resulting
 objects statically, using registry credentials through the same mechanism as
-an individual [image scan](cli.md#a-container-image).
+an individual [image scan](images.md#container-images).
 
 ## What the inventory describes
 

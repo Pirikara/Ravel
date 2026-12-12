@@ -15,7 +15,8 @@ Within a stable minor series, documented commands, flags, default output format,
 | `0` | The command completed successfully. This alone does not establish complete scan coverage. |
 | `1` | An input, scan, update, or other operation failed. |
 | `2` | Invalid command usage. |
-| `3` | `scan`, `merge`, or `enrich` completed with coverage issues under `--strict`, or `validate` failed its quality profile; requested output was written. |
+| `3` | Coverage is partial under `--strict`, or `validate` failed its quality profile. The command wrote the requested output. |
+| `4` | `vuln --fail-on` found an affected occurrence at or above the selected severity. If strict coverage also fails, exit code `3` takes precedence. See [advisory reports](../guides/advisories.md#ci-exit-codes). |
 
 `diff` returns `0` when the comparison succeeds, including when differences exist. An available update also returns `0` with `update --check`. Neither command's exit status is a change detector.
 

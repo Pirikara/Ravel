@@ -2,7 +2,7 @@
 
 Ravel has complementary checks for package detection accuracy:
 
-1. The checked-in [DeepBits fixtures](../testdata/groundtruth/deepbits/README.md) run in the integration suite. They compare package name/version multisets, 101 Composer dependency edges, and declared origins where the reference provides them.
+1. The checked-in [DeepBits fixtures](../../testdata/groundtruth/deepbits/README.md) run in the integration suite. They compare package name/version multisets, 101 Composer dependency edges, and declared origins where the reference provides them.
 2. `scripts/groundtruth_bbp.py` checks five fixed, local BBP snapshots against their package-manager lock records: npm, Cargo, Composer, NuGet, and SwiftPM. The snapshots and generated results stay under the ignored `comparison/` directory.
 3. `scripts/groundtruth_images.py` checks eight locally cached images with their package manager or runtime records, then scans the same images with Ravel. The checks cover `apk`, `dpkg-query`, `pip`, RubyGems, Conda, npm, Composer's runtime `InstalledVersions` API, and a .NET application's selected `.deps.json` targets and published runtime assets. They also check pip's embedded `vendor.txt`, Conda build strings and recorded archive URLs via `conda list --explicit`, npm's global installation paths, and the Python, Redis, Ruby, Node, and PHP runtime versions. Image IDs are recorded so mutable tags cannot silently stand in for the same sample.
 
@@ -34,7 +34,7 @@ The checks answer a narrow question: whether Ravel faithfully emits the package 
 
 ## Upstream regression conditions
 
-The original fixtures exercised by [`TestUpstreamRegressionConditions`](../integration/upstream_regression_test.go) cover opaque pnpm archive identities, registry-prefixed keys, overlapping importers, multi-document locks, Python version forks and package-level resolution context, bundled npm dependencies, incomplete Yarn records, and whitespace-only Bundler dependency lines. `TestPeerOccurrenceOutputDeterministic` checks stable output while preserving separate peer occurrences.
+The original fixtures exercised by [`TestUpstreamRegressionConditions`](../../integration/upstream_regression_test.go) cover opaque pnpm archive identities, registry-prefixed keys, overlapping importers, multi-document locks, Python version forks and package-level resolution context, bundled npm dependencies, incomplete Yarn records, and whitespace-only Bundler dependency lines. `TestPeerOccurrenceOutputDeterministic` checks stable output while preserving separate peer occurrences.
 
 These cases were written independently after reviewing [Trivy parser tests](https://github.com/aquasecurity/trivy/tree/6ec0da294/pkg/dependency/parser) and [Syft cataloger tests](https://github.com/anchore/syft/tree/12f0e2d8/syft/pkg/cataloger). They do not copy their implementations or fixture files. The input declarations define the expected identities and edges. A tool's choice to merge peer occurrences or assign a registry coordinate to a local project is not automatically adopted as ground truth.
 
