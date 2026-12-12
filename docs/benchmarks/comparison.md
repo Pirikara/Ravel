@@ -1,0 +1,217 @@
+# Compare Ravel, Syft, and Trivy
+
+The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
+runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
+The default `all-contracts` suite selects **all 629 authored contracts** and their
+633 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The seven observed container images remain outside this
+comparison. Logical source-record links and named Node scopes are evaluated
+by the native Ravel contract; they remain unscored in the common three-tool
+projection. `reviewed20` retains the previous 20-case selection from corpus
+PRs #10 and #11. Neither selection represents a random project sample or supports
+an overall tool ranking.
+
+```sh
+gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main
+gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
+  -f suite=reviewed20
+gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
+  -f case_id=jar-bundled-inventory-contract
+```
+
+The optional `case_id` selects a contract within the selected suite;
+`timeout_seconds` defaults to 300 per scan (1–1800). The job runs natively on
+Linux ARM64. Corpus, Syft/Trivy manifests and Trivy's Java DB are pinned by
+immutable digests. Ravel is built from the selected workflow revision. Tools
+and the approximately 1 GB compressed Java DB are acquired before scanning.
+Per-tool execution states and partial results are saved in each case directory;
+the aggregate report is refreshed after each case, avoiding repeated rewrites
+of the entire suite around each individual scan. The consumer verifies the unpacked DB's SHA-256; it never substitutes a newer
+snapshot on failure. Scans run sequentially and offline with a 1 GiB combined
+memory/swap limit. The scan step has a 25-minute limit and the whole job a
+40-minute limit; increasing a per-scan timeout does not extend those limits.
+
+Syft uses all built-in package catalogers, with bounded nested archive handling
+for Wheel and NuGet. Available development-dependency options are enabled;
+Trivy's flag applies to npm, yarn and Gradle, not every ecosystem. Trivy uses
+CycloneDX output, rootfs mode for package artifacts, and its experimental RPM
+archive analyzer. Exact commands, image IDs, tool versions, DB and input hashes
+accompany every result. Docker image IDs can use different digest representations
+across storage backends; the pinned manifest reference identifies the external
+producer image across environments.
+
+## Common coordinate projection
+
+All three adapters convert their output into the same records: identifier,
+ecosystem, name, version, role and source evidence. The same set comparison
+then selects package records for the population's ecosystem, or project records
+for an explicit `declared-project` population. It never selects records by
+expected names. Runtime and document-scope nodes are excluded. Declared,
+installed and artifact lifecycles are **not independently scored or filtered**
+in this cross-tool projection: it compares package coordinates across the
+whole isolated fixture. These results are not full lifecycle-contract passes.
+
+The common projection also recognizes explicit uv `editable = "."` or
+`virtual = "."` project roots from hashed input records. It matches both the
+input path and normalized coordinate, independently of the expected package
+set. This rule applies to all three producers; Trivy's uv result graph supplies
+the input path that its library nodes omit. An equal-coordinate package from
+another input remains package inventory. Merely being a single graph child
+does not establish project identity.
+
+Source-specific interpretation is explicit and reviewable. Maven and Hex names
+use PURL identity; RPM/DEB epochs and releases are retained. Syft's Rebar and
+gemspec `UNKNOWN` sentinels map to unknown versions only with the corresponding
+cataloger and missing metadata version. Actual Git revisions remain versions
+when a producer reports them that way. Syft POM project metadata, source
+package.json records and matching lock roots identify projects. Trivy's explicit
+language-result scopes are excluded; POM/go.mod graph links identify project
+nodes, and its reserved Go `stdlib` identity is treated as runtime. An RPM
+`rpm-sigmd5` digest source can classify a package even when OS identification
+and its PURL are absent. Unclassifiable records or missing names remain visible
+as `scope_unresolved`; they are never repaired using the expected ecosystem.
+
+Syft Java-POM `UNKNOWN` is normalized only when its native metadata omits a
+version and every recorded input path proves an omitted direct version with
+no matching local management entry. Those POM bytes are hash-checked. Literal
+`UNKNOWN`, unresolved property expressions, and absent input proof retain the
+reported value; this rule never reads expected identities or supplies a version.
+
+Ravel's existing lifecycle-specific scorer also runs as an **audit**, recorded
+in `native_lifecycle_audit`. A difference between that audit and the common
+projection is reported; the audit cannot replace the primary result. Adapter
+tests feed equivalent logical records through all three producers and exercise
+scope, roots, aliases, unknown versions and incomplete output. These tests make
+assumptions inspectable; they do not constitute independent review.
+
+## Read the comparison
+
+The Japanese summary separates execution from coordinate matching. `exact`
+means the scoped coordinate sets match. **A green workflow means all three
+tools completed and Ravel matched; it does not mean Syft and Trivy matched.**
+External-tool differences stay visible without failing the job. Setup,
+execution, timeout or adapter failures fail the run; Ravel differences also fail.
+Conan 2 scores all recorded candidates; Julia scores a standalone Manifest;
+artifact cases score physical inventory. Scope differences need interpretation,
+not a blanket claim that a tool lacks an ecosystem.
+
+The report includes per-case differences, exact-case counts, and micro precision,
+recall and F1 over population-coordinate observations. A coordinate repeated in another
+case or another named population counts again. A case is exact only if every
+population matches. Empty populations contribute no coordinates to these averages. A full-suite micro average is unavailable if any selected case
+is unfinished or has unresolved classification; such cases are not silently
+omitted. Their missing/extra lists are provisional classified-only differences,
+not confirmed false-negative/false-positive counts.
+PURL correctness, hashes, named root scopes, source-record preservation, Gradle configuration memberships, lifecycle, placement and runtime activation remain
+explicitly unscored for all three producers.
+
+Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,
+converted records with classification evidence, the report, every native output
+and stderr log, and setup metadata. Checkpoints occur before and after every
+scan. Artifact upload is attempted after failure and retains data for 14 days;
+results are never committed. The report also appears in the job log and summary.
+Artifact downloads may require GitHub sign-in. Anyone can fork the repository
+and rerun this read-only workflow without repository secrets. Reproducibility
+is distinct from third-party verification of the expectations.
+
+For local replay, use native Linux ARM64 Docker images (including Docker on
+Apple Silicon), Python 3.11+, the pinned corpus checkout, and a Ravel container
+whose `version` includes the full source SHA. Pull the pinned producer images
+and download the pinned Java DB using the workflow's acquisition step, then:
+
+```sh
+python3 scripts/compare_benchmark.py \
+  --corpus /path/to/sbom-benchmark --ravel-image ravel-comparison:local \
+  --ravel-commit FULL_RAVEL_COMMIT_SHA --java-cache /path/to/java-cache \
+  --suite all-contracts --output /path/to/new-comparison-directory
+```
+
+Review changes to versions, schemas, normalizations, case selection and DB
+snapshots together through a pull request. These define the experiment;
+changing them can change results without a scanner regression.
+
+## Secondary dependency relations
+
+Each population that requests `dependency_edges` additionally compares directed
+package-coordinate pairs using Ravel depends_on/requires links, Syft's reversed
+`dependency-of` relationships, or Trivy CycloneDX dependencies. Containment and
+document scopes are excluded. Populations requesting `root_dependencies` also
+compare `root_targets`: the distinct potential project-to-package target set.
+This secondary metric deliberately drops named scopes; it is not a full
+`root_dependencies` contract pass. Native Ravel-only scoring still tests those
+Python/Maven scopes separately.
+
+Relation states and population counts are separate from the primary coordinate
+case totals. Missing native graph fields are unsupported, and dangling or
+ambiguous package endpoints are unresolved, never a successful empty graph.
+Input-record graphs, edge conditions, runtime activation, and physical
+placement remain unscored in this comparison. A coordinate match can therefore
+coexist with missing or extra relation assertions. Each difference is retained
+in JSON and the Japanese report; existing raw producer output remains available.
+
+## Status-aware origin comparison
+
+NuGet relation projection recognizes Syft's native `Project` entry type as a
+project role, and its `Direct` type supplies a potential outer-root target even
+without a separate root artifact. Trivy's `packages.lock.json` language-result
+scope is the root endpoint of its emitted package links; it is not package
+inventory or an individual referenced-project identity. This rule does not
+reinterpret flat `packages.config` entries as known direct references.
+
+Origin population totals are separate from coordinate and relation totals.
+The adapter compares sets of coordinate/kind/URL/revision/subdirectory tuples,
+keeping declared sources separate from installation-recorded sources. It never
+uses expected identities to select output and never fills missing URLs from
+registry defaults, PURLs, homepages or a NuGet source configuration.
+
+| Native producer / records | declared_origins | recorded_origins |
+| --- | --- | --- |
+| Ravel JSON | Native origins with status declared | Native origins with status recorded_in_install_metadata |
+| Syft npm package-lock / Cargo lock entries | Explicit resolved/source locators; local paths excluded | Unsupported |
+| Other Syft records | Unsupported | Unsupported |
+| Current Trivy CycloneDX adapter | Unsupported | Unsupported |
+
+An unsupported result describes this adapter/format combination, not universal
+tool capability, and is never counted as a successful empty set. Syft npm v1 Git
+URIs in the native version field can supply a source locator, but the reported
+coordinate is preserved, so a locator attached to a wrong version still fails.
+Unrepresentable supported locators are unresolved. Clean locators strip userinfo,
+query and fragment fields while retaining an explicit VCS revision separately.
+Recorded/declared sources do not attest actual acquisition or authentic bytes.
+Per-input-record source correspondence remains unscored in the cross-tool run.
+
+
+## Go replacements and Cargo project conditions
+
+The optional `go_replacements` metric compares explicit Go module/local
+replacement declarations separately from required coordinates and URL origins.
+Module replacements preserve a target path/version; local replacements preserve
+a relative path with no module version. Go declared populations intentionally
+retain require coordinates rather than treating a fork as the original module's
+release. A producer that chooses effective replacement identity can therefore
+differ on this declaration contract; that is not a universal precision claim.
+Go root scopes score direct require declarations without inventing package edges.
+
+Cargo native root conditions preserve canonical dependency names, aliases,
+optional/target declarations and explicit literal workspace-member manifests.
+No feature/host selection, inherited workspace version or glob membership is
+claimed. `source_records` checks each external lock record separately.
+The common coordinate projection classifies source-less Cargo lock records as
+projects only when hashed adjacent/member manifests prove their name/version.
+The same path-qualified rule applies to all three tools and does not consult
+gold names. Equal-coordinate records in another input remain inventory.
+
+Go replacement comparison is currently adapted from Ravel's declared origin
+records. Syft/Trivy carriers for this metric are explicitly unsupported; their
+capabilities are not inferred from that adapter status. Cross-tool root targets
+still do not score named conditions; the native Ravel contract checks those
+conditions separately.
+
+Trivy's anonymous virtual Cargo workspace node is classified as a scope only
+when a hashed adjacent manifest proves a package-less workspace and its native
+graph links exactly to all independently proven member records. Native Cargo
+metadata and the anonymous manifest-hash identity shape are also required.
+Missing input proof, wrong paths or incomplete/extra child links remain
+unclassified. This follows the pinned
+[Trivy implementation](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/analyzer/language/rust/cargo/cargo.go);
+it does not repair package names or versions from expectations.

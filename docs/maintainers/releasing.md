@@ -1,6 +1,6 @@
 # Releasing Ravel
 
-Stable releases use `vX.Y.Z` tags and are published as normal GitHub Releases marked Latest. Beta releases use `vX.Y.Z-beta.N` tags and remain GitHub prereleases. The [Release workflow](../.github/workflows/release.yml) handles the full release from one manual run.
+Stable releases use `vX.Y.Z` tags and are published as normal GitHub Releases marked Latest. Beta releases use `vX.Y.Z-beta.N` tags and remain GitHub prereleases. The [Release workflow](../../.github/workflows/release.yml) handles the full release from one manual run.
 
 1. Merge the changes to `main` and confirm its CI succeeds.
 2. In GitHub Actions, open **Release**, select **Run workflow** on `main`, and enter the new tag (for example `v0.1.0`). Alternatively, run `gh workflow run release.yml --ref main -f tag=v0.1.0`.
@@ -12,4 +12,4 @@ The tap update uses the `HOMEBREW_TAP_DEPLOY_KEY` Actions secret, a write-enable
 
 If `docs/releases/TAG.md` exists, its contents become the release notes; otherwise notes are generated from the preceding tagged commit. Publish increasing stable versions. Once the Homebrew formula has a stable version, beta releases leave it unchanged; older releases also cannot replace a newer formula in the same channel. Betas remain available as versioned GitHub downloads and GHCR images.
 
-Before a stable release, confirm the [compatibility policy](compatibility.md), input matrix, and known limits describe the release. After publishing, verify the GitHub Latest release, versioned container, Homebrew installation, and `ravel update --channel stable` path.
+Before a stable release, confirm the [compatibility policy](../reference/compatibility.md), input matrix, and known limits describe the release. After publishing, verify the GitHub Latest release, versioned container, Homebrew installation, and `ravel update --channel stable` path.
