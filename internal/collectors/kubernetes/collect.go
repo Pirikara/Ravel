@@ -76,7 +76,7 @@ func collect(plan Plan, platform string, scan imageScanner) (model.Document, err
 					manifestEvidence := model.Evidence{Collector: "oci-registry", InputPath: resolved.Name(), InputDigest: resolved.DigestStr(), Method: "image-manifest"}
 					purl := packageurl.NewPackageURL("oci", "", filepath.Base(resolved.RepositoryStr()), resolved.DigestStr(), packageurl.QualifiersFromMap(map[string]string{"repository_url": resolved.Context().Name(), "arch": strings.Split(platform, "/")[1]}), "").ToString()
 					doc.Components = append(doc.Components, model.Component{ID: imageID, Kind: "container", Name: resolved.Context().Name(), Version: resolved.DigestStr(), Platform: platform, PURL: purl, PURLBasis: "source_qualified", Image: &model.ImageIdentity{Reference: resolved.Name(), Platform: platform}, Evidence: []model.Evidence{c.evidence, manifestEvidence}})
-					if err := appendImage(&doc, input, imageID, resolved.Name()); err != nil {
+					if err := common.AppendArtifact(&doc, input, imageID, resolved.Name(), "image="+resolved.Name()); err != nil {
 						return model.Document{}, err
 					}
 				}
@@ -92,61 +92,4 @@ func collect(plan Plan, platform string, scan imageScanner) (model.Document, err
 	}
 	common.Finalize(&doc)
 	return doc, nil
-}
-
-func appendImage(doc *model.Document, input model.Document, imageID, reference string) error {
-	ids := map[string]string{"root": imageID}
-	for _, c := range input.Components {
-		if c.ID == "" || c.ID == "root" || ids[c.ID] != "" {
-			return errors.New("invalid image component identity")
-		}
-		ids[c.ID] = imageID + ":" + common.ID(c.ID)
-	}
-	for _, c := range input.Components {
-		c.ID = ids[c.ID]
-		c.Context = strings.TrimSpace(c.Context + " image=" + reference)
-		doc.Components = append(doc.Components, c)
-	}
-	for _, e := range input.Edges {
-		from, to := ids[e.From], ids[e.To]
-		if from == "" || to == "" {
-			return errors.New("image dependency references an unknown component")
-		}
-		if e.From == "root" && e.Condition == "" && (e.Kind == "installed" || e.Kind == "observed") {
-			e.Kind = "contains"
-		}
-		e.From, e.To = from, to
-		doc.Edges = append(doc.Edges, e)
-	}
-	for _, o := range input.Origins {
-		if ids[o.Occurrence] == "" {
-			return errors.New("image origin references an unknown component")
-		}
-		o.Occurrence = ids[o.Occurrence]
-		doc.Origins = append(doc.Origins, o)
-	}
-	for _, d := range input.Development {
-		if ids[d.Occurrence] == "" {
-			return errors.New("image development record references an unknown component")
-		}
-		d.Occurrence = ids[d.Occurrence]
-		doc.Development = append(doc.Development, d)
-	}
-	for _, r := range input.Runtimes {
-		r.Scope = reference + ":" + r.Scope
-		doc.Runtimes = append(doc.Runtimes, r)
-	}
-	doc.Sources = append(doc.Sources, reference)
-	doc.Coverage.Inputs = append(doc.Coverage.Inputs, model.InputCoverage{Project: input.Project, Source: reference, Manager: input.Coverage.Manager, GraphState: input.Coverage.GraphState, OriginState: input.Coverage.OriginState, Packages: input.Coverage.Packages, Edges: input.Coverage.Edges, Issues: input.Coverage.Issues})
-	for _, issue := range input.Coverage.Issues {
-		issue.Scope = reference + ":" + issue.Scope
-		doc.Coverage.Issues = append(doc.Coverage.Issues, issue)
-	}
-	if input.Coverage.GraphState != "complete_for_scope" {
-		doc.Coverage.GraphState = "partial"
-	}
-	if input.Coverage.OriginState != "complete_for_scope" {
-		doc.Coverage.OriginState = "partial"
-	}
-	return nil
 }

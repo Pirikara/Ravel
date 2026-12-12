@@ -18,6 +18,17 @@ lifecycle are recorded automatically. Use `ravel validate FILE --format json`
 for a separate offline quality report. See [SBOM metadata and quality](quality.md)
 for file syntax, format mappings, profile rules, and reproducible timestamps.
 
+## AWS workloads
+
+Use `ravel aws` to inventory workloads across the account's enabled regions
+with AWS SDK credentials or a named role profile. Add `--region REGION` to
+scan a single region. See [AWS workload SBOMs](aws.md) for permissions and coverage.
+
+```sh
+ravel aws --profile production-readonly --network allow \
+  --output workloads.cdx.json --report coverage.json
+```
+
 ## Update Ravel
 
 The `update` command contacts the public GitHub Releases API:

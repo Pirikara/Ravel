@@ -158,6 +158,7 @@ type Coverage struct {
 	GraphState  string          `json:"graphState"`
 	OriginState string          `json:"originState"`
 	Platforms   []string        `json:"platforms,omitempty"`
+	Regions     []string        `json:"regions,omitempty"`
 	Packages    int             `json:"packages"`
 	Edges       int             `json:"edges"`
 	Issues      []Issue         `json:"issues"`

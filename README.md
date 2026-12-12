@@ -76,6 +76,7 @@ Git scans record the resolved commit; image scans record the selected manifest d
 | More language ecosystems | Bundler, RubyGems, Composer, Dart Pub, Julia, Mix/Rebar, R, Conda |
 | Systems & applications | Debian, Alpine, RPM, container images, WordPress plugins |
 | Kubernetes deployments | Rendered YAML/JSON, workload and container identities, image SBOMs |
+| [AWS workloads](docs/aws.md) | Running ECS tasks and EKS Pods, Lambda versions and layers, and EC2 Systems Manager Inventory across enabled regions |
 
 See the [full input matrix](docs/supported-inputs.md) for supported formats, versions, and layouts, and [known limits](docs/limitations.md) for their boundaries.
 
