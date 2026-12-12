@@ -215,6 +215,11 @@
         "originState": {
           "type": "string"
         },
+        "regions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
         "packages": {
           "type": "integer",
           "minimum": 0

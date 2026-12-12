@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Pirikara/Ravel/internal/collectors/oci"
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1"
@@ -112,6 +114,18 @@ func TestRegistryMultiPlatformImageSelectsRequestedManifest(t *testing.T) {
 	}
 	if err := remote.WriteIndex(ref, index); err != nil {
 		t.Fatal(err)
+	}
+	digest, err := index.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := ref.Context().Name() + "@" + digest.String()
+	if _, err := oci.CollectDeploymentImage(t.Context(), pinned, "", nil, authn.DefaultKeychain); err == nil {
+		t.Fatal("an index without a deployment platform selected a manifest")
+	}
+	deployed, err := oci.CollectDeploymentImage(t.Context(), pinned, "linux/"+otherArch, nil, authn.DefaultKeychain)
+	if err != nil || deployed.Source != ref.Context().Name()+"@"+second.Digest || deployed.Coverage.Packages != 2 {
+		t.Fatalf("wrong deployed platform or inventory: source=%q packages=%d err=%v", deployed.Source, deployed.Coverage.Packages, err)
 	}
 	defaultDoc, output, code := ociTestScan(t, reference)
 	if code != 0 || defaultDoc.Coverage.Packages != 4 || defaultDoc.Source != ref.Context().Name()+"@"+first.Digest {

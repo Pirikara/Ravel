@@ -55,31 +55,37 @@ func CollectGoBinaryFile(filename, project, relativePath string) (model.Document
 	if err != nil {
 		return model.Document{}, false, err
 	}
-	if !info.Mode().IsRegular() || info.Size() < 52 || info.Size() > maxGoBinaryDiskBytes {
+	if !info.Mode().IsRegular() {
 		return model.Document{}, false, nil
-	}
-	prefix := make([]byte, 4)
-	if _, err := file.ReadAt(prefix, 0); err != nil || !isELFMagic(prefix) && !isMachOMagic(prefix) && !isPEMagic(prefix) {
-		return model.Document{}, false, nil
-	}
-	found, err := hasGoBuildInfoMagic(file, info.Size())
-	if err != nil || !found {
-		return model.Document{}, false, err
-	}
-	if err := guardLocalGoBinaryMetadata(file, prefix, info.Size()); err != nil {
-		return model.Document{}, false, err
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return model.Document{}, false, err
-	}
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return model.Document{}, false, err
 	}
 	if relativePath == "" {
 		relativePath = filepath.Base(filename)
 	}
-	return readGoBuildInfo(file, hex.EncodeToString(hasher.Sum(nil)), filename, project, filepath.ToSlash(relativePath))
+	return CollectGoBinary(file, info.Size(), filename, project, filepath.ToSlash(relativePath))
+}
+
+// CollectGoBinary inventories the embedded build information of a seekable
+// executable. Source identifies the original evidence, including an archive member.
+func CollectGoBinary(reader io.ReaderAt, size int64, source, project, relativePath string) (model.Document, bool, error) {
+	if size < 52 || size > maxGoBinaryDiskBytes {
+		return model.Document{}, false, nil
+	}
+	prefix := make([]byte, 4)
+	if _, err := reader.ReadAt(prefix, 0); err != nil || !isELFMagic(prefix) && !isMachOMagic(prefix) && !isPEMagic(prefix) {
+		return model.Document{}, false, nil
+	}
+	found, err := hasGoBuildInfoMagic(io.NewSectionReader(reader, 0, size), size)
+	if err != nil || !found {
+		return model.Document{}, false, err
+	}
+	if err := guardLocalGoBinaryMetadata(reader, prefix, size); err != nil {
+		return model.Document{}, false, err
+	}
+	hasher := sha256.New()
+	if _, err := io.CopyN(hasher, io.NewSectionReader(reader, 0, size), size); err != nil {
+		return model.Document{}, false, err
+	}
+	return readGoBuildInfo(reader, hex.EncodeToString(hasher.Sum(nil)), source, project, relativePath)
 }
 
 func isMachOMagic(prefix []byte) bool {

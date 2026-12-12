@@ -52,6 +52,8 @@ func main() {
 		code = 0
 	case "scan":
 		code = runScan(os.Args[2:])
+	case "aws":
+		code = runAWS(os.Args[2:])
 	case "explain":
 		code = runExplain(os.Args[2:])
 	case "graph":
@@ -86,6 +88,7 @@ func buildVersion() string {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: ravel version")
+	fmt.Fprintln(os.Stderr, "       ravel aws --network allow [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
 	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
 	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")

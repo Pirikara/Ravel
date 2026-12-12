@@ -49,6 +49,57 @@ func CollectReferenceWithCache(reference, requestedPlatform string, cache *Analy
 	if err != nil {
 		return model.Document{}, fmt.Errorf("fetch image %s: %w", ref.Name(), err)
 	}
+	return collectRegistryImage(img, ref, platform, cache)
+}
+
+// CollectDeploymentImage scans a manifest identified by the deployment. For an
+// index, a platform must come from the deployment, never from the scanner host.
+func CollectDeploymentImage(ctx context.Context, reference, requestedPlatform string, cache *AnalysisCache, keychain authn.Keychain) (model.Document, error) {
+	ref, err := name.NewDigest(reference)
+	if err != nil {
+		return model.Document{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+	defer cancel()
+	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(keychain)}
+	if requestedPlatform != "" {
+		platform, err := referencePlatform(requestedPlatform)
+		if err != nil {
+			return model.Document{}, err
+		}
+		opts = append(opts, remote.WithPlatform(platform))
+	}
+	descriptor, err := remote.Get(ref, opts...)
+	if err != nil {
+		return model.Document{}, err
+	}
+	if descriptor.MediaType.IsIndex() && requestedPlatform == "" {
+		return model.Document{}, errors.New("deployed image index requires an observed platform")
+	}
+	img, err := descriptor.Image()
+	if err != nil {
+		return model.Document{}, err
+	}
+	manifest, err := img.Manifest()
+	if err != nil {
+		return model.Document{}, err
+	}
+	if manifest.Config.Size < 0 || manifest.Config.Size > maxMetadataBytes {
+		return model.Document{}, errors.New("image config exceeds limit")
+	}
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return model.Document{}, err
+	}
+	platform := v1.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant}
+	selected := platform.String()
+	if !platformName.MatchString(selected) || requestedPlatform != "" && !matchesPlatform(requestedPlatform, selected) {
+		return model.Document{}, errors.New("image platform disagrees with deployment")
+	}
+	return collectRegistryImage(img, ref, platform, cache)
+}
+
+func collectRegistryImage(img v1.Image, ref name.Reference, platform v1.Platform, cache *AnalysisCache) (model.Document, error) {
 	rawManifest, err := img.RawManifest()
 	if err != nil {
 		return model.Document{}, err
