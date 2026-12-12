@@ -95,6 +95,23 @@ Replace `package-name` with a package name or component ID from the scan. Open `
 
 Native JSON retains conditional relationships, source records, runtime declarations, and coverage details. Registry and distribution sources stay separate from development repositories. The [evidence model](docs/concepts.md) explains what each record establishes.
 
+## Check dependencies against advisories
+
+Check npm and PyPI packages in a repository, image, or saved Ravel inventory.
+Ravel reads published advisories directly from each identified upstream GitHub
+repository, including advisories awaiting a CVE ID. It also matches structured
+package and version records from the CVE List.
+
+```sh
+ravel vuln . --network allow
+ravel vuln --input scan.ravel.json --network allow --save-snapshot advisories.json
+ravel vuln --input scan.ravel.json --snapshot advisories.json
+```
+
+The report includes the matching version range, source evidence, and any gaps
+in coverage. See the [CLI guide](docs/cli.md#known-vulnerabilities) for data
+download sizes, offline use, and CI exit codes.
+
 ## Output
 
 | Format | Use it for |

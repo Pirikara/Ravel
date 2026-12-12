@@ -64,6 +64,8 @@ func main() {
 		code = runMerge(os.Args[2:])
 	case "enrich":
 		code = runEnrich(os.Args[2:])
+	case "vuln":
+		code = runVuln(os.Args[2:])
 	case "vex":
 		code = runVEX(os.Args[2:])
 	case "update":
@@ -95,6 +97,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel merge [--name PROJECT] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] INPUT.ravel.json...")
 	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem rubygems|npm|pypi] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
+	fmt.Fprintln(os.Stderr, "       ravel vuln PATH|IMAGE|--input SBOM [--network allow|deny] [--snapshot FILE|--save-snapshot FILE] [--cve-list PATH] [--format text|json] [--output FILE] [--strict] [--fail-on SEVERITY]")
 	fmt.Fprintln(os.Stderr, "       ravel vex --input INPUT.ravel.json --vex FILE.openvex.json [--format text|json] [--output FILE]")
 	fmt.Fprintln(os.Stderr, "       ravel update [--check] [--channel auto|stable|beta]")
 	fmt.Fprintln(os.Stderr, "       ravel validate INPUT [--profile ravel-baseline-1] [--format text|json] [--output FILE]")
@@ -284,6 +287,10 @@ func runScan(args []string) int {
 }
 
 func runScanWithProgress(args []string, progress bool) int {
+	return scanDocument(args, progress, nil)
+}
+
+func scanDocument(args []string, progress bool, result *model.Document) int {
 	path := "."
 	if len(args) > 0 && (args[0] == "-" || !strings.HasPrefix(args[0], "-")) {
 		path = args[0]
@@ -312,6 +319,7 @@ func runScanWithProgress(args []string, progress bool) int {
 	gitRef := fs.String("git-ref", "", "Git branch, tag, qualified ref, or full commit for a remote URL")
 	gitSubmodules := fs.Bool("git-submodules", false, "fetch pinned submodules up to three levels in a remote Git scan")
 	document := documentFlags(fs, "scan")
+	document.result = result
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -457,7 +465,7 @@ func runScanWithProgress(args []string, progress bool) int {
 	lock, selected, err := selectLock(path, info.IsDir(), *manager)
 	if err != nil {
 		if info.IsDir() && *manager == "auto" && err.Error() == "no supported lockfile found" && len(runtimeDeclarations.Requirements) > 0 {
-			return runScanAll(path, *format, *output, *report, *strict, false, false, false, false, progress)
+			return runScanAll(path, *format, *output, *report, *strict, false, false, false, false, progress, *document)
 		}
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
@@ -637,6 +645,10 @@ func writeScanResultWithProgress(doc model.Document, format, output, reportPath 
 			return 1
 		}
 		return 2
+	}
+	if len(options) > 0 && options[0].result != nil {
+		*options[0].result = doc
+		return 0
 	}
 	var data []byte
 	var err error
