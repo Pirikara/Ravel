@@ -42,6 +42,25 @@ type repository struct {
 	Issue      string         `json:"issue,omitempty"`
 	Advisories []repoAdvisory `json:"advisories"`
 }
+
+func repositoryAdvisoryURL(repo, id string) string {
+	return "https://github.com/" + repo + "/security/advisories/" + id
+}
+
+// A product without a registry identity may only inherit one unambiguous
+// package identity from the referenced advisory, across all its ranges.
+func (a repoAdvisory) singlePackage() coordinate {
+	var key coordinate
+	for _, p := range a.Packages {
+		k := normalized(p.Package.Ecosystem, p.Package.Name)
+		if !supported(k) || (key != (coordinate{}) && key != k) {
+			return coordinate{}
+		}
+		key = k
+	}
+	return key
+}
+
 type page struct {
 	ETag, Next string
 	Records    []repoAdvisory

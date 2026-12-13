@@ -27,6 +27,10 @@ var deltaName = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}_delta_CVEs_at_\d{4}Z\.zip
 var sha256Digest = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 var releaseTag = regexp.MustCompile(`^cve_(\d{4}-\d{2}-\d{2})_(\d{4})Z$`)
 
+func indexFilename(cache, digest string) string {
+	return filepath.Join(cache, "cve-index-v2-"+strings.TrimPrefix(digest, "sha256:")+".sqlite")
+}
+
 func getRelease(ctx context.Context) (string, releaseAsset, releaseAsset, error) {
 	var base, delta releaseAsset
 	var release struct {
@@ -75,7 +79,7 @@ func assetIndex(ctx context.Context, cache, tag string, a releaseAsset, delta bo
 	if !sha256Digest.MatchString(a.Digest) || a.Size <= 0 || a.Size > 2<<30 || a.URL != "https://github.com/CVEProject/cvelistV5/releases/download/"+tag+"/"+a.Name {
 		return "", errors.New("invalid CVE release metadata")
 	}
-	index := filepath.Join(cache, "cve-index-v1-"+strings.TrimPrefix(a.Digest, "sha256:")+".sqlite")
+	index := indexFilename(cache, a.Digest)
 	if fi, e := os.Stat(index); e == nil && fi.Mode().IsRegular() {
 		return index, nil
 	}
@@ -130,6 +134,7 @@ type cveRelease struct {
 }
 
 func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coordinate, online bool) (cveSource, error) {
+	legacy := false
 	indexPath := func(a releaseAsset, delta bool) (string, error) {
 		if online {
 			return assetIndex(ctx, cache, v.Tag, a, delta)
@@ -137,7 +142,15 @@ func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coo
 		if !sha256Digest.MatchString(a.Digest) {
 			return "", errors.New("invalid cached CVE revision")
 		}
-		return filepath.Join(cache, "cve-index-v1-"+strings.TrimPrefix(a.Digest, "sha256:")+".sqlite"), nil
+		current := indexFilename(cache, a.Digest)
+		if _, err := os.Stat(current); errors.Is(err, os.ErrNotExist) {
+			old := filepath.Join(cache, "cve-index-v1-"+strings.TrimPrefix(a.Digest, "sha256:")+".sqlite")
+			if _, err := os.Stat(old); err == nil {
+				legacy = true
+				return old, nil
+			}
+		}
+		return current, nil
 	}
 	base, err := indexPath(v.Base, false)
 	if err != nil {
@@ -155,6 +168,7 @@ func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coo
 		return cveSource{}, err
 	}
 	r.Revision = v.Tag + " " + strings.TrimSpace(v.Base.Digest+" "+v.Delta.Digest)
+	r.RepositoryLinks = !legacy
 	return r, nil
 }
 

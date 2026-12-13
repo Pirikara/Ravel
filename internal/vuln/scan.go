@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,10 +29,11 @@ type Snapshot struct {
 	EnrichmentIssues  []model.Issue         `json:"enrichmentIssues,omitempty"`
 	Repositories      map[string]repository `json:"repositories"`
 	CVE               cveSource             `json:"cve"`
+	OSV               *osvSource            `json:"osv,omitempty"`
 }
 type Options struct {
-	Network, Repository, CVE bool
-	CacheDir, CVEList        string
+	Network, Repository, CVE, OSV bool
+	CacheDir, CVEList             string
 }
 
 func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, error) {
@@ -64,24 +66,17 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 	if e != nil {
 		return s, e
 	}
-	var keys []coordinate
+	lookups := map[coordinate]bool{}
 	repos := map[string]bool{}
 	for _, c := range occs {
 		if !supported(c.Key) {
 			continue
 		}
-		keys = append(keys, c.Key)
+		lookups[c.Key] = true
 		for r := range c.Repositories {
 			repos[r] = true
 		}
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].Ecosystem != keys[j].Ecosystem {
-			return keys[i].Ecosystem < keys[j].Ecosystem
-		}
-		return keys[i].Name < keys[j].Name
-	})
-	keys = slices.Compact(keys)
 	if o.Repository {
 		// The token is sent only to the fixed GitHub API origin.
 		g := githubSource{client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, base: "https://api.github.com", dir: dir, token: os.Getenv("RAVEL_GITHUB_TOKEN")}
@@ -92,13 +87,28 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 		slices.Sort(names)
 		for _, r := range names {
 			s.Repositories[r] = g.load(ctx, r, o.Network)
+			for _, a := range s.Repositories[r].Advisories {
+				if a.Withdrawn == "" && !a.CachedOnly && cveID.MatchString(a.CVE) && lookups[a.singlePackage()] {
+					lookups[coordinate{advisoryIndex, repositoryAdvisoryURL(r, a.ID)}] = true
+				}
+			}
 		}
 	}
-	if o.CVE && len(keys) > 0 {
+	if o.CVE && len(lookups) > 0 {
+		keys := slices.Collect(maps.Keys(lookups))
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i].Ecosystem != keys[j].Ecosystem {
+				return keys[i].Ecosystem < keys[j].Ecosystem
+			}
+			return keys[i].Name < keys[j].Name
+		})
 		s.CVE, e = loadCVEs(ctx, dir, o.CVEList, keys, o.Network)
 		if e != nil {
 			s.CVE.Issue = e.Error()
 		}
+	}
+	if o.OSV {
+		s.OSV = collectOSV(ctx, dir, occs, o.Network)
 	}
 	return s, nil
 }
@@ -108,7 +118,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 	if e != nil {
 		return Report{}, e
 	}
-	if s.Format != "ravel-advisories-1" || s.Inventory != h || (!s.RepositoryEnabled && !s.CVEEnabled) {
+	if s.Format != "ravel-advisories-1" || s.Inventory != h || (!s.RepositoryEnabled && !s.CVEEnabled && s.OSV == nil) {
 		return Report{}, errors.New("incompatible advisory snapshot or different SBOM inventory")
 	}
 	encoded, e := json.Marshal(s)
@@ -123,6 +133,10 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		r.Sources = append(r.Sources, "cvelistV5")
 		r.CVERecords = s.CVE.Records
 		r.CVEIndexedClaims = s.CVE.Indexed
+	}
+	if s.OSV != nil {
+		r.Sources = append(r.Sources, "osv")
+		r.OSVCheckedAt = map[string]string{}
 	}
 	for _, i := range doc.Coverage.Issues {
 		r.Issues = append(r.Issues, Issue{i.Scope, "inventory", i.Code})
@@ -140,7 +154,12 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		}
 	}
 	byPkg := map[coordinate][]cveClaim{}
+	byAdvisory := map[string][]cveClaim{}
 	for _, a := range s.CVE.Claims {
+		if a.RepositoryAdvisory != "" {
+			byAdvisory[a.RepositoryAdvisory] = append(byAdvisory[a.RepositoryAdvisory], a)
+			continue
+		}
 		k := a.Product.key()
 		byPkg[k] = append(byPkg[k], a)
 	}
@@ -168,6 +187,20 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 			continue
 		}
 		supportedCount++
+		if s.OSV != nil {
+			if q, ok := osvCoordinate(c); ok {
+				if result, ok := s.OSV.Results[q.key()]; ok && result.Query == q {
+					if result.Checked != "" {
+						r.OSVCheckedAt[q.key()] = result.Checked
+					}
+					usable = usable || result.Checked != "" || len(result.Matches) > 0
+				}
+			} else if !s.CVEEnabled && !s.RepositoryEnabled {
+				// An excluded private or local distribution is a coverage gap,
+				// not an operational outage for an eligible OSV lookup.
+				supportedCount--
+			}
+		}
 		if s.RepositoryEnabled {
 			for name := range c.Repositories {
 				if _, ok := s.Repositories[name]; !ok {
@@ -175,7 +208,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 				}
 			}
 		}
-		f, i := match(c, s, byPkg[c.Key])
+		f, i := match(c, s, byPkg[c.Key], byAdvisory)
 		for j := range f {
 			f[j].Upstreams = upstreams[c.ID]
 		}

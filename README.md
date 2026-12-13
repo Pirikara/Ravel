@@ -99,8 +99,8 @@ Native JSON retains conditional relationships, source records, runtime declarati
 
 Check npm and PyPI packages in a repository, image, or saved Ravel inventory.
 Ravel reads published advisories directly from each identified upstream GitHub
-repository, including advisories awaiting a CVE ID. It also matches structured
-package and version records from the CVE List.
+repository, including advisories awaiting a CVE ID. It also checks the CVE
+List and queries OSV.dev by package and version when network access is enabled.
 
 ```sh
 ravel vuln . --network allow

@@ -49,7 +49,7 @@ func TestCVESyncKeepsPreviousReleaseIfNewAssetFails(t *testing.T) {
 	const id = "CVE-2099-12345"
 	const record = `{"dataType":"CVE_RECORD","cveMetadata":{"cveId":"CVE-2099-12345","state":"PUBLISHED"},"containers":{"cna":{"affected":[{"packageURL":"pkg:npm/demo","versions":[{"version":"1.0.0","status":"affected"}]}]}}}`
 	previous := cveRelease{Tag: "cve_2099-01-01_0000Z", Base: releaseAsset{Digest: digest([]byte("previous zip"))}}
-	index := filepath.Join(cache, "cve-index-v1-"+strings.TrimPrefix(previous.Base.Digest, "sha256:")+".sqlite")
+	index := indexFilename(cache, previous.Base.Digest)
 	if err := buildIndex(ctx, index, func(visit func(string, io.Reader) error) error { return visit(id+".json", strings.NewReader(record)) }, false); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,15 @@ func TestCVESyncKeepsPreviousReleaseIfNewAssetFails(t *testing.T) {
 	data, err := os.ReadFile(manifestPath)
 	if err != nil || string(data) != string(manifest) {
 		t.Fatal("failed sync replaced cached manifest", err)
+	}
+	// The old index layout has the same coordinate rows but no advisory links.
+	old := filepath.Join(cache, "cve-index-v1-"+strings.TrimPrefix(previous.Base.Digest, "sha256:")+".sqlite")
+	if err := os.Rename(index, old); err != nil {
+		t.Fatal(err)
+	}
+	s, err = loadCVEs(ctx, cache, "", keys, false)
+	if err != nil || s.RepositoryLinks || len(s.Claims) != 1 {
+		t.Fatalf("offline legacy index: %+v, %v", s, err)
 	}
 }
 

@@ -1,17 +1,119 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/vuln"
 )
+
+// Field excerpts from pallets/flask/GHSA-m2qf-hxjv-5gpq and CVE List V5
+// b9f59901f4c44ff58bbae2aa1c40a5a1439f2f26. The CVE has no PyPI coordinate.
+func TestVulnFlaskBackport(t *testing.T) {
+	fixtures := filepath.Join("..", "..", "testdata", "advisories", "flask")
+	record := filepath.Join(fixtures, "CVE-2023-30861.json")
+	advisories, err := os.ReadFile(filepath.Join(fixtures, "repository.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := http.DefaultTransport
+	t.Setenv("RAVEL_GITHUB_TOKEN", "")
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = advisoryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "api.github.com" || r.URL.Path != "/repos/pallets/flask/security-advisories" {
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(advisories))}, nil
+	})
+	dir := t.TempDir()
+	unmatched := filepath.Join(dir, "CVE-2023-30861.json")
+	raw, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unmatched, bytes.ReplaceAll(raw, []byte(`"product": "flask"`), []byte(`"product": "sibling"`)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "sbom.json")
+	output := filepath.Join(dir, "report.json")
+	snapshot := filepath.Join(dir, "snapshot.json")
+	doc := model.Document{SchemaVersion: "0.1"}
+	for _, v := range []string{"2.2.4", "2.2.5", "2.3.1", "2.3.2", "3.0.0"} {
+		doc.Components = append(doc.Components, model.Component{ID: v, Name: "Flask", Version: v, Kind: "package", PURL: "pkg:pypi/flask@" + v})
+		doc.Development = append(doc.Development, model.Development{Occurrence: v, SafeURL: "https://github.com/pallets/flask", Status: "declared"})
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"--input", input, "--format", "json", "--output", output, "--cache-dir", dir, "--strict", "--sources", "repository,cve"}
+	if got := runVuln(append(base, "--network", "allow", "--cve-list", record, "--save-snapshot", snapshot)); got != 3 {
+		t.Fatalf("collecting source snapshot: strict exit = %d", got)
+	}
+	for _, tc := range []struct {
+		name              string
+		args              []string
+		gap               string
+		unmatchedProducts int
+	}{
+		{"both", []string{"--cve-list", record}, "conflicting", 0},
+		{"offline replay", []string{"--snapshot", snapshot}, "conflicting", 0},
+		{"repository only", []string{"--sources", "repository"}, "needs_review", 0},
+		{"CVE names a sibling", []string{"--cve-list", unmatched}, "needs_review", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runVuln(append(base, tc.args...)); got != 3 {
+				t.Fatalf("strict exit = %d", got)
+			}
+			b, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report vuln.Report
+			if err = json.Unmarshal(b, &report); err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, f := range report.Findings {
+				if f.ID != "CVE-2023-30861" {
+					t.Fatal(f)
+				}
+				got[f.Version] = f.Status
+				if f.Version == "2.3.1" && tc.gap == "conflicting" {
+					evidence := map[string]string{}
+					for _, e := range f.Evidence {
+						evidence[e.Source] = e.Status
+					}
+					if evidence["cvelistV5"] != "affected" || evidence["github-repository"] != "unaffected" {
+						t.Fatalf("range evidence: %v", evidence)
+					}
+				}
+			}
+			want := map[string]string{"2.2.4": "affected", "2.2.5": "conflicting", "2.3.1": tc.gap}
+			unmatchedCount := 0
+			for _, issue := range report.Issues {
+				if issue.Source == "CVE-2023-30861" && strings.Contains(issue.Reason, "no matching CVE List product") {
+					unmatchedCount++
+				}
+			}
+			if !reflect.DeepEqual(got, want) || !report.Partial || unmatchedCount != tc.unmatchedProducts || len(report.Issues) != 2+unmatchedCount {
+				t.Fatalf("findings %v, issues %v", got, report.Issues)
+			}
+		})
+	}
+}
 
 type advisoryTransport func(*http.Request) (*http.Response, error)
 
@@ -76,7 +178,7 @@ func TestVulnRepositoryLifecycle(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	alias = id
-	if code := runVuln(append(args, "--cve-list", corpus, "--save-snapshot", snap, "--strict", "--fail-on", "high")); code != 3 {
+	if code := runVuln(append(args, "--sources", "repository,cve", "--cve-list", corpus, "--save-snapshot", snap, "--strict", "--fail-on", "high")); code != 3 {
 		t.Fatal(code)
 	}
 	r = read()
@@ -101,7 +203,7 @@ func TestVulnRepositoryLifecycle(t *testing.T) {
 	if err := os.WriteFile(corpus, []byte(correction), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if code := runVuln(append(args, "--cve-list", corpus, "--fail-on", "high")); code != 0 {
+	if code := runVuln(append(args, "--sources", "repository,cve", "--cve-list", corpus, "--fail-on", "high")); code != 0 {
 		t.Fatal(code)
 	}
 	r = read()
@@ -112,7 +214,7 @@ func TestVulnRepositoryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	withdrawn = "2099-02-01"
-	if code := runVuln(append(args, "--cve-list", corpus)); code != 0 {
+	if code := runVuln(append(args, "--sources", "repository,cve", "--cve-list", corpus)); code != 0 {
 		t.Fatal(code)
 	}
 	r = read()

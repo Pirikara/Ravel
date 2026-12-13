@@ -2,10 +2,80 @@ package vuln
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
 )
+
+func TestRepositoryLinkedProductIdentity(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "advisories", "flask")
+	read := func(name string, target any) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(b, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const repo = "pallets/flask"
+	for _, variant := range []string{"linked", "different vendor", "different product", "different upstream", "different GHSA", "different CVE", "different packageName", "registry specified", "ambiguous packages", "inferred upstream", "private distribution", "withdrawn"} {
+		t.Run(variant, func(t *testing.T) {
+			var advisories []repoAdvisory
+			var cve cveRecord
+			read("repository.json", &advisories)
+			read("CVE-2023-30861.json", &cve)
+			a := &advisories[0]
+			container := cve.Containers.CNA
+			p := container.Affected[0]
+			c := occurrence{Component: model.Component{Version: "2.3.1"}, Key: coordinate{"pypi", "flask"}, Repositories: map[string]bool{repo: true}}
+			switch variant {
+			case "different vendor":
+				p.Vendor = "other"
+			case "different product":
+				p.Product = "sibling"
+			case "different upstream":
+				container.References[0].URL = repositoryAdvisoryURL("pallets/sibling", a.ID)
+			case "different GHSA":
+				container.References[0].URL = repositoryAdvisoryURL(repo, "GHSA-xxxx-yyyy-zzzz")
+			case "different CVE":
+				cve.Metadata.ID = "CVE-2099-0001"
+			case "different packageName":
+				p.Name = "sibling"
+			case "registry specified":
+				p.Collection = "https://example.org"
+			case "ambiguous packages":
+				other := a.Packages[0]
+				other.Package.Ecosystem = "npm"
+				a.Packages = append(a.Packages, other)
+			case "inferred upstream":
+				c.Repositories[repo] = false
+			case "private distribution":
+				c.IdentityIssue = "non-default distribution"
+			case "withdrawn":
+				a.Withdrawn = "2025-01-01"
+			}
+			s := Snapshot{RepositoryEnabled: true, CVEEnabled: true, Repositories: map[string]repository{repo: {Advisories: advisories}}}
+			links := map[string][]cveClaim{}
+			if link := container.advisoryReference(p); link != "" {
+				links[link] = []cveClaim{{RepositoryAdvisory: link, ID: cve.Metadata.ID, Product: p}}
+			}
+			found, _ := match(c, s, nil, links)
+			matched := false
+			for _, f := range found {
+				for _, e := range f.Evidence {
+					matched = matched || e.Source == "cvelistV5"
+				}
+			}
+			if matched != (variant == "linked") {
+				t.Fatalf("CVE evidence: %v, findings: %+v", matched, found)
+			}
+		})
+	}
+}
 
 func TestRepositoryRanges(t *testing.T) {
 	for _, tc := range []struct{ eco, v, expr, want string }{

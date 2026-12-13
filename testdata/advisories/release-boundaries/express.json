@@ -1,0 +1,87 @@
+{
+  "package": "express",
+  "ecosystem": "npm",
+  "repository": "expressjs/express",
+  "advisoryId": "CVE-2024-29041",
+  "releaseEvidence": [
+    "https://expressjs.com/en/advanced/security-updates.html"
+  ],
+  "affected": [
+    "4.19.1",
+    "5.0.0-beta.2"
+  ],
+  "fixed": [
+    "4.19.2",
+    "5.0.0-beta.3"
+  ],
+  "conflictingInSnapshot": [],
+  "repositoryRecord": {
+    "ghsa_id": "GHSA-rv95-896h-c2vc",
+    "cve_id": "CVE-2024-29041",
+    "severity": "medium",
+    "state": "published",
+    "published_at": "2024-03-25T16:27:08Z",
+    "updated_at": "2024-03-25T16:27:09Z",
+    "vulnerabilities": [
+      {
+        "package": {
+          "name": "express",
+          "ecosystem": "npm"
+        },
+        "vulnerable_version_range": "<4.19.2",
+        "patched_versions": "4.19.2"
+      },
+      {
+        "package": {
+          "name": "express",
+          "ecosystem": "npm"
+        },
+        "vulnerable_version_range": ">=5.0.0-alpha.1, <5.0.0-beta.3",
+        "patched_versions": "5.0.0-beta.3"
+      }
+    ]
+  },
+  "cveRecord": {
+    "dataType": "CVE_RECORD",
+    "cveMetadata": {
+      "cveId": "CVE-2024-29041",
+      "assignerOrgId": "a0819718-46f1-4df5-94e2-005712e83aaa",
+      "state": "PUBLISHED",
+      "assignerShortName": "GitHub_M",
+      "dateReserved": "2024-03-14T16:59:47.614Z",
+      "datePublished": "2024-03-25T20:20:06.205Z",
+      "dateUpdated": "2024-08-02T01:03:51.705Z"
+    },
+    "containers": {
+      "cna": {
+        "providerMetadata": {
+          "orgId": "a0819718-46f1-4df5-94e2-005712e83aaa",
+          "shortName": "GitHub_M",
+          "dateUpdated": "2024-03-25T20:20:06.205Z"
+        },
+        "affected": [
+          {
+            "vendor": "expressjs",
+            "product": "express",
+            "versions": [
+              {
+                "version": ">=4.14.0, <4.19.0",
+                "status": "affected"
+              },
+              {
+                "version": ">=5.0.0-alpha.1, <5.0.0-beta.3",
+                "status": "affected"
+              }
+            ]
+          }
+        ],
+        "references": [
+          {
+            "url": "https://github.com/expressjs/express/security/advisories/GHSA-rv95-896h-c2vc"
+          }
+        ]
+      },
+      "adp": []
+    }
+  }
+}
