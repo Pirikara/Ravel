@@ -1016,44 +1016,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		nodeMetadataPaths[name] = true
 	}
 	nodeAliases, nodeLinkIssues := resolveNodePackageLinks(nodePackageLinks, nodeMetadataPaths)
-	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && nodeRuntimeBinary == nil && nodeRuntimeHeader == nil && bunBinary == nil && denoBinary == nil && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
-		doc := common.NewDocument(layout, project, "oci", nil)
-		doc.Sources = sources
-		doc.Coverage.Platforms = []string{platform}
-		doc.Coverage.GraphState = "unknown"
-		doc.Coverage.OriginState = "unknown"
-		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"}, model.Issue{Code: "image_language_packages_unscanned"})
-		doc.Coverage.Issues = append(doc.Coverage.Issues, nodeLinkIssues...)
-		doc.Coverage.Issues = append(doc.Coverage.Issues, rLibraryIssues...)
-		if goScanLimited {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_scan_limited"})
-		}
-		if rustScanLimited {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "rust_auditable_scan_limited"})
-		}
-		if pythonRuntimeLimited {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "python_runtime_scan_limited"})
-		}
-		if rubyRuntimeLimited {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ruby_runtime_scan_limited"})
-		}
-		if projectLimited {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
-		}
-		if err := correlateImageLocks(&doc, projectFiles); err != nil {
-			return model.Document{}, err
-		}
-		common.Finalize(&doc)
-		doc.Coverage.GraphState = "unknown"
-		return doc, nil
-	}
 	doc := common.NewDocument(layout, project, "oci", nil)
 	doc.Sources = sources
 	doc.Coverage.Platforms = []string{platform}
-	_, hasMainStatus := databases[statusPath]
-	if err := collectImageSystemMetadata(&doc, systemFiles, hasMainStatus, osReleases, choice.config.Architecture); err != nil {
-		return model.Document{}, err
-	}
 	if systemLimited {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_system_metadata_scan_limited"})
 	}
@@ -1073,6 +1038,24 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	}
 	if composerPackageLimited {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "composer_package_manifest_scan_limited"})
+	}
+	if projectLimited {
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
+	}
+	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && nodeRuntimeBinary == nil && nodeRuntimeHeader == nil && bunBinary == nil && denoBinary == nil && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
+		doc.Coverage.GraphState = "unknown"
+		doc.Coverage.OriginState = "unknown"
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"}, model.Issue{Code: "image_package_metadata_not_found"})
+		if err := correlateImageLocks(&doc, projectFiles); err != nil {
+			return model.Document{}, err
+		}
+		common.Finalize(&doc)
+		doc.Coverage.GraphState = "unknown"
+		return doc, nil
+	}
+	_, hasMainStatus := databases[statusPath]
+	if err := collectImageSystemMetadata(&doc, systemFiles, hasMainStatus, osReleases, choice.config.Architecture); err != nil {
+		return model.Document{}, err
 	}
 	if installedDatabases == 0 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"})
@@ -1664,14 +1647,10 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	if nodeRuntimeHeader != nil && nodeRuntimeHeader.status != "" {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_" + nodeRuntimeHeader.status, Name: nodeRuntimeHeaderPath})
 	}
-	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_language_packages_unscanned"})
 	for i := range doc.Components {
 		setImageProductPURL(&doc.Components[i])
 	}
 	collectImagePythonDirectURLs(&doc, projectFiles)
-	if projectLimited {
-		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
-	}
 	if err := correlateImageLocks(&doc, projectFiles); err != nil {
 		return model.Document{}, err
 	}

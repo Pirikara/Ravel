@@ -17,7 +17,7 @@ func TestCVEIndexOverlay(t *testing.T) {
 	delta := filepath.Join(t.TempDir(), "delta.sqlite")
 	const prefix = "CVE-2099-"
 	rec := func(suffix, state, name string) string {
-		return fmt.Sprintf(`{"dataType":"CVE_RECORD","cveMetadata":{"cveId":"%s%s","state":"%s"},"containers":{"cna":{"affected":[{"packageURL":"pkg:npm/%s","versions":[{"version":"1.0.0","status":"affected"}]}]}}}`, prefix, suffix, state, name)
+		return fmt.Sprintf(`{"dataType":"CVE_RECORD","cveMetadata":{"cveId":"%s%s","state":"%s","datePublished":"2025-10-01T00:00:00Z"},"containers":{"cna":{"affected":[{"packageURL":"pkg:npm/%s","versions":[{"version":"1.0.0","status":"affected"}]}]}}}`, prefix, suffix, state, name)
 	}
 	read := func(records map[string]string) recordReader {
 		return func(visit func(string, io.Reader) error) error {
@@ -37,7 +37,7 @@ func TestCVEIndexOverlay(t *testing.T) {
 		t.Fatal(e)
 	}
 	result, e := selectClaims(ctx, base, delta, []coordinate{{"npm", "demo"}})
-	if e != nil || result.Records != 3 || result.Indexed != 2 || len(result.Claims) != 1 || result.Claims[0].ID != prefix+"0003" {
+	if e != nil || result.Records != 3 || result.Indexed != 2 || len(result.Claims) != 1 || result.Claims[0].ID != prefix+"0003" || result.Claims[0].Published != "2025-10-01T00:00:00Z" {
 		t.Fatalf("%+v %v", result, e)
 	}
 }
@@ -73,7 +73,7 @@ func TestCVESyncKeepsPreviousReleaseIfNewAssetFails(t *testing.T) {
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
 	s, err := loadCVEs(ctx, cache, "", keys, true)
-	if err != nil || !s.CachedOnly || s.Issue == "" || !strings.HasPrefix(s.Revision, previous.Tag) || len(s.Claims) != 1 {
+	if err != nil || !s.CachedOnly || s.Checked != "" || s.Issue == "" || !strings.HasPrefix(s.Revision, previous.Tag) || len(s.Claims) != 1 {
 		t.Fatalf("%+v %v", s, err)
 	}
 	data, err := os.ReadFile(manifestPath)

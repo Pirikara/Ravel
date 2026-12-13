@@ -329,6 +329,8 @@ func cveMatch(c occurrence, a cveClaim) string {
 }
 
 type Evidence struct {
+	Published  string      `json:"publishedAt,omitempty"`
+	Observed   string      `json:"observedAt,omitempty"`
 	Related    []string    `json:"related,omitempty"`
 	OSVQuery   *osvQuery   `json:"osvQuery,omitempty"`
 	Aliases    []string    `json:"aliases,omitempty"`
@@ -362,6 +364,7 @@ type Finding struct {
 	Evidence      []Evidence          `json:"evidence"`
 }
 type Issue struct {
+	Target    string `json:"target,omitempty"`
 	Component string `json:"componentId,omitempty"`
 	Source    string `json:"source"`
 	Reason    string `json:"reason"`
@@ -416,13 +419,13 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 	listedFixes := map[string]bool{}
 	unmatchedCVEs := map[string]bool{}
 	if c.IdentityIssue != "" {
-		issues = append(issues, Issue{c.ID, "identity", c.IdentityIssue})
+		issues = append(issues, Issue{Component: c.ID, Source: "identity", Reason: c.IdentityIssue})
 	}
 	if _, ok := releaseVersion(c.Key, c.Version); !ok && !(c.Key.Ecosystem == "githubactions" && fullGitCommit.MatchString(c.Version)) && c.Commit == "" {
-		issues = append(issues, Issue{c.ID, "identity", "unresolved package version"})
+		issues = append(issues, Issue{Component: c.ID, Source: "identity", Reason: "unresolved package version"})
 	}
 	if s.RepositoryEnabled && len(c.Repositories) == 0 && (!osType(c.Key.Ecosystem) || !s.CVEEnabled && s.OSV == nil) {
-		issues = append(issues, Issue{c.ID, "repository", "no GitHub upstream identified"})
+		issues = append(issues, Issue{Component: c.ID, Source: "repository", Reason: "no GitHub upstream identified"})
 	}
 	for repo, explicit := range c.Repositories {
 		if !s.RepositoryEnabled {
@@ -434,7 +437,7 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 				continue
 			}
 			if len(a.Packages) == 0 {
-				issues = append(issues, Issue{c.ID, repo, a.ID + " has no affected package entries"})
+				issues = append(issues, Issue{Component: c.ID, Source: repo, Reason: a.ID + " has no affected package entries"})
 				continue
 			}
 			link := repositoryAdvisoryURL(repo, a.ID)
@@ -451,7 +454,7 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 				otherProduct := explicit && len(c.Repositories) == 1 && p.Package.Name == c.Key.Name && (p.Package.Ecosystem == "other" || p.Package.Ecosystem == "") && (c.Key.Ecosystem == "shards" || c.Key.Ecosystem == "conan" || c.Key.Ecosystem == "conda" || c.Key.Ecosystem == "cocoapods" || c.Key.Ecosystem == "jsr" || c.Key.Ecosystem == "julia" || c.Key.Ecosystem == "hackage" || c.Key.Ecosystem == "cran")
 				swiftProduct := p.Package.Ecosystem == "swift" && c.Key.Ecosystem == "swift" && coordinateRepo(c.Key) == repo && (strings.EqualFold(c.Key.Name, normalized("swift", p.Package.Name).Name) || strings.EqualFold(p.Package.Name, strings.TrimPrefix(repo, strings.Split(repo, "/")[0]+"/")))
 				if p.Package.Name == "" || p.Package.Ecosystem == "" && !runtimeProduct && !otherProduct {
-					issues = append(issues, Issue{c.ID, repo, a.ID + " has an incomplete package identity"})
+					issues = append(issues, Issue{Component: c.ID, Source: repo, Reason: a.ID + " has an incomplete package identity"})
 					continue
 				}
 				if !runtimeProduct && !otherProduct && !swiftProduct && normalized(p.Package.Ecosystem, p.Package.Name) != c.Key {
@@ -464,7 +467,10 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 				if a.CachedOnly || (status == affected || status == conflicting) && (c.IdentityIssue != "" || !explicit || len(c.Repositories) > 1) {
 					status = unknown
 				}
-				ev := Evidence{Source: "github-repository", ID: a.ID, Publisher: repo, URL: link, Status: status, Severity: a.Severity, Range: p.Range, Fixed: p.Fixed, Updated: a.Updated, Digest: a.Digest}
+				ev := Evidence{Source: "github-repository", ID: a.ID, Publisher: repo, URL: link, Status: status, Severity: a.Severity, Range: p.Range, Fixed: p.Fixed, Published: a.Published, Updated: a.Updated, Digest: a.Digest}
+				if rec.Issue == "" && !a.CachedOnly {
+					ev.Observed = rec.Checked
+				}
 				key := a.ID
 				if cveID.MatchString(a.CVE) {
 					key = a.CVE
@@ -491,14 +497,14 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 		if status == unaffected {
 			delete(rangeGaps, a.ID)
 		}
-		groups[a.ID] = append(groups[a.ID], Evidence{Source: "cvelistV5", ID: a.ID, Publisher: a.Provider, URL: "https://www.cve.org/CVERecord?id=" + a.ID, Status: status, Severity: a.Severity, Updated: a.Updated, Digest: a.Digest, Conditions: &a.Product})
+		groups[a.ID] = append(groups[a.ID], Evidence{Source: "cvelistV5", ID: a.ID, Publisher: a.Provider, URL: "https://www.cve.org/CVERecord?id=" + a.ID, Status: status, Severity: a.Severity, Published: a.Published, Updated: a.Updated, Digest: a.Digest, Observed: s.CVE.Checked, Conditions: &a.Product})
 	}
 	for id := range unmatchedCVEs {
 		reason := "no matching CVE List product for the upstream advisory in this revision"
 		if !s.CVE.RepositoryLinks {
 			reason = "legacy CVE data lacks repository links; refresh with --network allow or --cve-list"
 		}
-		issues = append(issues, Issue{c.ID, id, reason})
+		issues = append(issues, Issue{Component: c.ID, Source: id, Reason: reason})
 	}
 	vendorFeeds, _ := rpmFeeds(c)
 	if s.RPM != nil {
@@ -506,7 +512,7 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 			groups[ev.ID] = append(groups[ev.ID], ev)
 		}
 		if len(vendorFeeds) == 0 && !s.RepositoryEnabled && !s.CVEEnabled && s.OSV == nil {
-			issues = append(issues, Issue{c.ID, "rpm-updateinfo", "no supported RPM vendor repository for this occurrence"})
+			issues = append(issues, Issue{Component: c.ID, Source: "rpm-updateinfo", Reason: "no supported RPM vendor repository for this occurrence"})
 		}
 	}
 	if s.OSV != nil && (len(vendorFeeds) == 0 || s.RPM == nil) {
@@ -570,7 +576,7 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 			if st == unknown && rangeGaps[id] {
 				reason += ": the affected range includes a listed fix but excludes this version before another listed fix"
 			}
-			issues = append(issues, Issue{c.ID, id, reason})
+			issues = append(issues, Issue{Component: c.ID, Source: id, Reason: reason})
 		}
 	}
 	return found, issues

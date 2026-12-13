@@ -1,12 +1,9 @@
 package oci
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"path"
 	"regexp"
 	"strconv"
@@ -17,10 +14,11 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/licensing"
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/rdescription"
 )
 
 const (
-	maxRDescriptionBytes = 1 << 20
+	maxRDescriptionBytes = rdescription.MaxBytes
 	maxRDescriptionFiles = 5000
 	maxRDescriptionTotal = 64 << 20
 	maxRLibraryRoots     = 32
@@ -33,14 +31,9 @@ var rPackageVersion = regexp.MustCompile(`^[0-9]+(?:[.-][0-9]+)*$`)
 var rDependency = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9.]*)(?:\s*\(\s*(>=|<=|==|=|>|<)\s*([0-9]+(?:[.-][0-9]+)*)\s*\))?$`)
 var rProfileLiteral = regexp.MustCompile(`^\.libPaths\(c\(["'](/[^"']+)["'],\s*\.libPaths\(\)\)\)$`)
 
-type rDescriptionField struct {
-	value string
-	line  int
-}
-
 type rInstalledRecord struct {
 	component model.Component
-	fields    map[string]rDescriptionField
+	fields    map[string]rdescription.Field
 }
 
 type rLibraryRoot struct {
@@ -269,14 +262,14 @@ func inspectInstalledRDescription(data []byte, source, filename string, roots []
 	if len(data) == 0 || len(data) > maxRDescriptionBytes || !isInstalledRDescriptionPath(filename, roots) {
 		return rInstalledRecord{}, false, errors.New("invalid R DESCRIPTION path or size")
 	}
-	fields, err := parseRDescriptionFields(data)
+	fields, err := rdescription.Parse(data)
 	if err != nil {
 		return rInstalledRecord{}, false, err
 	}
-	if strings.TrimSpace(fields["Built"].value) == "" {
+	if strings.TrimSpace(fields["Built"].Value) == "" {
 		return rInstalledRecord{}, false, nil
 	}
-	name, version := strings.TrimSpace(fields["Package"].value), strings.TrimSpace(fields["Version"].value)
+	name, version := strings.TrimSpace(fields["Package"].Value), strings.TrimSpace(fields["Version"].Value)
 	if name != path.Base(path.Dir(filename)) || !rPackageName.MatchString(name) || !rPackageVersion.MatchString(version) {
 		return rInstalledRecord{}, false, errors.New("R DESCRIPTION identity conflicts with directory or has no valid version")
 	}
@@ -292,51 +285,13 @@ func inspectInstalledRDescription(data []byte, source, filename string, roots []
 	}
 	licenseEvidence := evidence
 	licenseEvidence.Pointer = "License"
-	licenseEvidence.Line = fields["License"].line
-	component.Licenses = licensing.Declare(fields["License"].value, "license", licenseEvidence)
-	if strings.TrimSpace(fields["Repository"].value) == "CRAN" {
+	licenseEvidence.Line = fields["License"].Line
+	component.Licenses = licensing.Declare(fields["License"].Value, "license", licenseEvidence)
+	if strings.TrimSpace(fields["Repository"].Value) == "CRAN" {
 		component.PURL = packageurl.NewPackageURL("cran", "", name, version, nil, "").ToString()
 		component.PURLBasis = "ecosystem_inferred"
 	}
 	return rInstalledRecord{component: component, fields: fields}, true, nil
-}
-
-func parseRDescriptionFields(data []byte) (map[string]rDescriptionField, error) {
-	fields := map[string]rDescriptionField{}
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 4096), maxRDescriptionBytes+1)
-	line := 0
-	previous := ""
-	for scanner.Scan() {
-		line++
-		value := strings.TrimSuffix(scanner.Text(), "\r")
-		if value == "" {
-			previous = ""
-			continue
-		}
-		if value[0] == ' ' || value[0] == '\t' {
-			if previous == "" {
-				return nil, fmt.Errorf("R DESCRIPTION continuation without a field at line %d", line)
-			}
-			field := fields[previous]
-			field.value += " " + strings.TrimSpace(value)
-			fields[previous] = field
-			continue
-		}
-		key, content, ok := strings.Cut(value, ":")
-		if !ok || key == "" || strings.TrimSpace(key) != key {
-			return nil, fmt.Errorf("invalid R DESCRIPTION field at line %d", line)
-		}
-		if _, duplicate := fields[key]; duplicate && (key == "Package" || key == "Version" || key == "Built" || key == "Depends" || key == "Imports" || key == "LinkingTo") {
-			return nil, fmt.Errorf("duplicate R DESCRIPTION %s field", key)
-		}
-		fields[key] = rDescriptionField{value: strings.TrimSpace(content), line: line}
-		previous = key
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
-	}
-	return fields, nil
 }
 
 func linkInstalledRDependencies(doc *model.Document, records []rInstalledRecord) {
@@ -347,14 +302,14 @@ func linkInstalledRDependencies(doc *model.Document, records []rInstalledRecord)
 	for _, record := range records {
 		for _, key := range []string{"Depends", "Imports", "LinkingTo"} {
 			field, found := record.fields[key]
-			if !found || field.value == "" {
+			if !found || field.Value == "" {
 				continue
 			}
-			for _, item := range strings.Split(field.value, ",") {
+			for _, item := range strings.Split(field.Value, ",") {
 				item = strings.TrimSpace(item)
 				match := rDependency.FindStringSubmatch(item)
 				if match == nil {
-					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_unparsed", Name: item, Scope: record.component.Name, Line: field.line})
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_unparsed", Name: item, Scope: record.component.Name, Line: field.Line})
 					continue
 				}
 				name, op, wantVersion := match[1], match[2], match[3]
@@ -364,32 +319,32 @@ func linkInstalledRDependencies(doc *model.Document, records []rInstalledRecord)
 				candidates := byName[name]
 				if len(candidates) == 0 {
 					if key != "LinkingTo" {
-						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_unresolved", Name: name, Scope: record.component.Name, Line: field.line})
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_unresolved", Name: name, Scope: record.component.Name, Line: field.Line})
 					}
 					continue
 				}
 				if len(candidates) != 1 {
 					if key != "LinkingTo" {
-						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_ambiguous", Name: name, Scope: record.component.Name, Line: field.line})
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_ambiguous", Name: name, Scope: record.component.Name, Line: field.Line})
 					}
 					continue
 				}
 				if op != "" {
 					comparison, ok := compareRVersions(candidates[0].Version, wantVersion)
 					if !ok {
-						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_constraint_unverified", Name: name, Scope: record.component.Name, Line: field.line})
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_constraint_unverified", Name: name, Scope: record.component.Name, Line: field.Line})
 						continue
 					}
 					matches := op == ">=" && comparison >= 0 || op == "<=" && comparison <= 0 || (op == "=" || op == "==") && comparison == 0 || op == ">" && comparison > 0 || op == "<" && comparison < 0
 					if !matches {
 						if key != "LinkingTo" {
-							doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_unresolved", Name: name, Scope: record.component.Name, Line: field.line})
+							doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "r_installed_dependency_unresolved", Name: name, Scope: record.component.Name, Line: field.Line})
 						}
 						continue
 					}
 				}
 				evidence := record.component.Evidence[0]
-				evidence.Line = field.line
+				evidence.Line = field.Line
 				evidence.Pointer = key
 				edge := model.Edge{From: record.component.ID, To: candidates[0].ID, Kind: "depends_on", Evidence: evidence}
 				if key == "LinkingTo" {
@@ -438,7 +393,7 @@ func compareRVersions(a, b string) (int, bool) {
 
 func recordRDevelopment(doc *model.Document, record rInstalledRecord) {
 	field := record.fields["URL"]
-	for _, entry := range strings.Split(field.value, ",") {
+	for _, entry := range strings.Split(field.Value, ",") {
 		parts := strings.Fields(entry)
 		if len(parts) == 0 {
 			continue
@@ -446,7 +401,7 @@ func recordRDevelopment(doc *model.Document, record rInstalledRecord) {
 		if candidate := common.RepositoryHomepage(parts[0]); candidate != "" {
 			e := record.component.Evidence[0]
 			e.Pointer = "URL"
-			e.Line = field.line
+			e.Line = field.Line
 			common.AddDevelopment(doc, record.component.ID, candidate, "inferred_from_project_url", e)
 		}
 	}

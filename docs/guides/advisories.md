@@ -39,6 +39,8 @@ source or a comma-separated combination.
 | Red Hat Enterprise Linux and SLES | Standard RHEL release, BaseOS and AppStream entries, or SLES 15 server and Basesystem entries. Optional modules and extended support channels remain a coverage issue. |
 | Amazon Linux, Fedora and Oracle Linux | The RPM repositories listed above, for x86_64, aarch64 and matching noarch packages. Modular updates that require additional stream identity produce a review finding. Add-on repositories are outside the checked feeds. |
 
+For archived CRAN releases, Ravel reads the named package’s `DESCRIPTION` in the official source archive and checks its package name and version. The evidence identifies the archive member and hashes its contents.
+
 Online repository discovery can query package registries and the [deps.dev version API](https://docs.deps.dev/api/v3/#getversion). A repository association describes a published package's project. The issuing project's GitHub API supplies the advisory itself. A project hosted elsewhere, or one that publishes security notices on its own website, may have no GitHub advisories.
 
 Online OSV queries send a package coordinate or a recorded commit to api.osv.dev. Ravel keeps local patches, private registries and unresolved release identities visible as coverage gaps. OSV also distributes records from the GitHub Advisory Database. The report retains the source of each record. OSV and vendor coverage depend on the distribution and release recorded in the image. Packages such as CentOS Stream RPMs with no mapped vendor feed produce coverage issues.
@@ -104,6 +106,22 @@ advisory that cites a CVE without a matching product in the selected CVE List
 revision also produces a coverage issue. If the selected sources lack a record
 linking a CVE to the package, the report can omit that CVE entirely.
 Distribution advisories account for vendor fixes, including backports, within the feeds above. Code reachability is outside this command's scope. Use [OpenVEX correlation](#openvex-correlation) for issuer statements.
+
+## Measure when advisories appear in scans
+
+Use the same saved inventory and source selection for each online check. Keep one JSON report per run.
+The repository includes a utility to compare those reports:
+
+```sh
+mkdir -p observations
+ravel vuln --input scan.ravel.json --network allow --format json \
+  --output "observations/$(date -u +%Y%m%dT%H%M%SZ).json"
+python3 scripts/advisory_observations.py observations/*.json > first-seen.json
+```
+
+`publishedAt` is the publication time stated by the source, when available. `observedAt` identifies the successful source check that supplied the evidence. GitHub and OSV cache hits retain their original check time. Online CVE List checks record when Ravel finished reading the selected revision. A local CVE file has no remote observation time. An RPM observation uses the last successful repository check. Failed refreshes and older records may lack these fields. Offline replay preserves the captured timestamps.
+
+The utility reports the earliest recorded observation per component, source, publisher and advisory ID. It requires a single inventory digest. It counts evidence without observation times separately and preserves revisions to a publisher's stated publication time. The first run is a baseline: an advisory already visible that day could have been available earlier. Poll intervals and outages limit how precisely later runs can measure source availability.
 
 ## CI exit codes
 

@@ -24,8 +24,10 @@ func TestVulnMixedImageReleaseBoundaries(t *testing.T) {
 	// The newer layer upgrades one binary. Debian's Source field carries
 	// the advisory version even when a binary was rebuilt (+b1).
 	layout := ociTestLayout(t)
+	const unreadable = "usr/local/lib/python3.13/site-packages/broken-1.0.dist-info/METADATA"
 	status := "Package: libexample1\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1.0-1+b1\nSource: example (1.0-1)\n\nPackage: libfixed\nStatus: install ok installed\nArchitecture: amd64\nVersion: 2.0-1\nSource: other\n\n"
 	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
+		{name: unreadable, data: []byte("Version: 1.0\n")},
 		{name: "etc/os-release", data: []byte("ID=debian\nVERSION_ID=\"12\"\n")},
 		{name: "var/lib/dpkg/status", data: []byte(status)},
 		{name: "usr/local/lib/python3.13/site-packages/example-2.0.dist-info/METADATA", data: []byte("Metadata-Version: 2.3\nName: example\nVersion: 2.0\n")},
@@ -35,6 +37,9 @@ func TestVulnMixedImageReleaseBoundaries(t *testing.T) {
 	doc, out, code := ociTestScan(t, layout)
 	if code != 0 {
 		t.Fatalf("scan: %s", out)
+	}
+	if dotnetIssue(doc, "image_language_packages_unscanned") || dotnetIssue(doc, "image_package_metadata_not_found") {
+		t.Fatalf("installed metadata was collected: %#v", doc.Coverage)
 	}
 	dir := t.TempDir()
 	expected := map[string]bool{"Debian:12/example@1.0-1": true, "Debian:12/other@2.0-1": false, "PyPI/example@2.0": false, "RubyGems/rack@2.2.6.1": true}
@@ -63,7 +68,7 @@ func TestVulnMixedImageReleaseBoundaries(t *testing.T) {
 		mu.Unlock()
 		text := "{}"
 		if hit {
-			text = fmt.Sprintf(`{"vulns":[{"id":"CVE-2099-12345","modified":"2026-01-01","affected":[{"package":{"ecosystem":%q,"name":%q}}]}]}`, q.Package.Ecosystem, q.Package.Name)
+			text = fmt.Sprintf(`{"vulns":[{"id":"CVE-2099-12345","published":"2025-12-10T00:00:00Z","modified":"2026-01-01","affected":[{"package":{"ecosystem":%q,"name":%q}}]}]}`, q.Package.Ecosystem, q.Package.Name)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewBufferString(text))}, nil
 	})
@@ -90,10 +95,19 @@ func TestVulnMixedImageReleaseBoundaries(t *testing.T) {
 	if cov := result.CoverageByEcosystem["deb"]; cov == nil || cov.Occurrences != 2 || cov.OSVChecked != 2 {
 		t.Fatalf("Debian coverage %+v", cov)
 	}
+	foundPath := false
+	for _, issue := range result.Issues {
+		if issue.Source == "inventory" && issue.Reason == "python_installed_metadata_invalid" && issue.Target == unreadable {
+			foundPath = true
+		}
+	}
+	if !result.Partial || !foundPath {
+		t.Fatalf("missing unreadable METADATA path: %+v", result.Issues)
+	}
 	got := map[string]bool{}
 	for _, f := range result.Findings {
 		got[f.Name] = true
-		if f.Status != "affected" || len(f.Locations) == 0 {
+		if f.Status != "affected" || len(f.Locations) == 0 || len(f.Evidence) != 1 || f.Evidence[0].Published != "2025-12-10T00:00:00Z" || f.Evidence[0].Observed == "" {
 			t.Errorf("unattributed finding %+v", f)
 		}
 	}

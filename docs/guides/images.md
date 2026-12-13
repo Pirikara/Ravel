@@ -15,6 +15,11 @@ An image reference uses the registry by default, with Docker credential configur
 
 Final-layer lockfiles are correlated automatically with detected installed packages. This can supplement PURLs, declared source URLs and conditional dependency information; lock-only dependencies are excluded. Correlations remain labeled as unverified installation provenance in all output formats. See [matching rules and supported lockfiles](../reference/supported-inputs.md#image-lockfile-correlation).
 
+Coverage issues identify the metadata that could not be read or the collector that reached its limit.
+For example, `python_installed_metadata_invalid` names the affected metadata path.
+An image with no recognized installed-package evidence reports `image_package_metadata_not_found`.
+Component evidence records the paths that produced the inventory.
+
 ## Image analysis cache
 
 Image scans cache the native analysis automatically, so repeat scans can skip layer decompression and package analysis while preserving evidence, origins, licenses, dependency information, and coverage. Output formatting and strict-mode checks still run on every invocation.

@@ -218,6 +218,7 @@ func loadCVEs(ctx context.Context, cache, local string, keys []coordinate, onlin
 			var r cveSource
 			r, updateErr = latest.selectPackages(ctx, cache, keys, true)
 			if updateErr == nil {
+				r.Checked = time.Now().UTC().Format(time.RFC3339Nano)
 				b, err := json.Marshal(latest)
 				if err == nil {
 					err = atomicFile(manifestPath, b)

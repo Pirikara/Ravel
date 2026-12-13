@@ -210,7 +210,7 @@ func Finalize(doc *model.Document) {
 			doc.Coverage.OriginState = "partial"
 		case "installed_distribution_origin_unverified", "python_direct_url_invalid", "python_direct_url_unsupported":
 			doc.Coverage.OriginState = "partial"
-		case "image_lockfile_scan_limited", "image_project_file_limited", "image_project_file_unsupported", "image_lockfile_invalid", "image_lockfile_match_ambiguous", "image_lockfile_source_conflict", "image_lockfile_no_installed_match", "image_lockfile_installation_unverified":
+		case "image_system_metadata_scan_limited", "image_lockfile_scan_limited", "image_project_file_limited", "image_project_file_unsupported", "image_lockfile_invalid", "image_lockfile_match_ambiguous", "image_lockfile_source_conflict", "image_lockfile_no_installed_match", "image_lockfile_installation_unverified":
 			doc.Coverage.GraphState = "partial"
 			doc.Coverage.OriginState = "partial"
 		case "shards_package_invalid", "shards_manifest_dependency_invalid", "shards_transitive_graph_unavailable":

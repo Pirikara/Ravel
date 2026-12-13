@@ -175,18 +175,18 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		r.OSVCheckedAt = map[string]string{}
 	}
 	for _, i := range doc.Coverage.Issues {
-		r.Issues = append(r.Issues, Issue{i.Scope, "inventory", i.Code})
+		r.Issues = append(r.Issues, Issue{Component: i.Scope, Source: "inventory", Reason: i.Code, Target: i.Name})
 	}
 	for _, i := range s.EnrichmentIssues {
-		r.Issues = append(r.Issues, Issue{i.Name, "enrichment", i.Code})
+		r.Issues = append(r.Issues, Issue{Component: i.Name, Source: "enrichment", Reason: i.Code})
 	}
 	if s.CVE.Issue != "" {
-		r.Issues = append(r.Issues, Issue{"", "cvelistV5", s.CVE.Issue})
+		r.Issues = append(r.Issues, Issue{Source: "cvelistV5", Reason: s.CVE.Issue})
 	}
 	for name, repo := range s.Repositories {
 		r.Repositories[name] = repo.Checked
 		if repo.Issue != "" {
-			r.Issues = append(r.Issues, Issue{"", "github:" + name, repo.Issue})
+			r.Issues = append(r.Issues, Issue{Source: "github:" + name, Reason: repo.Issue})
 		}
 	}
 	byPkg := map[coordinate][]cveClaim{}
@@ -209,7 +209,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		r.VendorFeeds = s.RPM.Feeds
 		for origin, feed := range s.RPM.Feeds {
 			if feed.Issue != "" {
-				r.Issues = append(r.Issues, Issue{"", origin, feed.Issue})
+				r.Issues = append(r.Issues, Issue{Source: origin, Reason: feed.Issue})
 			}
 			usable = usable || feed.Checked != "" && feed.Issue == ""
 		}
@@ -248,7 +248,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 			coverage.Occurrences++
 		}
 		if !supported(c.Key) || s.Format == "ravel-advisories-1" && !legacyEcosystem(c.Key) {
-			r.Issues = append(r.Issues, Issue{c.ID, "identity", "unsupported ecosystem or missing package coordinate"})
+			r.Issues = append(r.Issues, Issue{Component: c.ID, Source: "identity", Reason: "unsupported ecosystem or missing package coordinate"})
 			continue
 		}
 		supportedCount++
@@ -317,7 +317,10 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		if a.Source != b.Source {
 			return strings.Compare(a.Source, b.Source)
 		}
-		return strings.Compare(a.Reason, b.Reason)
+		if a.Reason != b.Reason {
+			return strings.Compare(a.Reason, b.Reason)
+		}
+		return strings.Compare(a.Target, b.Target)
 	})
 	r.Issues = slices.Compact(r.Issues)
 	r.Partial = len(r.Issues) > 0
@@ -355,7 +358,11 @@ func Text(r Report) string {
 		fmt.Fprintf(&b, "CVE List revision: %s\n", printable(r.CVERevision))
 	}
 	for _, i := range r.Issues {
-		fmt.Fprintf(&b, "  %s %s: %s\n", printable(i.Source), printable(i.Component), printable(i.Reason))
+		fmt.Fprintf(&b, "  %s %s: %s", printable(i.Source), printable(i.Component), printable(i.Reason))
+		if i.Target != "" {
+			fmt.Fprintf(&b, " (%s)", printable(i.Target))
+		}
+		b.WriteByte('\n')
 	}
 	return b.String()
 }
