@@ -13,7 +13,7 @@ import (
 )
 
 func TestVendorRPMFeedOnlineCacheAndBoundaries(t *testing.T) {
-	const xmlData = `<updates><update type="security"><id>ALAS2023-2099-001</id><severity>Important</severity><references><reference type="cve" id="CVE-2099-12345"/></references><pkglist><collection><package name="lib" arch="x86_64" epoch="1" version="1.10" release="2.amzn2023"/></collection></pkglist></update><update type="bugfix"><id>not-security</id><pkglist><collection><package name="lib" arch="x86_64" version="99" release="1"/></collection></pkglist></update></updates>`
+	const xmlData = `<updates><update type="security"><id>ALAS2023-2099-001</id><issued date="2026-12-01 10:00:00"/><severity>Important</severity><references><reference type="cve" id="CVE-2099-12345"/></references><pkglist><collection><package name="lib" arch="x86_64" epoch="1" version="1.10" release="2.amzn2023"/></collection></pkglist></update><update type="bugfix"><id>not-security</id><pkglist><collection><package name="lib" arch="x86_64" version="99" release="1"/></collection></pkglist></update></updates>`
 	var data bytes.Buffer
 	zw := gzip.NewWriter(&data)
 	if _, err := io.WriteString(zw, xmlData); err != nil {
@@ -62,7 +62,7 @@ func TestVendorRPMFeedOnlineCacheAndBoundaries(t *testing.T) {
 			t.Fatalf("%t: %+v %v %v", online, feed, m, err)
 		}
 		ev := m["affected"][0]
-		if ev.Status != affected || ev.Severity != "high" || ev.Fixed != fixed.version || len(ev.Related) != 1 {
+		if ev.Observed != feed.Checked || ev.Published != "2026-12-01 10:00:00" || ev.Status != affected || ev.Severity != "high" || ev.Fixed != fixed.version || len(ev.Related) != 1 {
 			t.Fatal(ev)
 		}
 	}

@@ -126,6 +126,7 @@ type osvRange struct {
 }
 
 type osvMatch struct {
+	Published string     `json:"published,omitempty"`
 	Uncertain bool       `json:"uncertain,omitempty"`
 	ID        string     `json:"id"`
 	Aliases   []string   `json:"aliases,omitempty"`
@@ -152,11 +153,11 @@ type osvSource struct {
 // release. Keep the original attribution and ranges of the matching package.
 func decodeOSV(raw json.RawMessage, q osvQuery) (osvMatch, bool, error) {
 	var rec struct {
-		ID, Modified, Withdrawn string
-		Aliases                 []string
-		Severity                []osvScore
-		Database                struct{ Severity string } `json:"database_specific"`
-		Affected                []struct {
+		ID, Published, Modified, Withdrawn string
+		Aliases                            []string
+		Severity                           []osvScore
+		Database                           struct{ Severity string } `json:"database_specific"`
+		Affected                           []struct {
 			Package  struct{ Name, Ecosystem, PURL string }
 			Versions []string
 			Ranges   []osvRange
@@ -173,7 +174,7 @@ func decodeOSV(raw json.RawMessage, q osvQuery) (osvMatch, bool, error) {
 	if rec.Withdrawn != "" || maintenanceUpdate(q.Package.Ecosystem, rec.ID) {
 		return osvMatch{}, false, nil
 	}
-	m := osvMatch{ID: rec.ID, Modified: rec.Modified, Aliases: rec.Aliases, Digest: digest(raw)}
+	m := osvMatch{ID: rec.ID, Published: rec.Published, Modified: rec.Modified, Aliases: rec.Aliases, Digest: digest(raw)}
 	if q.GitRepo != "" {
 		// A commit-only response does not identify the affected entry when a
 		// single advisory covers several products or unrelated ranges.
@@ -498,18 +499,18 @@ func addOSVMatches(c occurrence, s *osvSource, groups map[string][]Evidence, ran
 		case ecosystems[c.Key.Ecosystem].osv == "":
 			reason = "no OSV version feed mapped to this ecosystem"
 		}
-		return []Issue{{c.ID, "osv", reason}}
+		return []Issue{{Component: c.ID, Source: "osv", Reason: reason}}
 	}
 	r, ok := s.Results[q.key()]
 	if !ok || r.Query != q {
-		return []Issue{{c.ID, "osv", "missing OSV query for this version"}}
+		return []Issue{{Component: c.ID, Source: "osv", Reason: "missing OSV query for this version"}}
 	}
 	var issues []Issue
 	if q.OSRelease != "" {
-		issues = append(issues, Issue{c.ID, "osv", "standard OS release streams checked; optional module and extended-support selections are unknown"})
+		issues = append(issues, Issue{Component: c.ID, Source: "osv", Reason: "standard OS release streams checked; optional module and extended-support selections are unknown"})
 	}
 	if r.Issue != "" {
-		issues = append(issues, Issue{c.ID, "osv", r.Issue})
+		issues = append(issues, Issue{Component: c.ID, Source: "osv", Reason: r.Issue})
 	}
 	// A repository advisory may have been published before receiving a CVE.
 	// Only move its evidence when all observed mappings for its GHSA agree.
@@ -530,6 +531,10 @@ func addOSVMatches(c occurrence, s *osvSource, groups map[string][]Evidence, ran
 				recordAlias(ev.ID, key)
 			}
 		}
+	}
+	observed := r.Checked
+	if r.Stale || r.Issue != "" {
+		observed = ""
 	}
 	for _, m := range r.Matches {
 		st := affected
@@ -553,7 +558,7 @@ func addOSVMatches(c occurrence, s *osvSource, groups map[string][]Evidence, ran
 		ev := Evidence{
 			OSVQuery: &q, Source: "osv", ID: m.ID, URL: "https://osv.dev/vulnerability/" + url.PathEscape(m.ID),
 			SourceURLs: m.Origins, Aliases: m.Aliases, OSVRanges: m.Ranges, Fixed: m.fixedVersion(c),
-			Updated: m.Modified, Digest: m.Digest, Status: st, Severity: m.Severity,
+			Observed: observed, Published: m.Published, Updated: m.Modified, Digest: m.Digest, Status: st, Severity: m.Severity,
 		}
 		groups[key] = append(groups[key], ev)
 	}

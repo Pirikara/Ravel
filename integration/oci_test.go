@@ -214,7 +214,7 @@ func TestOCILayoutLayerOverlayAndEvidence(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("OCI scan failed, code=%d output=%s", code, output)
 	}
-	if doc.Coverage.Manager != "oci" || doc.Coverage.Packages != 2 || doc.Coverage.Edges != 3 || doc.Coverage.GraphState != "partial" || len(doc.Sources) != 6 || len(doc.Coverage.Platforms) != 1 || doc.Coverage.Platforms[0] != "linux/amd64" {
+	if doc.Coverage.Manager != "oci" || doc.Coverage.Packages != 2 || doc.Coverage.Edges != 3 || doc.Coverage.GraphState != "complete_for_scope" || doc.Coverage.OriginState != "partial" || len(doc.Sources) != 6 || len(doc.Coverage.Platforms) != 1 || doc.Coverage.Platforms[0] != "linux/amd64" {
 		t.Fatalf("OCI coverage incorrect: %#v", doc)
 	}
 	for _, component := range doc.Components {
@@ -224,6 +224,18 @@ func TestOCILayoutLayerOverlayAndEvidence(t *testing.T) {
 	}
 	if output, err := exec.Command(executable, "scan", layout, "--output", filepath.Join(layout, "index.json")).CombinedOutput(); err == nil || !strings.Contains(string(output), "cannot overwrite") {
 		t.Fatalf("OCI index overwrite accepted: %v: %s", err, output)
+	}
+}
+
+func TestOCIMissingInstalledDependencyKeepsGraphPartial(t *testing.T) {
+	layout := ociTestLayout(t)
+	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
+		{name: "var/lib/dpkg/status", data: ociTestStatus(t, "dpkg-missing")},
+	}}})
+	ociTestIndex(t, layout, image)
+	doc, output, code := ociTestScan(t, layout)
+	if code != 0 || doc.Coverage.GraphState != "partial" || !dotnetIssue(doc, "unresolved_dependency") {
+		t.Fatalf("missing dependency: code=%d output=%s coverage=%+v", code, output, doc.Coverage)
 	}
 }
 
@@ -237,7 +249,7 @@ func TestOCILayoutWhiteoutsRemovePackageDatabase(t *testing.T) {
 			})
 			ociTestIndex(t, layout, manifest)
 			doc, output, code := ociTestScan(t, layout)
-			if code != 0 || len(doc.Components) != 0 || doc.Coverage.GraphState != "unknown" {
+			if code != 0 || len(doc.Components) != 0 || doc.Coverage.GraphState != "unknown" || !dotnetIssue(doc, "image_package_metadata_not_found") || dotnetIssue(doc, "image_language_packages_unscanned") {
 				t.Fatalf("whiteout did not remove lower status: code=%d output=%s doc=%#v", code, output, doc)
 			}
 		})

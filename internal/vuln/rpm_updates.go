@@ -102,7 +102,10 @@ type rpmUpdate struct {
 	Type     string `xml:"type,attr"`
 	ID       string `xml:"id"`
 	Severity string `xml:"severity"`
-	Updated  struct {
+	Issued   struct {
+		Date string `xml:"date,attr"`
+	} `xml:"issued"`
+	Updated struct {
 		Date string `xml:"date,attr"`
 	} `xml:"updated"`
 	References []struct {
@@ -246,7 +249,7 @@ func rpmUpdateMatches(reader io.Reader, targets map[string][]rpmTarget, feed rpm
 					if !valid || col.Module != nil {
 						st = unknown
 					}
-					matches[t.id] = append(matches[t.id], Evidence{Source: "rpm-updateinfo", ID: u.ID, URL: feed.URL, Digest: feed.Digest, Updated: u.Updated.Date, Status: st, Severity: sev, Fixed: fixed, Related: related})
+					matches[t.id] = append(matches[t.id], Evidence{Source: "rpm-updateinfo", ID: u.ID, URL: feed.URL, Digest: feed.Digest, Published: u.Issued.Date, Updated: u.Updated.Date, Status: st, Severity: sev, Fixed: fixed, Related: related})
 				}
 			}
 		}
@@ -267,7 +270,6 @@ func loadRPMFeed(ctx context.Context, client *http.Client, dir, origin string, o
 			return feed, nil, err
 		}
 		feed.Digest = "sha256:" + checksum
-		feed.Checked = time.Now().UTC().Format(time.RFC3339Nano)
 	} else {
 		raw, err := os.ReadFile(prefix + ".json")
 		if err != nil {
@@ -308,6 +310,15 @@ func loadRPMFeed(ctx context.Context, client *http.Client, dir, origin string, o
 	matches, err := rpmUpdateMatches(reader, targets, feed)
 	if err != nil {
 		return feed, nil, err
+	}
+	if online {
+		feed.Checked = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	for _, records := range matches {
+		for i := range records {
+			records[i].Observed = feed.Checked
+			records[i].Publisher = origin
+		}
 	}
 	if downloaded {
 		if err = atomicFile(filename, b); err != nil {

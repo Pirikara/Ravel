@@ -14,7 +14,7 @@ func TestInstalledRDescriptionIdentityAndContinuation(t *testing.T) {
 	if err != nil || !installed {
 		t.Fatalf("installed R package rejected: installed=%v err=%v", installed, err)
 	}
-	if record.component.Name != "MASS" || record.component.Version != "7.3-65" || record.fields["Depends"].value != "R (>= 4.4.0), stats, graphics" || record.component.PURL != "" || !strings.Contains(record.component.Context, "/R/library/MASS") {
+	if record.component.Name != "MASS" || record.component.Version != "7.3-65" || record.fields["Depends"].Value != "R (>= 4.4.0), stats, graphics" || record.component.PURL != "" || !strings.Contains(record.component.Context, "/R/library/MASS") {
 		t.Fatalf("R DESCRIPTION identity or provenance incorrect: %#v", record)
 	}
 }

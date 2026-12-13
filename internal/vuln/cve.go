@@ -46,6 +46,7 @@ type cveProduct struct {
 	Routines   []json.RawMessage `json:"programRoutines,omitempty"`
 }
 type cveClaim struct {
+	Published          string     `json:"published,omitempty"`
 	RepositoryAdvisory string     `json:"repositoryAdvisory,omitempty"`
 	ID                 string     `json:"id"`
 	Provider           string     `json:"provider"`
@@ -99,9 +100,10 @@ func (s cveContainer) advisoryReference(p cveProduct) string {
 type cveRecord struct {
 	DataType string `json:"dataType"`
 	Metadata struct {
-		ID      string `json:"cveId"`
-		State   string `json:"state"`
-		Updated string `json:"dateUpdated"`
+		ID        string `json:"cveId"`
+		State     string `json:"state"`
+		Published string `json:"datePublished"`
+		Updated   string `json:"dateUpdated"`
 	} `json:"cveMetadata"`
 	Containers struct {
 		CNA cveContainer   `json:"cna"`
@@ -154,6 +156,7 @@ func (c cveContainer) severity() string {
 }
 
 type cveSource struct {
+	Checked         string     `json:"checkedAt,omitempty"`
 	RepositoryLinks bool       `json:"repositoryLinks,omitempty"`
 	CachedOnly      bool       `json:"cachedOnly,omitempty"`
 	Revision        string     `json:"revision,omitempty"`
@@ -315,7 +318,7 @@ func buildIndex(ctx context.Context, dest string, read recordReader, allowEmpty 
 					}
 					k = coordinate{advisoryIndex, link}
 				}
-				c := cveClaim{RepositoryAdvisory: link, ID: id, Provider: s.Provider.ID, Digest: digest(b), Severity: s.severity(), Updated: rec.Metadata.Updated, Conditional: len(s.Applicability)+len(s.Configurations) > 0, Product: p}
+				c := cveClaim{RepositoryAdvisory: link, ID: id, Provider: s.Provider.ID, Digest: digest(b), Severity: s.severity(), Published: rec.Metadata.Published, Updated: rec.Metadata.Updated, Conditional: len(s.Applicability)+len(s.Configurations) > 0, Product: p}
 				raw, e := json.Marshal(c)
 				if e != nil {
 					return e

@@ -1,13 +1,11 @@
 package vuln
 
 import (
-	"bufio"
 	"context"
 	"crypto/md5" // CocoaPods uses the leading MD5 nibbles to shard its public Specs index.
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/rdescription"
 	packageurl "github.com/package-url/packageurl-go"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -37,6 +36,9 @@ func projectEndpoint(c occurrence) (string, string) {
 		case "hackage":
 			return "https://hackage.haskell.org/package/" + name + "-" + url.PathEscape(v) + "/" + name + ".cabal", v
 		case "cran":
+			if !cranVersion.MatchString(v) {
+				return "", ""
+			}
 			return "https://cran.r-project.org/web/packages/" + name + "/DESCRIPTION", v
 		case "julia":
 			return "https://raw.githubusercontent.com/JuliaRegistries/General/master/" + strings.ToUpper(name[:1]) + "/" + name + "/Package.toml", v
@@ -69,9 +71,7 @@ func projectEndpoint(c occurrence) (string, string) {
 	return "https://api.deps.dev/v3/systems/" + sys + "/packages/" + url.PathEscape(name) + "/versions/" + url.PathEscape(v), v
 }
 
-// Registry metadata supplies project associations only. Advisory records
-// still come directly from the repository that published them.
-func versionProjects(ctx context.Context, client *http.Client, c occurrence, endpoint, v string) ([]model.Development, error) {
+func getProjectMetadata(ctx context.Context, client *http.Client, endpoint string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -87,8 +87,21 @@ func versionProjects(ctx context.Context, client *http.Client, c occurrence, end
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("version metadata: %s", res.Status)
 	}
-	body, err := readBounded(res.Body, 8<<20)
-	if err != nil {
+	return readBounded(res.Body, limit)
+}
+
+// Registry metadata supplies project associations only. Advisory records
+// still come directly from the repository that published them.
+func versionProjects(ctx context.Context, client *http.Client, c occurrence, endpoint, v string) ([]model.Development, error) {
+	var body []byte
+	var fields map[string]rdescription.Field
+	var err error
+	if c.Key.Ecosystem == "cran" {
+		body, fields, endpoint, err = cranReleaseDescription(ctx, client, endpoint, c.Key.Name, v)
+	} else {
+		body, err = getProjectMetadata(ctx, client, endpoint, 8<<20)
+	}
+	if err != nil || body == nil {
 		return nil, err
 	}
 	evidence := model.Evidence{Collector: "version-upstream", InputPath: endpoint, InputDigest: digest(body), Method: "source-repository-association", ObservedAt: time.Now().UTC().Format(time.RFC3339)}
@@ -125,14 +138,12 @@ func versionProjects(ctx context.Context, client *http.Client, c occurrence, end
 		}
 		return out, nil
 	case "cran":
-		headers, err := textproto.NewReader(bufio.NewReader(strings.NewReader(string(body) + "\n\n"))).ReadMIMEHeader()
-		if err != nil {
-			return nil, err
+		if fields["URL"].Repeated {
+			return nil, fmt.Errorf("ambiguous URL fields in R DESCRIPTION")
 		}
-		if headers.Get("Package") == c.Key.Name && headers.Get("Version") == v {
-			for _, field := range strings.FieldsFunc(headers.Get("URL"), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
-				add(field, "URL")
-			}
+		evidence.Line = fields["URL"].Line
+		for _, raw := range strings.FieldsFunc(fields["URL"].Value, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+			add(raw, "URL")
 		}
 		return out, nil
 	case "hackage":

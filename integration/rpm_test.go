@@ -273,7 +273,7 @@ func TestOCIRPMDatabaseFormats(t *testing.T) {
 			image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{{name: fixture.path, data: rpmFixtureDatabase(t, fixture.name)}}}})
 			ociTestIndex(t, layout, image)
 			doc, output, code := ociTestScan(t, layout)
-			if code != 0 || doc.Coverage.Packages != 2 || doc.Coverage.Edges != 3 || doc.Coverage.GraphState != "partial" {
+			if code != 0 || doc.Coverage.Packages != 2 || doc.Coverage.Edges != 3 || doc.Coverage.GraphState != "complete_for_scope" || doc.Coverage.OriginState != "partial" {
 				t.Fatalf("OCI RPM format scan failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 			}
 			for _, edge := range doc.Edges {
