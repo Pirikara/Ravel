@@ -24,9 +24,9 @@ func TestDebianVersionOrdering(t *testing.T) {
 		{"12.4+deb12u9", "12.4", 1},
 	}
 	for _, tc := range cases {
-		got, ok := compareVersions(tc.a, tc.b)
+		got, ok := CompareVersions(tc.a, tc.b)
 		if !ok || got != tc.want {
-			t.Errorf("compareVersions(%q, %q) = %d, %v; want %d", tc.a, tc.b, got, ok, tc.want)
+			t.Errorf("CompareVersions(%q, %q) = %d, %v; want %d", tc.a, tc.b, got, ok, tc.want)
 		}
 		if _, err := exec.LookPath("dpkg"); err == nil {
 			op := "eq"
@@ -41,7 +41,7 @@ func TestDebianVersionOrdering(t *testing.T) {
 		}
 	}
 	for _, invalid := range []string{"", "x1", "1.0 bad", "1::2", "1.0-", "1.0/2"} {
-		if _, ok := compareVersions(invalid, "1.0"); ok {
+		if _, ok := CompareVersions(invalid, "1.0"); ok {
 			t.Errorf("malformed version %q was accepted", invalid)
 		}
 	}

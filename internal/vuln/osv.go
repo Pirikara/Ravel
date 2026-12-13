@@ -14,11 +14,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	semver "github.com/Masterminds/semver/v3"
+	"github.com/Pirikara/Ravel/internal/model"
+	packageurl "github.com/package-url/packageurl-go"
 )
+
+var fullGitCommit = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
 const osvEndpoint = "https://api.osv.dev/v1/query"
 
@@ -28,33 +30,93 @@ type osvPackage struct {
 }
 
 type osvQuery struct {
-	Package osvPackage `json:"package"`
-	Version string     `json:"version"`
-	Page    string     `json:"page_token,omitempty"`
+	LocalRanges bool       `json:"evaluateRanges,omitempty"`
+	Package     osvPackage `json:"package"`
+	Version     string     `json:"version,omitempty"`
+	Commit      string     `json:"commit,omitempty"`
+	OSRelease   string     `json:"osRelease,omitempty"`
+	GitRepo     string     `json:"gitRepository,omitempty"`
+	Selector    string     `json:"selector,omitempty"`
+	Page        string     `json:"page_token,omitempty"`
 }
 
 func (q osvQuery) key() string {
-	return q.Package.Ecosystem + "/" + q.Package.Name + "@" + q.Version
+	key := q.Package.Ecosystem + "/" + q.Package.Name + "@" + q.Version + q.Commit
+	if q.LocalRanges {
+		key += ":ranges"
+	}
+	if q.OSRelease != "" {
+		key += ":" + q.OSRelease
+	}
+	if q.GitRepo != "" {
+		key += ":" + q.GitRepo
+	}
+	if q.Selector != "" {
+		key += "?" + q.Selector
+	}
+	return key
 }
 
 func osvCoordinate(c occurrence) (osvQuery, bool) {
-	if !supported(c.Key) || c.IdentityIssue != "" || c.Kind == "application" {
+	// An explicitly pinned checkout has a stronger identity than a version
+	// claimed by a fork. Require the advisory to identify the same repository.
+	if c.Commit != "" && len(c.Repositories) == 1 && (c.IdentityIssue == "VCS or local distribution" || c.IdentityIssue == "source-qualified package" || c.IdentityIssue == "" && ecosystems[c.Key.Ecosystem].osv == "") {
+		for repo, explicit := range c.Repositories {
+			if explicit {
+				return osvQuery{Package: osvPackage{c.Key.Ecosystem, c.Key.Name}, Commit: c.Commit, GitRepo: repo}, true
+			}
+		}
+	}
+	if !supported(c.Key) || c.IdentityIssue != "" || c.Kind == "application" && !slices.ContainsFunc(c.Evidence, func(e model.Evidence) bool { return e.Collector == "go-buildinfo" }) {
 		return osvQuery{}, false
 	}
-	version := c.Version
-	ecosystem := "npm"
-	if c.Key.Ecosystem == "pypi" {
-		ecosystem = "PyPI"
-		if _, ok := parsed(system(c.Key.Ecosystem), version); !ok || strings.Contains(version, "+") {
+	name := c.Key.Name
+	eco := ecosystems[c.Key.Ecosystem].osv
+	v := c.Version
+	selector := ""
+	osrelease := ""
+	if c.Key.Ecosystem == "julia" {
+		p, err := packageurl.FromString(c.PURL)
+		if err != nil {
 			return osvQuery{}, false
 		}
-	} else {
-		version = strings.TrimPrefix(version, "v")
-		if _, err := semver.StrictNewVersion(version); err != nil {
+		if uuid := p.Qualifiers.Map()["uuid"]; uuid != "" {
+			selector = "uuid=" + uuid
+		} else {
 			return osvQuery{}, false
 		}
 	}
-	return osvQuery{Package: osvPackage{ecosystem, c.Key.Name}, Version: version}, true
+	if osType(c.Key.Ecosystem) {
+		eco = distroEcosystem(c)
+		if strings.HasPrefix(eco, "Debian:") || strings.HasPrefix(eco, "Ubuntu:") || strings.HasPrefix(eco, "Alpine:") {
+			if c.SourcePackage == nil || c.SourcePackage.Name == "" {
+				return osvQuery{}, false
+			}
+			name, v = c.SourcePackage.Name, c.SourcePackage.Version
+		} else {
+			p, err := packageurl.FromString(c.PURL)
+			if err != nil {
+				return osvQuery{}, false
+			}
+			name = p.Name
+			if eco == "Red Hat" || eco == "SUSE" {
+				osrelease = strings.TrimPrefix(p.Qualifiers.Map()["distro"], p.Namespace+"-")
+			}
+			if arch := p.Qualifiers.Map()["arch"]; arch != "" {
+				selector = "arch=" + arch
+			} else {
+				return osvQuery{}, false
+			}
+		}
+	}
+	if c.Key.Ecosystem == "githubactions" && fullGitCommit.MatchString(v) {
+		return osvQuery{Package: osvPackage{eco, name}, Commit: v}, true
+	}
+	version, ok := releaseVersion(c.Key, v)
+	if !ok || eco == "" {
+		return osvQuery{}, false
+	}
+	return osvQuery{LocalRanges: c.Key.Ecosystem == "githubactions" || c.Key.Ecosystem == "wordpress-plugin", Package: osvPackage{eco, name}, Version: version, Selector: selector, OSRelease: osrelease}, true
 }
 
 type osvRange struct {
@@ -64,13 +126,14 @@ type osvRange struct {
 }
 
 type osvMatch struct {
-	ID       string     `json:"id"`
-	Aliases  []string   `json:"aliases,omitempty"`
-	Origins  []string   `json:"sourceUrls,omitempty"`
-	Ranges   []osvRange `json:"ranges,omitempty"`
-	Severity string     `json:"severity,omitempty"`
-	Modified string     `json:"modified"`
-	Digest   string     `json:"recordDigest"`
+	Uncertain bool       `json:"uncertain,omitempty"`
+	ID        string     `json:"id"`
+	Aliases   []string   `json:"aliases,omitempty"`
+	Origins   []string   `json:"sourceUrls,omitempty"`
+	Ranges    []osvRange `json:"ranges,omitempty"`
+	Severity  string     `json:"severity,omitempty"`
+	Modified  string     `json:"modified"`
+	Digest    string     `json:"recordDigest"`
 }
 
 type osvResult struct {
@@ -94,7 +157,8 @@ func decodeOSV(raw json.RawMessage, q osvQuery) (osvMatch, bool, error) {
 		Severity                []osvScore
 		Database                struct{ Severity string } `json:"database_specific"`
 		Affected                []struct {
-			Package  osvPackage
+			Package  struct{ Name, Ecosystem, PURL string }
+			Versions []string
 			Ranges   []osvRange
 			Severity []osvScore
 			Database struct{ Source string } `json:"database_specific"`
@@ -106,15 +170,68 @@ func decodeOSV(raw json.RawMessage, q osvQuery) (osvMatch, bool, error) {
 	if rec.ID == "" || rec.Modified == "" {
 		return osvMatch{}, false, errors.New("OSV record lacks an ID or modification time")
 	}
-	if rec.Withdrawn != "" {
+	if rec.Withdrawn != "" || maintenanceUpdate(q.Package.Ecosystem, rec.ID) {
 		return osvMatch{}, false, nil
 	}
 	m := osvMatch{ID: rec.ID, Modified: rec.Modified, Aliases: rec.Aliases, Digest: digest(raw)}
+	if q.GitRepo != "" {
+		// A commit-only response does not identify the affected entry when a
+		// single advisory covers several products or unrelated ranges.
+		m.Uncertain = len(rec.Affected) != 1
+	}
+	coordinateSeen := false
 	matched := false
 	var scores []osvScore
 	for _, a := range rec.Affected {
-		if a.Package.Ecosystem != q.Package.Ecosystem || osvName(a.Package) != osvName(q.Package) {
+		if q.GitRepo != "" {
+			// A commit can be shared by forks and monorepo siblings. Keep only
+			// GIT entries naming this package and its declared repository.
+			if ecosystem := ecosystems[q.Package.Ecosystem].osv; ecosystem != "" && a.Package.Ecosystem != ecosystem {
+				continue
+			}
+			if slices.ContainsFunc(a.Ranges, func(r osvRange) bool { return r.Type != "GIT" || repoName(r.Repo) != q.GitRepo }) {
+				m.Uncertain = true
+			}
+			if a.Package.Name == "" || normalized(q.Package.Ecosystem, a.Package.Name) != normalized(q.Package.Ecosystem, q.Package.Name) || !slices.ContainsFunc(a.Ranges, func(r osvRange) bool { return r.Type == "GIT" && repoName(r.Repo) == q.GitRepo }) {
+				continue
+			}
+		} else if !osvRecordEcosystem(q, a.Package.Ecosystem) || osvName(osvPackage{a.Package.Ecosystem, a.Package.Name}) != osvName(q.Package) {
 			continue
+		}
+		coordinateSeen = true
+		if q.LocalRanges {
+			holds, known := entryApplies(q, a.Versions, a.Ranges)
+			if known && !holds {
+				continue
+			}
+			m.Uncertain = m.Uncertain || !known
+		}
+		if q.Selector != "" {
+			field, value, _ := strings.Cut(q.Selector, "=")
+			var quals map[string]string
+			if a.Package.PURL != "" {
+				p, err := packageurl.FromString(a.Package.PURL)
+				if err != nil {
+					return osvMatch{}, false, fmt.Errorf("invalid affected PURL in %s", rec.ID)
+				}
+				quals = p.Qualifiers.Map()
+			}
+			actual := quals[field]
+			if field == "uuid" && actual == "" {
+				return osvMatch{}, false, fmt.Errorf("no Julia UUID in %s", rec.ID)
+			}
+			if actual != "" && actual != value && !(field == "arch" && actual == "noarch") {
+				continue
+			}
+			if field == "arch" || field == "uuid" {
+				holds, known := entryApplies(q, a.Versions, a.Ranges)
+				if !known {
+					return osvMatch{}, false, fmt.Errorf("unresolved release conditions in %s", rec.ID)
+				}
+				if !holds {
+					continue
+				}
+			}
 		}
 		matched = true
 		if a.Database.Source != "" {
@@ -122,6 +239,9 @@ func decodeOSV(raw json.RawMessage, q osvQuery) (osvMatch, bool, error) {
 		}
 		m.Ranges = append(m.Ranges, a.Ranges...)
 		scores = append(scores, a.Severity...)
+	}
+	if !matched && (coordinateSeen || q.GitRepo != "" || q.OSRelease != "") {
+		return osvMatch{}, false, nil
 	}
 	if !matched {
 		return osvMatch{}, false, fmt.Errorf("OSV record %s has no matching package", rec.ID)
@@ -136,6 +256,12 @@ func osvName(p osvPackage) string {
 	if p.Ecosystem == "PyPI" {
 		return normalized("pypi", p.Name).Name
 	}
+	switch p.Ecosystem {
+	case "NuGet", "GitHub Actions":
+		return strings.ToLower(p.Name)
+	case "SwiftURL":
+		return strings.ToLower(normalized("swift", p.Name).Name)
+	}
 	return p.Name
 }
 
@@ -146,7 +272,22 @@ type osvPage struct {
 }
 
 func osvQueryPage(ctx context.Context, client *http.Client, query osvQuery) (*osvPage, error) {
-	body, err := json.Marshal(query)
+	var request any
+	if query.GitRepo != "" {
+		request = struct {
+			Commit string `json:"commit"`
+			Page   string `json:"page_token,omitempty"`
+		}{query.Commit, query.Page}
+	} else {
+		if query.LocalRanges {
+			query.Version = ""
+			query.LocalRanges = false
+		}
+		query.OSRelease = ""
+		query.Selector = ""
+		request = query
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
@@ -258,20 +399,7 @@ func collectOSV(ctx context.Context, dir string, occs []occurrence, online bool)
 	keys := slices.Sorted(maps.Keys(queries))
 	results := make([]osvResult, len(keys))
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	var wg sync.WaitGroup
-	jobs := make(chan int)
-	for range min(4, len(keys)) {
-		wg.Go(func() {
-			for i := range jobs {
-				results[i] = loadOSV(ctx, client, dir, queries[keys[i]], online)
-			}
-		})
-	}
-	for i := range keys {
-		jobs <- i
-	}
-	close(jobs)
-	wg.Wait()
+	eachIndex(len(keys), func(i int) { results[i] = loadOSV(ctx, client, dir, queries[keys[i]], online) })
 	s := &osvSource{Results: make(map[string]osvResult, len(keys))}
 	for i, k := range keys {
 		s.Results[k] = results[i]
@@ -313,10 +441,9 @@ func (m osvMatch) groupID() string {
 // Publish a fix only for an explicit introduced/fixed interval containing this
 // release. Some records describe several maintained lines in descending order.
 func (m osvMatch) fixedVersion(c occurrence) string {
-	sys := system(c.Key.Ecosystem)
-	v, ok := parsed(sys, c.Version)
-	if !ok {
-		return ""
+	v := c.Version
+	if (c.Key.Ecosystem == "deb" || strings.HasPrefix(distroEcosystem(c), "Alpine:")) && c.SourcePackage != nil {
+		v = c.SourcePackage.Version
 	}
 	fix := ""
 	for _, r := range m.Ranges {
@@ -329,20 +456,24 @@ func (m osvMatch) fixedVersion(c occurrence) string {
 				return ""
 			}
 			end := r.Events[i+1]["fixed"]
-			upper, ok := parsed(sys, end)
+			againstFix, ok := compareRelease(c.Key, v, end)
 			if !ok {
 				return ""
 			}
 			if start != "0" {
-				lower, ok := parsed(sys, start)
-				if !ok || lower.Compare(upper) >= 0 {
+				order, ok := compareRelease(c.Key, start, end)
+				if !ok || order >= 0 {
 					return ""
 				}
-				if v.Compare(lower) < 0 {
+				cmp, ok := compareRelease(c.Key, v, start)
+				if !ok {
+					return ""
+				}
+				if cmp < 0 {
 					continue
 				}
 			}
-			if v.Compare(upper) < 0 {
+			if againstFix < 0 {
 				if fix != "" && fix != end {
 					return ""
 				}
@@ -356,22 +487,53 @@ func (m osvMatch) fixedVersion(c occurrence) string {
 func addOSVMatches(c occurrence, s *osvSource, groups map[string][]Evidence, rangeGaps map[string]bool) []Issue {
 	q, ok := osvCoordinate(c)
 	if !ok {
-		return []Issue{{c.ID, "osv", "requires an identified npm or PyPI distribution and a concrete version"}}
+		reason := "no exact public package release for OSV"
+		switch {
+		case c.IdentityIssue != "":
+			reason = c.IdentityIssue
+		case osType(c.Key.Ecosystem) && distroEcosystem(c) == "":
+			reason = "no OSV distribution feed mapped to this OS release"
+		case osType(c.Key.Ecosystem):
+			reason = "missing distribution source package, architecture, or release version"
+		case ecosystems[c.Key.Ecosystem].osv == "":
+			reason = "no OSV version feed mapped to this ecosystem"
+		}
+		return []Issue{{c.ID, "osv", reason}}
 	}
 	r, ok := s.Results[q.key()]
 	if !ok || r.Query != q {
 		return []Issue{{c.ID, "osv", "missing OSV query for this version"}}
 	}
 	var issues []Issue
+	if q.OSRelease != "" {
+		issues = append(issues, Issue{c.ID, "osv", "standard OS release streams checked; optional module and extended-support selections are unknown"})
+	}
 	if r.Issue != "" {
 		issues = append(issues, Issue{c.ID, "osv", r.Issue})
 	}
 	// A repository advisory may have been published before receiving a CVE.
 	// Only move its evidence when all observed mappings for its GHSA agree.
 	cveByGHSA := map[string]string{}
+	recordAlias := func(ghsa, cve string) {
+		if prior, exists := cveByGHSA[ghsa]; exists && prior != cve {
+			cveByGHSA[ghsa] = ""
+		} else {
+			cveByGHSA[ghsa] = cve
+		}
+	}
+	for key, entries := range groups {
+		if !cveID.MatchString(key) {
+			continue
+		}
+		for _, ev := range entries {
+			if ev.Source == "github-repository" && ghsaID.MatchString(ev.ID) {
+				recordAlias(ev.ID, key)
+			}
+		}
+	}
 	for _, m := range r.Matches {
 		st := affected
-		if r.Stale {
+		if r.Stale || m.Uncertain {
 			st = unknown
 		}
 		key := m.groupID()
@@ -381,15 +543,15 @@ func addOSVMatches(c occurrence, s *osvSource, groups map[string][]Evidence, ran
 				if !ghsaID.MatchString(alias) {
 					continue
 				}
-				if prior, exists := cveByGHSA[alias]; ambiguous || exists && prior != key {
-					cveByGHSA[alias] = ""
+				if ambiguous {
+					recordAlias(alias, "")
 				} else {
-					cveByGHSA[alias] = key
+					recordAlias(alias, key)
 				}
 			}
 		}
 		ev := Evidence{
-			Source: "osv", ID: m.ID, URL: "https://osv.dev/vulnerability/" + url.PathEscape(m.ID),
+			OSVQuery: &q, Source: "osv", ID: m.ID, URL: "https://osv.dev/vulnerability/" + url.PathEscape(m.ID),
 			SourceURLs: m.Origins, Aliases: m.Aliases, OSVRanges: m.Ranges, Fixed: m.fixedVersion(c),
 			Updated: m.Modified, Digest: m.Digest, Status: st, Severity: m.Severity,
 		}
@@ -404,4 +566,100 @@ func addOSVMatches(c occurrence, s *osvSource, groups map[string][]Evidence, ran
 		}
 	}
 	return issues
+}
+
+// The corresponding distro feeds publish bugfix and enhancement errata as
+// well as security updates. Those records alone are not vulnerabilities.
+func maintenanceUpdate(eco, id string) bool {
+	switch {
+	case strings.HasPrefix(eco, "AlmaLinux:"):
+		return strings.HasPrefix(id, "ALBA-") || strings.HasPrefix(id, "ALEA-")
+	case strings.HasPrefix(eco, "Rocky Linux:"):
+		return strings.HasPrefix(id, "RLBA-") || strings.HasPrefix(id, "RLEA-")
+	case eco == "Red Hat":
+		return !strings.HasPrefix(id, "RHSA-") && !cveID.MatchString(id)
+	case eco == "SUSE" || strings.HasPrefix(eco, "openSUSE:"):
+		return strings.HasPrefix(id, "SUSE-FU-") || strings.HasPrefix(id, "SUSE-RU-") || strings.HasPrefix(id, "SUSE-OU-")
+	}
+	return false
+}
+
+// The service selected the package and release. A record can still contain
+// several architecture- or UUID-specific entries with independent intervals.
+func entryApplies(q osvQuery, versions []string, ranges []osvRange) (bool, bool) {
+	eco := "rpm"
+	switch q.Package.Ecosystem {
+	case "Wolfi", "Chainguard":
+		eco = "apk"
+	case "Julia":
+		eco = "julia"
+	case "GitHub Actions":
+		eco = "githubactions"
+	case "WordPress:Plugin":
+		eco = "wordpress-plugin"
+	}
+	k := coordinate{eco, q.Package.Name}
+	if slices.Contains(versions, q.Version) {
+		return true, true
+	}
+	known := true
+	for _, r := range ranges {
+		if r.Type != "ECOSYSTEM" && r.Type != "SEMVER" {
+			known = false
+			continue
+		}
+		active := false
+		for _, ev := range r.Events {
+			if len(ev) != 1 {
+				return false, false
+			}
+			for kind, bound := range ev {
+				if kind == "introduced" && bound == "0" {
+					active = true
+					continue
+				}
+				cmp, ok := compareRelease(k, q.Version, bound)
+				if !ok {
+					return false, false
+				}
+				switch kind {
+				case "introduced":
+					if cmp >= 0 {
+						active = true
+					}
+				case "fixed", "limit":
+					if active && cmp < 0 {
+						return true, true
+					}
+					active = false
+				case "last_affected":
+					if active && cmp <= 0 {
+						return true, true
+					}
+					active = false
+				default:
+					return false, false
+				}
+			}
+		}
+		if active {
+			return true, true
+		}
+	}
+	return false, known && (len(versions) > 0 || len(ranges) > 0)
+}
+
+func osvRecordEcosystem(q osvQuery, record string) bool {
+	if q.OSRelease == "" {
+		return record == q.Package.Ecosystem
+	}
+	major, minor, _ := strings.Cut(q.OSRelease, ".")
+	switch q.Package.Ecosystem {
+	case "Red Hat":
+		prefix := "Red Hat:enterprise_linux:"
+		return record == prefix+q.OSRelease || record == prefix+major || record == prefix+major+"::baseos" || record == prefix+major+"::appstream"
+	case "SUSE":
+		return record == "SUSE:Linux Enterprise Module for Basesystem "+major+" SP"+minor || record == "SUSE:Linux Enterprise Server "+major+" SP"+minor
+	}
+	return false
 }

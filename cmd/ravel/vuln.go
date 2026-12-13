@@ -23,8 +23,8 @@ func runVuln(args []string) int {
 	fs := flag.NewFlagSet("vuln", flag.ContinueOnError)
 	input := fs.String("input", "", "saved Ravel JSON")
 	network := fs.String("network", "deny", "allow or deny network access")
-	const defaultSources = "repository,cve,osv"
-	sources := fs.String("sources", defaultSources, "comma-separated repository, cve and osv advisory sources")
+	const defaultSources = "repository,cve,osv,rpm-updateinfo"
+	sources := fs.String("sources", defaultSources, "comma-separated repository, cve, osv and rpm-updateinfo advisory sources")
 	cves := fs.String("cve-list", "", "local CVE List V5 directory, official ZIP, or CVE record")
 	cache := fs.String("cache-dir", "", "advisory cache directory")
 	snapshot := fs.String("snapshot", "", "replay a saved advisory snapshot")
@@ -51,6 +51,8 @@ func runVuln(args []string) int {
 			opts.Repository = true
 		case "cve":
 			opts.CVE = true
+		case "rpm-updateinfo":
+			opts.RPM = true
 		case "osv":
 			opts.OSV = true
 		default:
@@ -79,7 +81,7 @@ func runVuln(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", invalid)
 		return 2
 	}
-	if *snapshot != "" && (opts.Network || *cves != "" || *save != "" || *sources != defaultSources && *sources != "repository,cve") {
+	if *snapshot != "" && (opts.Network || *cves != "" || *save != "" || *sources != defaultSources && *sources != "repository,cve" && *sources != "repository,cve,osv") {
 		fmt.Fprintln(os.Stderr, "ravel: --snapshot replays its recorded sources offline")
 		return 2
 	}

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 )
 
 type Snapshot struct {
+	RPM               *rpmUpdates           `json:"rpmUpdates,omitempty"`
 	Format            string                `json:"format"`
 	Inventory         string                `json:"inventoryDigest"`
 	RepositoryEnabled bool                  `json:"repositoryEnabled"`
@@ -32,8 +34,8 @@ type Snapshot struct {
 	OSV               *osvSource            `json:"osv,omitempty"`
 }
 type Options struct {
-	Network, Repository, CVE, OSV bool
-	CacheDir, CVEList             string
+	Network, Repository, CVE, OSV, RPM bool
+	CacheDir, CVEList                  string
 }
 
 func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, error) {
@@ -55,11 +57,37 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 	if e != nil {
 		return Snapshot{}, e
 	}
-	s := Snapshot{Format: "ravel-advisories-1", Inventory: hash, RepositoryEnabled: o.Repository, CVEEnabled: o.CVE, Development: doc.Development, Repositories: map[string]repository{}}
-	if o.Repository && o.Network {
-		s.Development, s.EnrichmentIssues, e = enrichMissing(ctx, doc)
-		if e != nil {
-			return s, e
+	s := Snapshot{Format: "ravel-advisories-2", Inventory: hash, RepositoryEnabled: o.Repository, CVEEnabled: o.CVE, Development: recordedRepositories(doc), Repositories: map[string]repository{}}
+	if o.Repository || o.OSV {
+		metadataPath := filepath.Join(dir, "upstreams-v1-"+strings.TrimPrefix(hash, "sha256:")+".json")
+		if !o.Repository {
+			metadataPath += ".composer"
+		}
+		if o.Network {
+			withOrigins := doc
+			withOrigins.Development = s.Development
+			if o.Repository {
+				s.Development, s.EnrichmentIssues, e = enrichMissing(ctx, withOrigins)
+			} else {
+				s.Development, s.EnrichmentIssues, e = enrichVersionProjects(ctx, withOrigins, s.Development, true)
+			}
+			if e != nil {
+				return s, e
+			}
+			cached, err := json.Marshal(s.Development)
+			if err != nil {
+				return s, err
+			}
+			if err = atomicFile(metadataPath, cached); err != nil {
+				s.EnrichmentIssues = append(s.EnrichmentIssues, model.Issue{Code: "upstream_metadata_cache_write_failed"})
+			}
+		} else if cached, err := os.ReadFile(metadataPath); err == nil {
+			var development []model.Development
+			if json.Unmarshal(cached, &development) == nil {
+				s.Development = development
+			} else {
+				s.EnrichmentIssues = append(s.EnrichmentIssues, model.Issue{Code: "invalid_cached_upstream_metadata"})
+			}
 		}
 	}
 	occs, e := inventory(doc, s.Development)
@@ -85,8 +113,10 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 			names = append(names, r)
 		}
 		slices.Sort(names)
-		for _, r := range names {
-			s.Repositories[r] = g.load(ctx, r, o.Network)
+		loaded := make([]repository, len(names))
+		eachIndex(len(names), func(i int) { loaded[i] = g.load(ctx, names[i], o.Network) })
+		for i, r := range names {
+			s.Repositories[r] = loaded[i]
 			for _, a := range s.Repositories[r].Advisories {
 				if a.Withdrawn == "" && !a.CachedOnly && cveID.MatchString(a.CVE) && lookups[a.singlePackage()] {
 					lookups[coordinate{advisoryIndex, repositoryAdvisoryURL(r, a.ID)}] = true
@@ -110,6 +140,12 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 	if o.OSV {
 		s.OSV = collectOSV(ctx, dir, occs, o.Network)
 	}
+	if o.RPM {
+		r := collectRPMUpdates(ctx, dir, occs, o.Network)
+		if len(r.Feeds) > 0 || !o.CVE && !o.OSV && !o.Repository {
+			s.RPM = r
+		}
+	}
 	return s, nil
 }
 
@@ -118,7 +154,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 	if e != nil {
 		return Report{}, e
 	}
-	if s.Format != "ravel-advisories-1" || s.Inventory != h || (!s.RepositoryEnabled && !s.CVEEnabled && s.OSV == nil) {
+	if (s.Format != "ravel-advisories-1" && s.Format != "ravel-advisories-2") || s.Inventory != h || (!s.RepositoryEnabled && !s.CVEEnabled && s.OSV == nil && s.RPM == nil) {
 		return Report{}, errors.New("incompatible advisory snapshot or different SBOM inventory")
 	}
 	encoded, e := json.Marshal(s)
@@ -168,6 +204,16 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		return Report{}, e
 	}
 	usable := s.CVEEnabled && s.CVE.Records > 0
+	if s.RPM != nil {
+		r.Sources = append(r.Sources, "rpm-updateinfo")
+		r.VendorFeeds = s.RPM.Feeds
+		for origin, feed := range s.RPM.Feeds {
+			if feed.Issue != "" {
+				r.Issues = append(r.Issues, Issue{"", origin, feed.Issue})
+			}
+			usable = usable || feed.Checked != "" && feed.Issue == ""
+		}
+	}
 	for _, repo := range s.Repositories {
 		if repo.Checked != "" || len(repo.Advisories) > 0 {
 			usable = true
@@ -179,33 +225,72 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 			upstreams[d.Occurrence] = append(upstreams[d.Occurrence], d)
 		}
 	}
+	if s.Format == "ravel-advisories-2" {
+		r.CoverageByEcosystem = map[string]*SourceCoverage{}
+	}
 	supportedCount := 0
 	for _, c := range occs {
+		if s.Format == "ravel-advisories-1" && c.Kind != "package" && !(c.Kind == "application" && legacyEcosystem(c.Key)) {
+			continue
+		}
 		r.Packages++
-		if !supported(c.Key) {
+		coverage := &SourceCoverage{}
+		if r.CoverageByEcosystem != nil {
+			eco := c.Key.Ecosystem
+			if eco == "" {
+				eco = "unknown"
+			}
+			if stored := r.CoverageByEcosystem[eco]; stored != nil {
+				coverage = stored
+			} else {
+				r.CoverageByEcosystem[eco] = coverage
+			}
+			coverage.Occurrences++
+		}
+		if !supported(c.Key) || s.Format == "ravel-advisories-1" && !legacyEcosystem(c.Key) {
 			r.Issues = append(r.Issues, Issue{c.ID, "identity", "unsupported ecosystem or missing package coordinate"})
 			continue
 		}
 		supportedCount++
+		feeds, _ := rpmFeeds(c)
+		if s.CVEEnabled && s.CVE.Records > 0 && (s.CVE.Issue == "" || legacyEcosystem(c.Key) && !s.CVE.CachedOnly) {
+			coverage.CVEIndexSearched++
+		}
+		if s.RPM != nil && len(feeds) > 0 && !slices.ContainsFunc(feeds, func(name string) bool { return s.RPM.Feeds[name].Checked == "" || s.RPM.Feeds[name].Issue != "" }) {
+			coverage.RPMFeedsChecked++
+		}
+		if s.RPM != nil && len(feeds) == 0 && !s.CVEEnabled && s.OSV == nil && !s.RepositoryEnabled {
+			supportedCount--
+		}
 		if s.OSV != nil {
 			if q, ok := osvCoordinate(c); ok {
 				if result, ok := s.OSV.Results[q.key()]; ok && result.Query == q {
 					if result.Checked != "" {
 						r.OSVCheckedAt[q.key()] = result.Checked
+						if result.Issue == "" {
+							coverage.OSVChecked++
+						}
 					}
 					usable = usable || result.Checked != "" || len(result.Matches) > 0
 				}
-			} else if !s.CVEEnabled && !s.RepositoryEnabled {
+			} else if !s.CVEEnabled && !s.RepositoryEnabled && (len(feeds) == 0 || s.RPM == nil) {
 				// An excluded private or local distribution is a coverage gap,
 				// not an operational outage for an eligible OSV lookup.
 				supportedCount--
 			}
 		}
 		if s.RepositoryEnabled {
+			checked := false
 			for name := range c.Repositories {
+				if repo := s.Repositories[name]; repo.Checked != "" && repo.Issue == "" {
+					checked = true
+				}
 				if _, ok := s.Repositories[name]; !ok {
 					return Report{}, errors.New("snapshot missing a repository result")
 				}
+			}
+			if checked {
+				coverage.RepositoryChecked++
 			}
 		}
 		f, i := match(c, s, byPkg[c.Key], byAdvisory)
@@ -288,3 +373,20 @@ func SaveSnapshot(path string, s Snapshot) error {
 }
 
 func printable(s string) string { q := strconv.Quote(s); return q[1 : len(q)-1] }
+
+func eachIndex(n int, work func(int)) {
+	var wg sync.WaitGroup
+	jobs := make(chan int)
+	for range min(4, n) {
+		wg.Go(func() {
+			for i := range jobs {
+				work(i)
+			}
+		})
+	}
+	for i := range n {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+}

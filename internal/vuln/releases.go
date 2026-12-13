@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -28,7 +29,7 @@ var sha256Digest = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 var releaseTag = regexp.MustCompile(`^cve_(\d{4}-\d{2}-\d{2})_(\d{4})Z$`)
 
 func indexFilename(cache, digest string) string {
-	return filepath.Join(cache, "cve-index-v2-"+strings.TrimPrefix(digest, "sha256:")+".sqlite")
+	return filepath.Join(cache, "cve-index-v3-"+strings.TrimPrefix(digest, "sha256:")+".sqlite")
 }
 
 func getRelease(ctx context.Context) (string, releaseAsset, releaseAsset, error) {
@@ -135,6 +136,7 @@ type cveRelease struct {
 
 func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coordinate, online bool) (cveSource, error) {
 	legacy := false
+	repositoryLinks := true
 	indexPath := func(a releaseAsset, delta bool) (string, error) {
 		if online {
 			return assetIndex(ctx, cache, v.Tag, a, delta)
@@ -144,10 +146,13 @@ func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coo
 		}
 		current := indexFilename(cache, a.Digest)
 		if _, err := os.Stat(current); errors.Is(err, os.ErrNotExist) {
-			old := filepath.Join(cache, "cve-index-v1-"+strings.TrimPrefix(a.Digest, "sha256:")+".sqlite")
-			if _, err := os.Stat(old); err == nil {
-				legacy = true
-				return old, nil
+			for _, v := range []string{"v2", "v1"} {
+				old := filepath.Join(cache, "cve-index-"+v+"-"+strings.TrimPrefix(a.Digest, "sha256:")+".sqlite")
+				if _, err := os.Stat(old); err == nil {
+					legacy = true
+					repositoryLinks = repositoryLinks && v != "v1"
+					return old, nil
+				}
 			}
 		}
 		return current, nil
@@ -168,7 +173,10 @@ func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coo
 		return cveSource{}, err
 	}
 	r.Revision = v.Tag + " " + strings.TrimSpace(v.Base.Digest+" "+v.Delta.Digest)
-	r.RepositoryLinks = !legacy
+	r.RepositoryLinks = repositoryLinks
+	if legacy && slices.ContainsFunc(keys, func(k coordinate) bool { return !legacyEcosystem(k) && k.Ecosystem != advisoryIndex }) {
+		r.Issue = "cached CVE index covers npm and PyPI only; refresh online or supply --cve-list"
+	}
 	return r, nil
 }
 

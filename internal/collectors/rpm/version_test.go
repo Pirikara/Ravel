@@ -34,9 +34,9 @@ func TestCompareRPMEVR(t *testing.T) {
 		{"1:1.0", "x:2.0", 0, false},
 		{"1.0-1-2", "1.0-1", 0, false},
 	} {
-		cmp, ok := compareRPMEVR(tc.a, tc.b)
+		cmp, ok := CompareVersions(tc.a, tc.b)
 		if cmp != tc.cmp || ok != tc.ok {
-			t.Errorf("compareRPMEVR(%q, %q) = (%d, %t), want (%d, %t)", tc.a, tc.b, cmp, ok, tc.cmp, tc.ok)
+			t.Errorf("CompareVersions(%q, %q) = (%d, %t), want (%d, %t)", tc.a, tc.b, cmp, ok, tc.cmp, tc.ok)
 		}
 	}
 }
@@ -58,7 +58,7 @@ func TestRPMVersionReferenceCorpus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, ok := compareRPMEVR(fields[0], fields[1])
+		got, ok := CompareVersions(fields[0], fields[1])
 		if !ok || got != want {
 			t.Errorf("RPM reference row %d: %q vs %q = (%d, %t), want %d", count+1, fields[0], fields[1], got, ok, want)
 		}
