@@ -137,7 +137,9 @@ func repositoryAssessment(k coordinate, version, expr, fixed string) (status str
 		switch cmp {
 		case 0:
 			// Some orderings ignore build metadata when comparing precedence.
-			if version != item && (strings.Contains(version, "+") || strings.Contains(item, "+")) {
+			_, installedBuild, hasInstalledBuild := strings.Cut(version, "+")
+			_, fixedBuild, hasFixedBuild := strings.Cut(item, "+")
+			if hasInstalledBuild != hasFixedBuild || installedBuild != fixedBuild {
 				continue
 			}
 			return unaffected, false, true
@@ -188,6 +190,20 @@ func comparisonList(sys semver.System, expr string) bool {
 	return true
 }
 
+func (r interval) versionType() string {
+	typ := strings.ToLower(strings.TrimSpace(r.Type))
+	if typ == "semver 2.0.0" {
+		return "semver"
+	}
+	return typ
+}
+
+// A CVE SemVer range starting at the literal "0" has no lower bound.
+// It includes prereleases older than 0.0.0.
+func (r interval) unboundedStart() bool {
+	return r.Version == "0" && (r.Less != "" || r.Through != "") && r.versionType() == "semver"
+}
+
 func intervalMatch(k coordinate, version string, r interval) (status string, applies bool) {
 	if r.Less != "" && r.Through != "" || r.Version == "" || version == "" {
 		return unknown, true
@@ -218,13 +234,8 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 		}
 		return "", false
 	}
-	typ := strings.ToLower(strings.TrimSpace(r.Type))
-	if typ == "semver 2.0.0" {
-		typ = "semver"
-	}
-	// CVE range convention: "0" as a lower bound includes every release,
-	// including prereleases that sort below 0.0.0.
-	unbounded := typ == "semver" && r.Version == "0" && (r.Less != "" || r.Through != "")
+	typ := r.versionType()
+	unbounded := r.unboundedStart()
 	if typ == "semver" && !typedInterval(k, "semver") && !osType(k.Ecosystem) {
 		// The publisher explicitly selected SemVer. Restrict its use in other
 		// ecosystems to exact SemVer releases, including all interval endpoints.
@@ -386,10 +397,12 @@ func broadCVEClaim(c occurrence, p *cveProduct) bool {
 		if len(r.Changes) > 0 {
 			return false
 		}
-		for term := range strings.SplitSeq(r.Version, ",") {
-			bound := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(term), "<>="))
-			if cmp, ok := compareRelease(c.Key, c.Version, bound); ok && cmp == 0 {
-				return false
+		if !r.unboundedStart() {
+			for term := range strings.SplitSeq(r.Version, ",") {
+				bound := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(term), "<>="))
+				if cmp, ok := compareRelease(c.Key, c.Version, bound); ok && cmp == 0 {
+					return false
+				}
 			}
 		}
 		if r.Through != "" {

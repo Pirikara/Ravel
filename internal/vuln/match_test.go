@@ -219,10 +219,33 @@ func TestRepositoryAssessmentBoundaries(t *testing.T) {
 		{"1.8.1", "<=1.7.9", "1.8.2", unknown},
 		{"1.8.0-rc.1", "<1.8.0", "1.8.0", unaffected},
 		{"2.0.0+custom", "<=2.0.0", "2.0.0+other", affected},
+		{"v1.2.3+build", "<2.0.0", "1.2.3+build", unaffected},
+		{"1.2.3+build", "<2.0.0", "v1.2.3+build", unaffected},
+		{"1.2.3", "<2.0.0", "1.2.3+build", affected},
+		{"v1.2.3+build", "<2.0.0", "1.2.3+Build", affected},
 	} {
 		got, _, _ := repositoryAssessment(k, tc.v, tc.expr, tc.fix)
 		if got != tc.want {
 			t.Errorf("%+v got %s", tc, got)
+		}
+	}
+}
+
+func TestZeroReleaseSpecificity(t *testing.T) {
+	c := occurrence{Component: model.Component{Version: "0.0.0"}, Key: coordinate{"npm", "lib"}}
+	for _, tc := range []struct {
+		lower, less, through, typ string
+		broad                     bool
+	}{
+		{"0", "1.0.0", "", "semver", true},
+		{"0", "1.0.0", "", "SemVer 2.0.0", true},
+		{"0.0.0", "1.0.0", "", "semver", false},
+		{"0", "", "0.0.0", "semver", false},
+		{"0", "", "", "semver", false},
+	} {
+		product := cveProduct{Versions: []interval{{Version: tc.lower, Less: tc.less, Through: tc.through, Type: tc.typ, Status: affected}}}
+		if got := broadCVEClaim(c, &product); got != tc.broad {
+			t.Errorf("%+v got broad=%v", tc, got)
 		}
 	}
 }
