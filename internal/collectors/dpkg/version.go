@@ -2,9 +2,9 @@ package dpkg
 
 import "strings"
 
-// compareVersions implements Debian's epoch, upstream, and revision ordering.
+// CompareVersions implements Debian's epoch, upstream, and revision ordering.
 // It returns false for malformed values instead of guessing a relationship.
-func compareVersions(a, b string) (int, bool) {
+func CompareVersions(a, b string) (int, bool) {
 	aEpoch, aUpstream, aRevision, ok := splitVersion(a)
 	if !ok {
 		return 0, false

@@ -24,7 +24,7 @@ func matchesVersion(op, installed, required string) (bool, bool) {
 	if op == "~" {
 		return false, false
 	}
-	comparison, verified := compareVersions(installed, required)
+	comparison, verified := CompareVersions(installed, required)
 	if !verified {
 		return false, false
 	}
@@ -41,7 +41,7 @@ func matchesVersion(op, installed, required string) (bool, bool) {
 	return false, false
 }
 
-func compareVersions(a, b string) (int, bool) {
+func CompareVersions(a, b string) (int, bool) {
 	if a == b && a != "" {
 		return 0, true
 	}

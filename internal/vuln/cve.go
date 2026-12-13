@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strings"
 
-	packageurl "github.com/package-url/packageurl-go"
 	_ "modernc.org/sqlite"
 )
 
@@ -112,19 +111,29 @@ type cveRecord struct {
 
 func (p cveProduct) key() coordinate {
 	if p.PURL != "" {
-		q, e := packageurl.FromString(p.PURL)
-		if e != nil {
-			return coordinate{}
-		}
-		name := q.Name
-		if q.Namespace != "" {
-			name = q.Namespace + "/" + name
-		}
-		return normalized(q.Type, name)
+		return coordinateFromPURL(p.PURL)
 	}
 	switch strings.TrimRight(strings.ToLower(p.Collection), "/") {
 	case "https://pypi.org", "https://pypi.org/project", "https://pypi.org/simple":
 		return normalized("pypi", p.Name)
+	case "https://rubygems.org", "https://rubygems.org/gems":
+		return normalized("gem", p.Name)
+	case "https://crates.io", "https://crates.io/crates":
+		return normalized("cargo", p.Name)
+	case "https://packagist.org", "https://packagist.org/packages":
+		return normalized("composer", p.Name)
+	case "https://pkg.go.dev", "https://proxy.golang.org":
+		return normalized("golang", p.Name)
+	case "https://www.nuget.org", "https://www.nuget.org/packages", "https://api.nuget.org/v3/index.json":
+		return normalized("nuget", p.Name)
+	case "https://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2":
+		return normalized("maven", p.Name)
+	case "https://hex.pm", "https://hex.pm/packages":
+		return normalized("hex", p.Name)
+	case "https://pub.dev", "https://pub.dev/packages":
+		return normalized("pub", p.Name)
+	case "https://hackage.haskell.org":
+		return normalized("hackage", p.Name)
 	case "https://www.npmjs.com", "https://www.npmjs.com/package", "https://registry.npmjs.org":
 		return normalized("npm", p.Name)
 	}

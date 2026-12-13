@@ -27,7 +27,7 @@ For a particular ecosystem, look up its [supported formats and versions](referen
 | --- | --- |
 | Trace a dependency, view a graph, or compare two builds | [Inspect, compare, and merge inventories](guides/inspect.md) |
 | Resolve a dependency graph or look up an upstream repository | [Resolution and enrichment](guides/resolution.md) |
-| Check npm and PyPI versions against published advisories | [Vulnerability matching and offline replay](guides/advisories.md) |
+| Check project and image packages against published advisories | [Vulnerability matching and offline replay](guides/advisories.md) |
 | Match an issuer's OpenVEX statements to packages | [OpenVEX correlation](guides/advisories.md#openvex-correlation) |
 | Add generation metadata or validate a document | [SBOM metadata and quality](reference/quality.md) |
 

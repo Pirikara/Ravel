@@ -97,13 +97,14 @@ Native JSON retains conditional relationships, source records, runtime declarati
 
 ## Check dependencies against advisories
 
-Check npm and PyPI packages in a repository, image, or saved Ravel inventory.
+Check language dependencies in a repository and both application and OS packages in a container image or saved Ravel inventory.
 Ravel reads published advisories directly from each identified upstream GitHub
 repository, including advisories awaiting a CVE ID. It also checks the CVE
-List and queries OSV.dev by package and version when network access is enabled.
+List, OSV.dev and supported Linux distributions’ security updates.
 
 ```sh
 ravel vuln . --network allow
+ravel vuln myorg/myapp:1.2.3 --platform linux/amd64 --network allow
 ravel vuln --input scan.ravel.json --network allow --save-snapshot advisories.json
 ravel vuln --input scan.ravel.json --snapshot advisories.json
 ```

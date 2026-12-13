@@ -1874,7 +1874,7 @@ func parseOSRelease(data []byte) (string, string, bool) {
 
 func knownOSReleaseID(id string) bool {
 	switch id {
-	case "alpine", "debian", "ubuntu", "fedora", "rhel", "centos", "rocky", "almalinux", "ol", "amzn", "sles", "opensuse-leap", "opensuse-tumbleweed", "azurelinux", "mariner":
+	case "alpine", "wolfi", "chainguard", "debian", "ubuntu", "fedora", "rhel", "centos", "rocky", "almalinux", "ol", "amzn", "sles", "opensuse-leap", "opensuse-tumbleweed", "azurelinux", "mariner":
 		return true
 	}
 	return false
@@ -1885,9 +1885,10 @@ func setOSPackagePURL(component *model.Component, database string, release osRel
 	for _, name := range rpm.DatabasePaths {
 		isRPM = isRPM || name == database
 	}
+	apkDistro := release.id == "alpine" || release.id == "wolfi" || release.id == "chainguard"
 	if database == statusPath && release.id != "debian" && release.id != "ubuntu" ||
-		(database == apkInstalledPath || database == apkInstalledADBPath) && release.id != "alpine" ||
-		isRPM && (release.id == "debian" || release.id == "ubuntu" || release.id == "alpine") ||
+		(database == apkInstalledPath || database == apkInstalledADBPath) && !apkDistro ||
+		isRPM && (release.id == "debian" || release.id == "ubuntu" || apkDistro) ||
 		component.Name == "" || component.Version == "" {
 		return
 	}

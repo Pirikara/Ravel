@@ -1,6 +1,6 @@
 # Check packages against vulnerability advisories
 
-`ravel vuln` matches npm and PyPI package occurrences against advisories.
+`ravel vuln` matches language packages, installed OS packages and identified runtimes against advisories.
 Supply a local path, image reference, Git URL with an explicit ref, or saved
 native Ravel JSON (including an inventory from `ravel aws`). Local project
 directories are scanned recursively. A saved inventory lets you check an older
@@ -16,20 +16,32 @@ ravel vuln --input scan.ravel.json --snapshot advisories.json --format json
 
 ## Advisory sources
 
-The default selection is `repository,cve,osv`. Use `--sources` to select one
+The default selection is `repository,cve,osv,rpm-updateinfo`. Use `--sources` to select one
 source or a comma-separated combination.
 
 | Selection | Data used |
 | --- | --- |
-| `--sources repository` | Published [repository security advisories](https://docs.github.com/en/rest/security-advisories/repository-advisories#list-repository-security-advisories) from upstream GitHub repositories identified for the package. Ravel rechecks the repository on each online run. Where supported, matching package distribution metadata from npm or PyPI can supply a missing upstream. A GHSA can match before a CVE is assigned. |
-| `--sources cve` | The [CVE List V5](https://github.com/CVEProject/cvelistV5) baseline and its cumulative release delta. This mode matches records with an npm/PyPI PURL or an explicit supported registry and package name. The report includes the release revision, record count, and indexed claim count. |
-| `--sources osv` | The [OSV.dev version query](https://google.github.io/osv.dev/post-v1-query/) for each distinct, eligible npm or PyPI release. JSON includes the OSV record ID, aliases, modification time, ranges, and original data-source URLs when supplied. |
+| `--sources repository` | Published [repository security advisories](https://docs.github.com/en/rest/security-advisories/repository-advisories#list-repository-security-advisories) from upstream GitHub repositories identified for the package. Ravel rechecks the repository on each online run. Ravel can look up an upstream using a package coordinate, a recorded source checkout, or the public metadata for a specific package. A GHSA can match before a CVE is assigned. |
+| `--sources cve` | The [CVE List V5](https://github.com/CVEProject/cvelistV5) baseline and its cumulative release delta. This mode matches records with a matching package URL or an explicit supported registry and package name. The report includes the release revision, record count, and indexed claim count. |
+| `--sources osv` | The [OSV.dev version query](https://google.github.io/osv.dev/post-v1-query/) for eligible package releases and pinned source commits. JSON includes the OSV record ID, aliases, modification time, ranges, and original data-source URLs when supplied. |
+| `--sources rpm-updateinfo` | Security updates in Amazon Linux 2 core and AL2023 core, Fedora Updates, and Oracle Linux 8–10 BaseOS and AppStream. The report retains the vendor advisory ID, referenced CVEs, fixed RPM epoch/version/release, feed URL and content digest. |
 
-An online OSV query sends the ecosystem, package name, and exact version to
-api.osv.dev. Ravel skips applications, unresolved versions, and packages with
-known private, local, patched, or distribution-specific identities. OSV also
-distributes records from the GitHub Advisory Database. The report preserves the
-record's source so you can see when two feeds carry the same advisory.
+### Which packages get checked?
+
+| Inventory evidence | Matching coverage |
+| --- | --- |
+| npm (including Bun and Deno npm dependencies), PyPI, Go, Cargo, Maven (including Gradle and sbt), NuGet, RubyGems, Composer, SwiftPM, Dart Pub, Hex, Julia, Hackage, CRAN | OSV by ecosystem and release. Each compatible upstream advisory is also assessed when Ravel can identify its publishing repository. Julia additionally checks the registered package UUID. |
+| GitHub Actions and installed WordPress plugins | For release versions Ravel retrieves package records and evaluates their published ranges locally. It also accepts a full commit pin for a GitHub Action. Floating tags and unknown plugin identities produce coverage issues. |
+| Other package types, including Conan, Conda and CocoaPods | CVE List products with matching structured identities and applicable upstream GitHub advisories. These ecosystems have no default OSV version lookup in Ravel. For pinned Git checkouts Ravel can query OSV by commit and validate the repository and package in the returned record. |
+| Recognized native runtimes and server binaries | The image collector's product evidence can identify the publishing repository, for example CRuby and `ruby/ruby`. The advisory must identify the product. Go build information can also identify versioned modules and the standard library. |
+| Debian, Ubuntu, Alpine | OSV by distribution release and source package. Debian source versions can differ from the installed binary version after a rebuild. An older saved inventory can lack the source fields needed here. Rescan the image to collect them. |
+| AlmaLinux, Rocky Linux, Azure Linux, openSUSE Leap, Wolfi, Chainguard | OSV by distribution and installed package name, with architecture-specific entries checked against the installed architecture. |
+| Red Hat Enterprise Linux and SLES | Standard RHEL release, BaseOS and AppStream entries, or SLES 15 server and Basesystem entries. Optional modules and extended support channels remain a coverage issue. |
+| Amazon Linux, Fedora and Oracle Linux | The RPM repositories listed above, for x86_64, aarch64 and matching noarch packages. Modular updates that require additional stream identity produce a review finding. Add-on repositories are outside the checked feeds. |
+
+Online repository discovery can query package registries and the [deps.dev version API](https://docs.deps.dev/api/v3/#getversion). A repository association describes a published package's project. The issuing project's GitHub API supplies the advisory itself. A project hosted elsewhere, or one that publishes security notices on its own website, may have no GitHub advisories.
+
+Online OSV queries send a package coordinate or a recorded commit to api.osv.dev. Ravel keeps local patches, private registries and unresolved release identities visible as coverage gaps. OSV also distributes records from the GitHub Advisory Database. The report retains the source of each record. OSV and vendor coverage depend on the distribution and release recorded in the image. Packages such as CentOS Stream RPMs with no mapped vendor feed produce coverage issues.
 
 Records linked by an unambiguous CVE ID share one finding per occurrence.
 A CVE product without registry coordinates can contribute evidence when it
@@ -40,8 +52,7 @@ Network access requires `--network allow`. The first online CVE sync downloads
 the daily baseline (about 665 MiB on 2026-12-12) and temporarily needs room
 for the outer archive, extracted inner archive, and SQLite index. Updates reuse
 indexes by asset digest. A new daily baseline requires a new download.
-Older indexes remain usable offline. Ravel reports partial coverage when they
-lack the repository links needed for a scan. An online sync rebuilds those indexes.
+Older indexes remain usable offline. Ravel reports gaps when a cached index only covers npm and PyPI or lacks necessary repository links. An online sync rebuilds those indexes.
 Selecting `--sources repository,osv` or `--sources osv` skips the CVE download. Authenticated repository requests
 can use `RAVEL_GITHUB_TOKEN`. The token is sent only to the GitHub API.
 
@@ -82,6 +93,8 @@ repository check times, and the evidence that identified the upstream for each f
 leave that field empty. Findings describe the inventory and can include
 workload identities when its recorded relationships establish containment.
 
+JSON `coverageByEcosystem` counts inventory occurrences and completed source checks. One release query can serve several occurrences. `repositoryChecked` requires a successful query to at least one identified upstream. `cveIndexSearched` counts searches against a usable CVE index. It gives no estimate of the products publishers have identified. `rpmFeedsChecked` requires all selected vendor feeds for that occurrence to succeed.
+
 Consult the coverage issues even when there are zero findings. Other
 ecosystems, unavailable upstream repositories, partial inventories, and source
 failures can leave packages unassessed. An empty OSV result records that the
@@ -90,8 +103,7 @@ repository and CVE sources are enabled, a repository
 advisory that cites a CVE without a matching product in the selected CVE List
 revision also produces a coverage issue. If the selected sources lack a record
 linking a CVE to the package, the report can omit that CVE entirely.
-Distro backport assessment and product
-reachability are outside this command's scope. Use [OpenVEX correlation](#openvex-correlation) for issuer statements.
+Distribution advisories account for vendor fixes, including backports, within the feeds above. Code reachability is outside this command's scope. Use [OpenVEX correlation](#openvex-correlation) for issuer statements.
 
 ## CI exit codes
 

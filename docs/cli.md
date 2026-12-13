@@ -26,7 +26,7 @@ Save a native inventory with `ravel scan . --all --recursive --format ravel-json
 | <a id="inspect-compare-and-combine"></a>`explain`, `graph` | [Inspect a package or visualize its dependencies](guides/inspect.md#explain-a-package-and-view-its-graph) |
 | `diff`, `merge` | [Compare two inventories](guides/inspect.md#compare-two-inventories) or [merge multiple inputs](guides/inspect.md#merge-inventories). |
 | <a id="optional-resolution-and-enrichment"></a>`enrich` | [Look up upstream repositories in registry metadata](guides/resolution.md#enrich-upstream-repository-evidence). Use [`scan --resolve`](guides/resolution.md#resolve-a-dependency-graph) for dependency resolution. |
-| <a id="known-vulnerabilities"></a>`vuln` | [Match npm and PyPI versions to advisories](guides/advisories.md) from a saved inventory or scan target. |
+| <a id="known-vulnerabilities"></a>`vuln` | [Match language and OS package versions to advisories](guides/advisories.md) from a saved inventory or scan target. |
 | <a id="openvex-correlation"></a>`vex` | [Correlate an issuer's OpenVEX document with a native inventory](guides/advisories.md#openvex-correlation). |
 | `validate` | [Check a Ravel, CycloneDX, or SPDX document](reference/quality.md#validate-a-document). |
 

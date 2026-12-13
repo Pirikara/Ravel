@@ -27,10 +27,33 @@ var (
 
 type statusPackage struct {
 	name, version, arch, status, multiArch string
+	sourceField                            string
 	depends, preDepends, provides          string
 	line, dependsLine, preDependsLine      int
 	ref                                    string
 	source, digest, collector              string
+}
+
+func (p statusPackage) sourcePackage() *model.SourcePackage {
+	if p.sourceField == "" {
+		return &model.SourcePackage{Name: p.name, Version: p.version}
+	}
+	parts := strings.Fields(p.sourceField)
+	if len(parts) < 1 || len(parts) > 2 || !packageName.MatchString(parts[0]) {
+		return nil
+	}
+	version := p.version
+	if len(parts) == 2 {
+		v := parts[1]
+		if len(v) < 3 || v[0] != '(' || v[len(v)-1] != ')' {
+			return nil
+		}
+		version = v[1 : len(v)-1]
+		if _, _, _, ok := splitVersion(version); !ok {
+			return nil
+		}
+	}
+	return &model.SourcePackage{Name: parts[0], Version: version}
 }
 
 func (p statusPackage) evidence(line int) model.Evidence {
@@ -140,7 +163,7 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 		if p.status == "" {
 			context = "metadata=dpkg-status-fragment"
 		}
-		doc.Components = append(doc.Components, model.Component{ID: p.ref, Kind: "package", Name: p.name, Version: p.version, Platform: p.arch, Context: context, Evidence: []model.Evidence{p.evidence(p.line)}})
+		doc.Components = append(doc.Components, model.Component{SourcePackage: p.sourcePackage(), ID: p.ref, Kind: "package", Name: p.name, Version: p.version, Platform: p.arch, Context: context, Evidence: []model.Evidence{p.evidence(p.line)}})
 		doc.Edges = append(doc.Edges, model.Edge{From: "root", To: p.ref, Kind: "installed", Evidence: p.evidence(p.line)})
 		byName[p.name] = append(byName[p.name], i)
 		if p.status != "" && strings.Fields(p.status)[1] != "ok" {
@@ -196,7 +219,7 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 							if version == "" {
 								return
 							}
-							cmp, valid := compareVersions(version, dep.version)
+							cmp, valid := CompareVersions(version, dep.version)
 							if !valid {
 								unverified = true
 								return
@@ -323,6 +346,8 @@ func readStatusMode(data []byte, fragment bool) ([]statusPackage, error) {
 			current.version = value
 		case "architecture":
 			current.arch = value
+		case "source":
+			current.sourceField = value
 		case "multi-arch":
 			current.multiArch = value
 		case "status":

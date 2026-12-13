@@ -18,9 +18,9 @@ func TestConservativeAPKVersionComparison(t *testing.T) {
 		{"1.2_alpha", "1.2_beta", 0, false},
 		{"01.2", "1.2", 0, false},
 	} {
-		got, verified := compareVersions(tc.a, tc.b)
+		got, verified := CompareVersions(tc.a, tc.b)
 		if got != tc.want || verified != tc.verified {
-			t.Errorf("compareVersions(%q, %q) = (%d, %t); want (%d, %t)", tc.a, tc.b, got, verified, tc.want, tc.verified)
+			t.Errorf("CompareVersions(%q, %q) = (%d, %t); want (%d, %t)", tc.a, tc.b, got, verified, tc.want, tc.verified)
 		}
 	}
 }

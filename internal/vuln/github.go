@@ -110,7 +110,7 @@ func (g githubSource) request(ctx context.Context, endpoint, etag string) (*http
 		return nil, e
 	}
 	base, err := url.Parse(g.base)
-	if err != nil || req.URL.Scheme != base.Scheme || req.URL.Host != base.Host || req.URL.User != nil || !strings.HasPrefix(req.URL.Path, "/repos/") {
+	if err != nil || req.URL.Scheme != base.Scheme || req.URL.Host != base.Host || req.URL.User != nil || (!strings.HasPrefix(req.URL.Path, "/repos/") && !repositoryIDPath.MatchString(req.URL.EscapedPath())) {
 		return nil, errors.New("unexpected GitHub API endpoint")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -127,6 +127,18 @@ func (g githubSource) loadPage(ctx context.Context, endpoint, route string, old 
 	res, e := g.request(ctx, endpoint, old.ETag)
 	if e != nil {
 		return page{}, e
+	}
+	// Repository renames redirect to the stable numeric GitHub API endpoint.
+	if res.StatusCode == http.StatusMovedPermanently {
+		loc, err := res.Location()
+		res.Body.Close()
+		if err != nil || loc.Scheme+"://"+loc.Host != g.base || loc.User != nil || loc.Fragment != "" || !repositoryIDPath.MatchString(loc.EscapedPath()) {
+			return page{}, errors.New("unexpected repository redirect")
+		}
+		res, e = g.request(ctx, loc.String(), old.ETag)
+		if e != nil {
+			return page{}, e
+		}
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusNotModified && old.ETag != "" {

@@ -5,12 +5,12 @@ import (
 	"strings"
 )
 
-// compareRPMEVR compares well-formed RPM epoch:version-release labels. When
+// CompareVersions compares well-formed RPM epoch:version-release labels. When
 // versions are equal but only one label has a release, the result is left
 // undecided: RPM dependency matching can omit the release independently of
 // how complete EVR labels sort.
 // Version ordering: https://rpm.org/docs/6.0.x/man/rpm-version.7
-func compareRPMEVR(a, b string) (int, bool) {
+func CompareVersions(a, b string) (int, bool) {
 	aEpoch, aVersion, aRelease, aHasRelease, aOK := parseRPMEVR(a)
 	bEpoch, bVersion, bRelease, bHasRelease, bOK := parseRPMEVR(b)
 	if !aOK || !bOK {
@@ -40,7 +40,7 @@ func compareRPMEVR(a, b string) (int, bool) {
 // remains undecided here.
 // https://rpm-software-management.github.io/rpm/man/rpm-dependencies.7
 func compareRPMProviderToRequirement(provider, requirement string) (int, bool) {
-	if comparison, comparable := compareRPMEVR(provider, requirement); comparable {
+	if comparison, comparable := CompareVersions(provider, requirement); comparable {
 		return comparison, true
 	}
 	pEpoch, pVersion, _, pHasRelease, pOK := parseRPMEVR(provider)

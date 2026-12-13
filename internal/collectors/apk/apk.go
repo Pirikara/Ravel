@@ -26,13 +26,13 @@ var (
 )
 
 type installedPackage struct {
-	name, version, arch string
-	license             string
-	licenseLine         int
-	depends, provides   string
-	broken              bool
-	line, dependsLine   int
-	ref                 string
+	name, version, arch, origin string
+	license                     string
+	licenseLine                 int
+	depends, provides           string
+	broken                      bool
+	line, dependsLine           int
+	ref                         string
 }
 
 type provider struct {
@@ -99,7 +99,11 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 		}
 		seen[key] = true
 		p.ref = "apk:" + common.ID(key+"\x00"+p.version)
-		doc.Components = append(doc.Components, model.Component{ID: p.ref, Kind: "package", Name: p.name, Version: p.version, Platform: p.arch, Context: "status=installed", Evidence: []model.Evidence{evidence(p.line)}})
+		var src *model.SourcePackage
+		if packageName.MatchString(p.origin) {
+			src = &model.SourcePackage{Name: p.origin, Version: p.version}
+		}
+		doc.Components = append(doc.Components, model.Component{SourcePackage: src, ID: p.ref, Kind: "package", Name: p.name, Version: p.version, Platform: p.arch, Context: "status=installed", Evidence: []model.Evidence{evidence(p.line)}})
 		licenseEvidence := evidence(p.licenseLine)
 		licenseEvidence.Pointer = "L"
 		doc.Components[len(doc.Components)-1].Licenses = licensing.Declare(p.license, "license", licenseEvidence)
@@ -229,6 +233,8 @@ func parseInstalled(data []byte) ([]installedPackage, error) {
 			case 'A':
 				current.arch = value
 			}
+		case 'o':
+			current.origin = value
 		case 'L':
 			if seen[field] {
 				return nil, fmt.Errorf("duplicate APK license at line %d", line)

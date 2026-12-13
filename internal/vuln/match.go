@@ -17,17 +17,20 @@ const (
 	conflicting = "conflicting"
 )
 
-func system(eco string) semver.System {
-	if eco == "pypi" {
-		return semver.PyPI
-	}
-	return semver.NPM
-}
 func parsed(sys semver.System, v string) (*semver.Version, bool) {
+	if sys == opaqueVersion {
+		return nil, false
+	}
+	if sys == semver.Go {
+		v = "v" + strings.TrimPrefix(strings.TrimPrefix(v, "go"), "v")
+	}
 	x, e := sys.Parse(v)
 	return x, e == nil && !x.IsWildcard() && v != ""
 }
 func repoMatch(k coordinate, version, expr string) string {
+	if !legacyEcosystem(k) {
+		return publisherRange(k, version, strings.TrimSpace(expr))
+	}
 	sys := system(k.Ecosystem)
 	v, ok := parsed(sys, version)
 	if !ok || strings.TrimSpace(expr) == "" {
@@ -54,6 +57,61 @@ func repoMatch(k coordinate, version, expr string) string {
 	return unaffected
 }
 
+// GitHub publishers commonly express ranges as comma-separated comparisons
+// even for ecosystems whose manifests use different interval syntax.
+func publisherRange(k coordinate, version, expr string) string {
+	if expr == "" {
+		return unknown
+	}
+	if (k.Ecosystem == "maven" || k.Ecosystem == "nuget") && strings.ContainsAny(expr[:1], "[(") {
+		sys := system(k.Ecosystem)
+		c, err := sys.ParseConstraint(expr)
+		v, ok := parsed(sys, version)
+		if err != nil || !ok {
+			return unknown
+		}
+		if c.MatchVersion(v) {
+			return affected
+		}
+		return unaffected
+	}
+	inside := true
+	for _, part := range strings.Split(expr, ",") {
+		bound := strings.TrimSpace(part)
+		op := "="
+		for _, prefix := range []string{">=", "<=", "==", ">", "<", "="} {
+			if strings.HasPrefix(bound, prefix) {
+				op = prefix
+				bound = strings.TrimSpace(bound[len(prefix):])
+				break
+			}
+		}
+		if !plainRelease.MatchString(strings.TrimPrefix(bound, "v")) {
+			return unknown
+		}
+		cmp, ok := compareRelease(k, version, bound)
+		if !ok {
+			return unknown
+		}
+		switch op {
+		case "=", "==":
+			inside = inside && cmp == 0
+		case ">":
+			inside = inside && cmp > 0
+		case ">=":
+			inside = inside && cmp >= 0
+		case "<":
+			inside = inside && cmp < 0
+		case "<=":
+			inside = inside && cmp <= 0
+		}
+	}
+	if inside {
+		return affected
+	}
+	return unaffected
+}
+
 func knownStatus(s string) string {
 	if s == affected || s == unaffected {
 		return s
@@ -69,19 +127,15 @@ func repositoryAssessment(k coordinate, version, expr, fixed string) (status str
 	if fixed == "" {
 		return status, false, false
 	}
-	sys := system(k.Ecosystem)
-	v, ok := parsed(sys, version)
-	if !ok {
-		return status, false, false
-	}
+
 	laterFix, overlap := false, false
 	for _, item := range strings.Split(fixed, ",") {
 		item = strings.TrimSpace(item)
-		patch, ok := parsed(sys, item)
+		cmp, ok := compareRelease(k, version, item)
 		if !ok {
 			continue
 		}
-		switch v.Compare(patch) {
+		switch cmp {
 		case 0:
 			if status == affected {
 				return conflicting, false, true
@@ -149,45 +203,77 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 		}
 		return "", false
 	}
-	sys := system(k.Ecosystem)
-	if !(k.Ecosystem == "npm" && r.Type == "semver" || k.Ecosystem == "pypi" && (r.Type == "pep440" || r.Type == "python" || r.Type == "pep-440")) {
+	if strings.EqualFold(r.Type, "semver") && !typedInterval(k, "semver") && !osType(k.Ecosystem) {
+		// The publisher explicitly selected SemVer. Restrict its use in other
+		// ecosystems to exact SemVer releases, including all interval endpoints.
+		strict := coordinate{"cargo", k.Name}
+		bounds := []string{version, r.Version}
+		for _, v := range []string{r.Less, r.Through} {
+			if v != "" && v != "*" {
+				bounds = append(bounds, v)
+			}
+		}
+		for _, ch := range r.Changes {
+			bounds = append(bounds, ch.At)
+		}
+		for _, v := range bounds {
+			if _, ok := releaseVersion(strict, v); !ok {
+				return unknown, true
+			}
+		}
+		k = strict
+	}
+	if !typedInterval(k, strings.ToLower(r.Type)) {
 		return unknown, true
 	}
-	v, ok := parsed(sys, version)
-	low, valid := parsed(sys, r.Version)
-	if !ok || !valid {
+	low, ok := compareRelease(k, version, r.Version)
+	if !ok {
 		return unknown, true
 	}
-	if v.Compare(low) < 0 {
+	if low < 0 {
 		return "", false
 	}
 	upper := r.Less
 	if upper == "" {
 		upper = r.Through
 	}
-	if upper == "" && v.Compare(low) != 0 {
+	if upper == "" && low != 0 {
 		return "", false
 	}
 	if upper != "" && upper != "*" {
-		hi, ok := parsed(sys, upper)
-		if !ok || hi.Compare(low) < 0 {
+		order, ok := compareRelease(k, upper, r.Version)
+		if !ok || order < 0 {
 			return unknown, true
 		}
-		if c := v.Compare(hi); c > 0 || c == 0 && r.Less != "" {
+		cmp, ok := compareRelease(k, version, upper)
+		if !ok {
+			return unknown, true
+		}
+		if cmp > 0 || cmp == 0 && r.Less != "" {
 			return "", false
 		}
 	}
 	st := knownStatus(r.Status)
-	var last *semver.Version
+	last := ""
 	for _, ch := range r.Changes {
-		at, ok := parsed(sys, ch.At)
-		if !ok || at.Compare(low) < 0 || last != nil && at.Compare(last) <= 0 {
+		low, ok := compareRelease(k, ch.At, r.Version)
+		if !ok || low < 0 {
 			return unknown, true
 		}
-		if v.Compare(at) >= 0 {
+		if last != "" {
+			cmp, ok := compareRelease(k, ch.At, last)
+			if !ok || cmp <= 0 {
+				return unknown, true
+			}
+		}
+		cmp, ok := compareRelease(k, version, ch.At)
+		if !ok {
+			return unknown, true
+		}
+		if cmp >= 0 {
 			st = knownStatus(ch.Status)
 		}
-		last = at
+		last = ch.At
 	}
 	return st, true
 }
@@ -199,14 +285,27 @@ func cveMatch(c occurrence, a cveClaim) string {
 	}
 	if p.PURL != "" {
 		q, e := packageurl.FromString(p.PURL)
-		if e != nil || len(q.Qualifiers) > 0 || q.Subpath != "" {
+		if osType(c.Key.Ecosystem) {
+			installed, err := packageurl.FromString(c.PURL)
+			if e != nil || err != nil || q.Qualifiers.Map()["distro"] == "" || installed.Qualifiers.Map()["distro"] != q.Qualifiers.Map()["distro"] {
+				return unknown
+			}
+			for _, field := range q.Qualifiers {
+				if installed.Qualifiers.Map()[field.Key] != field.Value {
+					return unknown
+				}
+			}
+		} else if e != nil || len(q.Qualifiers) > 0 {
+			return unknown
+		}
+		if q.Subpath != "" {
 			return unknown
 		}
 		if q.Version != "" && q.Version != c.Version {
 			return unknown
 		}
 	}
-	if _, ok := parsed(system(c.Key.Ecosystem), c.Version); !ok {
+	if _, ok := releaseVersion(c.Key, c.Version); !ok {
 		return unknown
 	}
 	state := ""
@@ -230,6 +329,8 @@ func cveMatch(c occurrence, a cveClaim) string {
 }
 
 type Evidence struct {
+	Related    []string    `json:"related,omitempty"`
+	OSVQuery   *osvQuery   `json:"osvQuery,omitempty"`
 	Aliases    []string    `json:"aliases,omitempty"`
 	SourceURLs []string    `json:"sourceUrls,omitempty"`
 	OSVRanges  []osvRange  `json:"osvRanges,omitempty"`
@@ -265,20 +366,31 @@ type Issue struct {
 	Source    string `json:"source"`
 	Reason    string `json:"reason"`
 }
+
+// Counts are per occurrence. A successful lookup may return zero advisories.
+type SourceCoverage struct {
+	Occurrences       int `json:"occurrences"`
+	RepositoryChecked int `json:"repositoryChecked"`
+	CVEIndexSearched  int `json:"cveIndexSearched"`
+	OSVChecked        int `json:"osvChecked"`
+	RPMFeedsChecked   int `json:"rpmFeedsChecked"`
+}
 type Report struct {
-	OSVCheckedAt     map[string]string `json:"osvCheckedAt,omitempty"`
-	Sources          []string          `json:"sources"`
-	CVERecords       int               `json:"cveRecords,omitempty"`
-	CVEIndexedClaims int               `json:"cveIndexedClaims,omitempty"`
-	ThresholdMet     bool              `json:"thresholdMet"`
-	InventoryDigest  string            `json:"inventoryDigest"`
-	SnapshotDigest   string            `json:"snapshotDigest"`
-	CVERevision      string            `json:"cveRevision,omitempty"`
-	Repositories     map[string]string `json:"repositoryCheckedAt,omitempty"`
-	Packages         int               `json:"occurrences"`
-	Findings         []Finding         `json:"findings"`
-	Issues           []Issue           `json:"issues"`
-	Partial          bool              `json:"partial"`
+	CoverageByEcosystem map[string]*SourceCoverage `json:"coverageByEcosystem,omitempty"`
+	VendorFeeds         map[string]rpmFeed         `json:"vendorFeeds,omitempty"`
+	OSVCheckedAt        map[string]string          `json:"osvCheckedAt,omitempty"`
+	Sources             []string                   `json:"sources"`
+	CVERecords          int                        `json:"cveRecords,omitempty"`
+	CVEIndexedClaims    int                        `json:"cveIndexedClaims,omitempty"`
+	ThresholdMet        bool                       `json:"thresholdMet"`
+	InventoryDigest     string                     `json:"inventoryDigest"`
+	SnapshotDigest      string                     `json:"snapshotDigest"`
+	CVERevision         string                     `json:"cveRevision,omitempty"`
+	Repositories        map[string]string          `json:"repositoryCheckedAt,omitempty"`
+	Packages            int                        `json:"occurrences"`
+	Findings            []Finding                  `json:"findings"`
+	Issues              []Issue                    `json:"issues"`
+	Partial             bool                       `json:"partial"`
 }
 
 func severityRank(s string) int {
@@ -306,10 +418,10 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 	if c.IdentityIssue != "" {
 		issues = append(issues, Issue{c.ID, "identity", c.IdentityIssue})
 	}
-	if _, ok := parsed(system(c.Key.Ecosystem), c.Version); !ok {
+	if _, ok := releaseVersion(c.Key, c.Version); !ok && !(c.Key.Ecosystem == "githubactions" && fullGitCommit.MatchString(c.Version)) && c.Commit == "" {
 		issues = append(issues, Issue{c.ID, "identity", "unresolved package version"})
 	}
-	if s.RepositoryEnabled && len(c.Repositories) == 0 {
+	if s.RepositoryEnabled && len(c.Repositories) == 0 && (!osType(c.Key.Ecosystem) || !s.CVEEnabled && s.OSV == nil) {
 		issues = append(issues, Issue{c.ID, "repository", "no GitHub upstream identified"})
 	}
 	for repo, explicit := range c.Repositories {
@@ -335,11 +447,14 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 				}
 			}
 			for _, p := range a.Packages {
-				if p.Package.Name == "" || p.Package.Ecosystem == "" {
+				runtimeProduct := c.Key.Ecosystem == "binary" && repo == runtimeRepository(c.Component) && strings.EqualFold(p.Package.Name, c.Name) && (p.Package.Ecosystem == "" || p.Package.Ecosystem == "other")
+				otherProduct := explicit && len(c.Repositories) == 1 && p.Package.Name == c.Key.Name && (p.Package.Ecosystem == "other" || p.Package.Ecosystem == "") && (c.Key.Ecosystem == "shards" || c.Key.Ecosystem == "conan" || c.Key.Ecosystem == "conda" || c.Key.Ecosystem == "cocoapods" || c.Key.Ecosystem == "jsr" || c.Key.Ecosystem == "julia" || c.Key.Ecosystem == "hackage" || c.Key.Ecosystem == "cran")
+				swiftProduct := p.Package.Ecosystem == "swift" && c.Key.Ecosystem == "swift" && coordinateRepo(c.Key) == repo && (strings.EqualFold(c.Key.Name, normalized("swift", p.Package.Name).Name) || strings.EqualFold(p.Package.Name, strings.TrimPrefix(repo, strings.Split(repo, "/")[0]+"/")))
+				if p.Package.Name == "" || p.Package.Ecosystem == "" && !runtimeProduct && !otherProduct {
 					issues = append(issues, Issue{c.ID, repo, a.ID + " has an incomplete package identity"})
 					continue
 				}
-				if normalized(p.Package.Ecosystem, p.Package.Name) != c.Key {
+				if !runtimeProduct && !otherProduct && !swiftProduct && normalized(p.Package.Ecosystem, p.Package.Name) != c.Key {
 					continue
 				}
 				status, gap, fixed := repositoryAssessment(c.Key, c.Version, p.Range, p.Fixed)
@@ -385,7 +500,16 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 		}
 		issues = append(issues, Issue{c.ID, id, reason})
 	}
-	if s.OSV != nil {
+	vendorFeeds, _ := rpmFeeds(c)
+	if s.RPM != nil {
+		for _, ev := range s.RPM.Matches[c.ID] {
+			groups[ev.ID] = append(groups[ev.ID], ev)
+		}
+		if len(vendorFeeds) == 0 && !s.RepositoryEnabled && !s.CVEEnabled && s.OSV == nil {
+			issues = append(issues, Issue{c.ID, "rpm-updateinfo", "no supported RPM vendor repository for this occurrence"})
+		}
+	}
+	if s.OSV != nil && (len(vendorFeeds) == 0 || s.RPM == nil) {
 		issues = append(issues, addOSVMatches(c, s.OSV, groups, rangeGaps)...)
 	}
 	var found []Finding
