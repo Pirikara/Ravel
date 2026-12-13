@@ -145,3 +145,113 @@ func TestSharedWorkloadAndEmbeddedPackage(t *testing.T) {
 		t.Fatalf("%+v", findings)
 	}
 }
+
+func TestConditionalCVEVersionBoundary(t *testing.T) {
+	var claim cveClaim
+	err := json.Unmarshal([]byte(`{"conditional":true,"affected":{"packageURL":"pkg:nuget/Newtonsoft.Json","defaultStatus":"unaffected","versions":[{"version":"0","lessThan":"13.0.1","versionType":"semver 2.0.0","status":"affected"}]}}`), &claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := occurrence{Key: coordinate{"nuget", "newtonsoft.json"}}
+	for _, tc := range []struct {
+		version     string
+		conditional bool
+		want        string
+	}{
+		{"12.0.3", true, unknown}, {"13.0.1", true, unaffected}, {"13.1.0", true, unaffected},
+		{"12.0.3", false, affected}, {"0.0.0-alpha", false, affected}, {"13.0.1", false, unaffected},
+		{"13.0.1-rc.1", false, affected},
+	} {
+		c.Version, claim.Conditional = tc.version, tc.conditional
+		if got := cveMatch(c, claim); got != tc.want {
+			t.Errorf("%+v got %s", tc, got)
+		}
+	}
+	c.Version = "13.0.1"
+	claim.Conditional = true
+	claim.Product.Versions[0].Type = "unknown ordering"
+	if got := cveMatch(c, claim); got != unknown {
+		t.Fatal(got)
+	}
+}
+
+func TestExplicitRepositoryFixSpecificity(t *testing.T) {
+	const repo = "example/lib"
+	var a repoAdvisory
+	if err := json.Unmarshal([]byte(`{"ghsa_id":"GHSA-aaaa-bbbb-cccc","cve_id":"CVE-2099-12345","vulnerabilities":[{"package":{"name":"lib","ecosystem":"npm"},"vulnerable_version_range":"< 2.0.0","patched_versions":"1.2.3"}]}`), &a); err != nil {
+		t.Fatal(err)
+	}
+	c := occurrence{Component: model.Component{Version: "1.2.3"}, Key: coordinate{"npm", "lib"}, Repositories: map[string]bool{repo: true}}
+	for _, tc := range []struct {
+		name, version, expr, upper, through string
+		stale, verified                     bool
+		want                                string
+	}{
+		{"broad claim", "1.2.3", "1.0.0", "2.0.0", "", false, true, ""},
+		{"exact contrary claim", "1.2.3", "1.2.3", "", "", false, true, conflicting},
+		{"single-release interval", "1.2.3", "1.2.3", "", "1.2.3", false, true, conflicting},
+		{"stale fix", "1.2.3", "1.0.0", "2.0.0", "", true, true, affected},
+		{"unverified fix", "1.2.3", "1.0.0", "2.0.0", "", false, false, affected},
+		{"before fix", "1.2.2", "1.0.0", "2.0.0", "", false, true, affected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.Version = tc.version
+			c.Repositories[repo] = tc.verified
+			a.CachedOnly = tc.stale
+			claim := cveClaim{ID: a.CVE, Product: cveProduct{Versions: []interval{{Version: tc.expr, Less: tc.upper, Through: tc.through, Type: "semver", Status: affected}}}}
+			s := Snapshot{CVEEnabled: true, RepositoryEnabled: true, Repositories: map[string]repository{repo: {Advisories: []repoAdvisory{a}}}}
+			fs, _ := match(c, s, []cveClaim{claim}, nil)
+			if tc.want == "" && len(fs) != 0 || tc.want != "" && (len(fs) != 1 || fs[0].Status != tc.want) {
+				t.Fatalf("want %q got %+v", tc.want, fs)
+			}
+		})
+	}
+}
+
+func TestRepositoryAssessmentBoundaries(t *testing.T) {
+	k := coordinate{"npm", "lib"}
+	for _, tc := range []struct{ v, expr, fix, want string }{
+		{"1.1.0", ">=1.2.0, <1.4.0", "1.4.0", unaffected},
+		{"1.1.0", ">=1.2.0, <1.4.0", "1.3.1, 1.4.0", unaffected},
+		{"1.2.0", ">=1.2.0, <1.4.0", "1.4.0", affected},
+		{"1.4.0", ">=1.2.0, <=1.4.0", "1.4.0", unaffected},
+		{"1.4.1", ">=1.2.0, <1.4.0", "1.4.0", unaffected},
+		{"1.8.1", "<=1.7.9", "1.8.2", unknown},
+		{"1.8.0-rc.1", "<1.8.0", "1.8.0", unaffected},
+		{"2.0.0+custom", "<=2.0.0", "2.0.0+other", affected},
+	} {
+		got, _, _ := repositoryAssessment(k, tc.v, tc.expr, tc.fix)
+		if got != tc.want {
+			t.Errorf("%+v got %s", tc, got)
+		}
+	}
+}
+
+func TestRepositoryGapResolution(t *testing.T) {
+	const repo = "example/lib"
+	var advisory repoAdvisory
+	if err := json.Unmarshal([]byte(`{"ghsa_id":"GHSA-aaaa-bbbb-cccc","cve_id":"CVE-2099-12345","vulnerabilities":[{"package":{"name":"lib","ecosystem":"npm"},"vulnerable_version_range":"<=1.7.9","patched_versions":"1.8.2"}]}`), &advisory); err != nil {
+		t.Fatal(err)
+	}
+	c := occurrence{Component: model.Component{Version: "1.8.1"}, Key: coordinate{"npm", "lib"}, Repositories: map[string]bool{repo: true}}
+	s := Snapshot{CVEEnabled: true, RepositoryEnabled: true, Repositories: map[string]repository{repo: {Advisories: []repoAdvisory{advisory}}}}
+	claims := []cveClaim{{ID: advisory.CVE, Product: cveProduct{Default: unaffected, Versions: []interval{{Version: "1.0.0", Less: "1.8.0", Type: "semver", Status: affected}}}}}
+	for _, tc := range []struct {
+		name   string
+		claims []cveClaim
+		stale  bool
+		want   string
+	}{
+		{"repository alone", nil, false, unknown},
+		{"current CVE excludes version", claims, false, ""},
+		{"stale CVE", claims, true, unknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.CVE.CachedOnly = tc.stale
+			fs, _ := match(c, s, tc.claims, nil)
+			if tc.want == "" && len(fs) != 0 || tc.want != "" && (len(fs) != 1 || fs[0].Status != tc.want) {
+				t.Fatalf("want %q got %+v", tc.want, fs)
+			}
+		})
+	}
+}

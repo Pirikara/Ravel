@@ -43,6 +43,13 @@ For archived CRAN releases, Ravel reads the named package’s `DESCRIPTION` in t
 
 Online repository discovery can query package registries and the [deps.dev version API](https://docs.deps.dev/api/v3/#getversion). A repository association describes a published package's project. The issuing project's GitHub API supplies the advisory itself. A project hosted elsewhere, or one that publishes security notices on its own website, may have no GitHub advisories.
 
+For Amazon Linux 2 and 2023, the selected RPM repository establishes the
+installed package match, architecture and fixed build. Ravel also refreshes
+the official ALAS RSS and joins CVE references by exact advisory ID, including
+edits to previously published items. Additional IDs appear in `relatedFromRSS`
+and the RSS digest and check time appear in `vendorFeeds`. A failed RSS check
+leaves the RPM findings available and marks coverage partial.
+
 Online OSV queries send a package coordinate or a recorded commit to api.osv.dev. Ravel keeps local patches, private registries and unresolved release identities visible as coverage gaps. OSV also distributes records from the GitHub Advisory Database. The report retains the source of each record. OSV and vendor coverage depend on the distribution and release recorded in the image. Packages such as CentOS Stream RPMs with no mapped vendor feed produce coverage issues.
 
 Records linked by an unambiguous CVE ID share one finding per occurrence.
@@ -83,19 +90,20 @@ the original observation times and coverage gaps.
 ## Read a report
 
 `affected` means the package version matches the published
-conditions. `needs_review` covers ambiguous package identities or conditions
-that Ravel cannot evaluate. `conflicting` also covers a publisher listing the
-installed version as both affected and fixed, including across separate
-maintenance-line entries for the same package. When two publishers disagree
-about a version, the report preserves both assessments. If a repository range
-includes one listed fix and omits the installed version before another listed
-fix, Ravel flags the gap for review unless additional evidence resolves it.
+conditions. A verified upstream's explicitly named fixed release takes precedence
+over a broad affected range for the same advisory and package. A version-specific
+positive from another source can still produce `conflicting`. Each maintenance
+line keeps its own bounds. A release between the published affected range and
+a later fix can remain `needs_review` until another record establishes its status.
+Ravel also uses `needs_review` for ambiguous identities and conditions it cannot
+evaluate. An explicit CVE default of unaffected can exclude releases outside
+every declared interval even when an environment condition is unresolved.
 JSON provides the original version constraints, publishers, record digests,
 repository check times, and the evidence that identified the upstream for each finding. Advisories that omit a fixed version
 leave that field empty. Findings describe the inventory and can include
 workload identities when its recorded relationships establish containment.
 
-JSON `coverageByEcosystem` counts inventory occurrences and completed source checks. One release query can serve several occurrences. `repositoryChecked` requires a successful query to at least one identified upstream. `cveIndexSearched` counts searches against a usable CVE index. It gives no estimate of the products publishers have identified. `rpmFeedsChecked` requires all selected vendor feeds for that occurrence to succeed.
+JSON `coverageByEcosystem` counts inventory occurrences and completed source checks. One release query can serve several occurrences. `repositoryChecked` requires a successful query to at least one identified upstream. `cveIndexSearched` counts searches against a usable CVE index. It gives no estimate of the products publishers have identified. `rpmFeedsChecked` counts occurrences for which all selected RPM updateinfo feeds succeeded. The supplemental Amazon RSS has its own entry in `vendorFeeds`.
 
 Consult the coverage issues even when there are zero findings. Other
 ecosystems, unavailable upstream repositories, partial inventories, and source
