@@ -1,0 +1,87 @@
+{
+  "package": "axios",
+  "ecosystem": "npm",
+  "repository": "axios/axios",
+  "advisoryId": "CVE-2025-27152",
+  "releaseEvidence": [
+    "https://github.com/axios/axios/releases/tag/v1.8.2",
+    "https://github.com/axios/axios/releases/tag/v0.30.0"
+  ],
+  "affected": [
+    "1.8.1",
+    "0.29.0"
+  ],
+  "fixed": [
+    "1.8.2",
+    "0.30.0"
+  ],
+  "conflictingInSnapshot": [
+    "1.8.1",
+    "0.30.0"
+  ],
+  "repositoryRecord": {
+    "ghsa_id": "GHSA-jr5f-v2jv-69x6",
+    "cve_id": "CVE-2025-27152",
+    "severity": "medium",
+    "state": "published",
+    "published_at": "2025-03-07T07:41:03Z",
+    "updated_at": "2025-03-09T00:23:33Z",
+    "vulnerabilities": [
+      {
+        "package": {
+          "name": "axios",
+          "ecosystem": "npm"
+        },
+        "vulnerable_version_range": "<= 1.7.9",
+        "patched_versions": "1.8.2"
+      },
+      {
+        "package": {
+          "name": "axios",
+          "ecosystem": "npm"
+        },
+        "vulnerable_version_range": "<=0.29.0",
+        "patched_versions": "0.30.0"
+      }
+    ]
+  },
+  "cveRecord": {
+    "dataType": "CVE_RECORD",
+    "cveMetadata": {
+      "cveId": "CVE-2025-27152",
+      "assignerOrgId": "a0819718-46f1-4df5-94e2-005712e83aaa",
+      "state": "PUBLISHED",
+      "assignerShortName": "GitHub_M",
+      "dateReserved": "2025-02-19T16:30:47.779Z",
+      "datePublished": "2025-03-07T15:13:15.155Z",
+      "dateUpdated": "2025-03-07T19:32:17.511Z"
+    },
+    "containers": {
+      "cna": {
+        "providerMetadata": {
+          "orgId": "a0819718-46f1-4df5-94e2-005712e83aaa",
+          "shortName": "GitHub_M",
+          "dateUpdated": "2025-03-07T15:13:15.155Z"
+        },
+        "affected": [
+          {
+            "vendor": "axios",
+            "product": "axios",
+            "versions": [
+              {
+                "version": "< 1.8.2",
+                "status": "affected"
+              }
+            ]
+          }
+        ],
+        "references": [
+          {
+            "url": "https://github.com/axios/axios/security/advisories/GHSA-jr5f-v2jv-69x6"
+          }
+        ]
+      },
+      "adp": []
+    }
+  }
+}

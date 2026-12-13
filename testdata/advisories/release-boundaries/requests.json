@@ -1,0 +1,73 @@
+{
+  "package": "requests",
+  "ecosystem": "pypi",
+  "repository": "psf/requests",
+  "advisoryId": "CVE-2024-47081",
+  "releaseEvidence": [
+    "https://github.com/psf/requests/releases/tag/v2.32.4"
+  ],
+  "affected": [
+    "2.32.3"
+  ],
+  "fixed": [
+    "2.32.4"
+  ],
+  "conflictingInSnapshot": [],
+  "repositoryRecord": {
+    "ghsa_id": "GHSA-9hjg-9r4m-mvj7",
+    "cve_id": "CVE-2024-47081",
+    "severity": "medium",
+    "state": "published",
+    "published_at": "2025-06-09T16:39:53Z",
+    "updated_at": "2025-06-09T16:39:53Z",
+    "vulnerabilities": [
+      {
+        "package": {
+          "name": "requests",
+          "ecosystem": "pip"
+        },
+        "vulnerable_version_range": "<2.32.4",
+        "patched_versions": "2.32.4"
+      }
+    ]
+  },
+  "cveRecord": {
+    "dataType": "CVE_RECORD",
+    "cveMetadata": {
+      "cveId": "CVE-2024-47081",
+      "assignerOrgId": "a0819718-46f1-4df5-94e2-005712e83aaa",
+      "state": "PUBLISHED",
+      "assignerShortName": "GitHub_M",
+      "dateReserved": "2024-09-17T17:42:37.030Z",
+      "datePublished": "2025-06-09T17:57:47.731Z",
+      "dateUpdated": "2025-06-09T18:40:40.996Z"
+    },
+    "containers": {
+      "cna": {
+        "providerMetadata": {
+          "orgId": "a0819718-46f1-4df5-94e2-005712e83aaa",
+          "shortName": "GitHub_M",
+          "dateUpdated": "2025-06-09T17:57:47.731Z"
+        },
+        "affected": [
+          {
+            "vendor": "psf",
+            "product": "requests",
+            "versions": [
+              {
+                "version": "< 2.32.4",
+                "status": "affected"
+              }
+            ]
+          }
+        ],
+        "references": [
+          {
+            "url": "https://github.com/psf/requests/security/advisories/GHSA-9hjg-9r4m-mvj7"
+          }
+        ]
+      },
+      "adp": []
+    }
+  }
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "ghsa_id": "GHSA-m2qf-hxjv-5gpq",
+    "cve_id": "CVE-2023-30861",
+    "state": "published",
+    "published_at": "2023-05-01T15:42:50Z",
+    "severity": "high",
+    "vulnerabilities": [{
+      "package": {"ecosystem": "pip", "name": "flask"},
+      "vulnerable_version_range": "<2.3.1",
+      "patched_versions": "2.2.5, 2.3.2"
+    }]
+  }
+]

@@ -34,6 +34,8 @@ type interval struct {
 	} `json:"changes,omitempty"`
 }
 type cveProduct struct {
+	Vendor     string            `json:"vendor,omitempty"`
+	Product    string            `json:"product,omitempty"`
 	PURL       string            `json:"packageURL,omitempty"`
 	Collection string            `json:"collectionURL,omitempty"`
 	Name       string            `json:"packageName,omitempty"`
@@ -45,23 +47,56 @@ type cveProduct struct {
 	Routines   []json.RawMessage `json:"programRoutines,omitempty"`
 }
 type cveClaim struct {
-	ID          string     `json:"id"`
-	Provider    string     `json:"provider"`
-	Digest      string     `json:"recordDigest"`
-	Severity    string     `json:"severity,omitempty"`
-	Updated     string     `json:"updated,omitempty"`
-	Conditional bool       `json:"conditional,omitempty"`
-	Product     cveProduct `json:"affected"`
+	RepositoryAdvisory string     `json:"repositoryAdvisory,omitempty"`
+	ID                 string     `json:"id"`
+	Provider           string     `json:"provider"`
+	Digest             string     `json:"recordDigest"`
+	Severity           string     `json:"severity,omitempty"`
+	Updated            string     `json:"updated,omitempty"`
+	Conditional        bool       `json:"conditional,omitempty"`
+	Product            cveProduct `json:"affected"`
 }
 type cveContainer struct {
 	Provider struct {
 		ID string `json:"orgId"`
 	} `json:"providerMetadata"`
-	Affected       []cveProduct                 `json:"affected"`
+	Affected   []cveProduct `json:"affected"`
+	References []struct {
+		URL string `json:"url"`
+	} `json:"references"`
 	Applicability  []json.RawMessage            `json:"cpeApplicability"`
 	Configurations []json.RawMessage            `json:"configurations"`
 	Metrics        []map[string]json.RawMessage `json:"metrics"`
 }
+
+// This index namespace selects candidates by an upstream advisory URL. It is
+// never a package ecosystem. The live advisory must also identify the package.
+const advisoryIndex = "repository-advisory"
+
+func (s cveContainer) advisoryReference(p cveProduct) string {
+	if p.PURL != "" || p.Collection != "" || p.Vendor == "" || p.Product == "" {
+		return ""
+	}
+	var found string
+	for _, ref := range s.References {
+		base, id, ok := strings.Cut(ref.URL, "/security/advisories/")
+		if !ok || !strings.HasPrefix(base, "https://github.com/") || !ghsaID.MatchString(id) {
+			continue
+		}
+		repo := repoName(base)
+		owner, _, ok := strings.Cut(repo, "/")
+		if !ok || !strings.EqualFold(owner, p.Vendor) || !strings.EqualFold(base, "https://github.com/"+repo) {
+			continue
+		}
+		link := repositoryAdvisoryURL(repo, id)
+		if found != "" && found != link {
+			return "" // Several advisories could describe different products.
+		}
+		found = link
+	}
+	return found
+}
+
 type cveRecord struct {
 	DataType string `json:"dataType"`
 	Metadata struct {
@@ -110,12 +145,13 @@ func (c cveContainer) severity() string {
 }
 
 type cveSource struct {
-	CachedOnly bool       `json:"cachedOnly,omitempty"`
-	Revision   string     `json:"revision,omitempty"`
-	Records    int        `json:"records"`
-	Indexed    int        `json:"indexedClaims"`
-	Claims     []cveClaim `json:"claims,omitempty"`
-	Issue      string     `json:"issue,omitempty"`
+	RepositoryLinks bool       `json:"repositoryLinks,omitempty"`
+	CachedOnly      bool       `json:"cachedOnly,omitempty"`
+	Revision        string     `json:"revision,omitempty"`
+	Records         int        `json:"records"`
+	Indexed         int        `json:"indexedClaims"`
+	Claims          []cveClaim `json:"claims,omitempty"`
+	Issue           string     `json:"issue,omitempty"`
 }
 type recordReader func(func(string, io.Reader) error) error
 
@@ -207,7 +243,8 @@ func localRecords(source, tempDir string) recordReader {
 	}
 }
 
-// Index only machine-identifiable packages. Preserve every ID in a delta:
+// Index package coordinates and candidates with a publisher's advisory link.
+// Preserve every ID in a delta:
 // a rejection or corrected package name must supersede an older baseline row.
 func buildIndex(ctx context.Context, dest string, read recordReader, allowEmpty bool) error {
 	db, e := sql.Open("sqlite", dbURI(dest, "rwc"))
@@ -261,10 +298,15 @@ func buildIndex(ctx context.Context, dest string, read recordReader, allowEmpty 
 		for _, s := range append([]cveContainer{rec.Containers.CNA}, rec.Containers.ADP...) {
 			for _, p := range s.Affected {
 				k := p.key()
+				var link string
 				if !supported(k) {
-					continue
+					link = s.advisoryReference(p)
+					if link == "" {
+						continue
+					}
+					k = coordinate{advisoryIndex, link}
 				}
-				c := cveClaim{ID: id, Provider: s.Provider.ID, Digest: digest(b), Severity: s.severity(), Updated: rec.Metadata.Updated, Conditional: len(s.Applicability)+len(s.Configurations) > 0, Product: p}
+				c := cveClaim{RepositoryAdvisory: link, ID: id, Provider: s.Provider.ID, Digest: digest(b), Severity: s.severity(), Updated: rec.Metadata.Updated, Conditional: len(s.Applicability)+len(s.Configurations) > 0, Product: p}
 				raw, e := json.Marshal(c)
 				if e != nil {
 					return e
@@ -297,7 +339,7 @@ func dbURI(p, mode string) string {
 	return u.String()
 }
 func selectClaims(ctx context.Context, index, delta string, keys []coordinate) (cveSource, error) {
-	var result cveSource
+	result := cveSource{RepositoryLinks: true}
 	db, e := sql.Open("sqlite", dbURI(index, "ro"))
 	if e != nil {
 		return result, e
