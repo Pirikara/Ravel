@@ -119,9 +119,8 @@ func knownStatus(s string) string {
 	return unknown
 }
 
-// A listed fix inside the affected range is an explicit contradiction. A
-// negative result before another listed fix then needs review if no other
-// source can resolve it. Preserve the original range verdict as evidence.
+// A named fix identifies one release. An internally inconsistent range can
+// leave the releases before another listed fix unresolved.
 func repositoryAssessment(k coordinate, version, expr, fixed string) (status string, uncertainGap, listedFix bool) {
 	status = repoMatch(k, version, expr)
 	if fixed == "" {
@@ -137,18 +136,36 @@ func repositoryAssessment(k coordinate, version, expr, fixed string) (status str
 		}
 		switch cmp {
 		case 0:
-			if status == affected {
-				return conflicting, false, true
+			// Some orderings ignore build metadata when comparing precedence.
+			_, installedBuild, hasInstalledBuild := strings.Cut(version, "+")
+			_, fixedBuild, hasFixedBuild := strings.Cut(item, "+")
+			if hasInstalledBuild != hasFixedBuild || installedBuild != fixedBuild {
+				continue
 			}
-			return status, false, true
+			return unaffected, false, true
 		case -1:
 			laterFix = true
 		}
-		if status == unaffected && !overlap {
+		if cmp > 0 && status == unaffected && !overlap {
 			overlap = repoMatch(k, item, expr) == affected
 		}
 	}
-	return status, status == unaffected && laterFix && overlap, false
+	if status == unaffected && laterFix {
+		// A publisher can give the last known affected release as well as a
+		// later fix. A release in between is unresolved by these fields alone.
+		upper, bounded := strings.CutPrefix(strings.TrimSpace(expr), "<")
+		inclusive := strings.HasPrefix(upper, "=")
+		upper = strings.TrimSpace(strings.TrimPrefix(upper, "="))
+		if bounded && plainRelease.MatchString(upper) {
+			if cmp, ok := compareRelease(k, version, upper); ok && (cmp > 0 || cmp == 0 && !inclusive) {
+				return unknown, true, false
+			}
+		}
+		if overlap {
+			return unknown, true, false
+		}
+	}
+	return status, false, false
 }
 
 // Some publishers put a list of comparisons in the CVE version field.
@@ -171,6 +188,20 @@ func comparisonList(sys semver.System, expr string) bool {
 		}
 	}
 	return true
+}
+
+func (r interval) versionType() string {
+	typ := strings.ToLower(strings.TrimSpace(r.Type))
+	if typ == "semver 2.0.0" {
+		return "semver"
+	}
+	return typ
+}
+
+// A CVE SemVer range starting at the literal "0" has no lower bound.
+// It includes prereleases older than 0.0.0.
+func (r interval) unboundedStart() bool {
+	return r.Version == "0" && (r.Less != "" || r.Through != "") && r.versionType() == "semver"
 }
 
 func intervalMatch(k coordinate, version string, r interval) (status string, applies bool) {
@@ -203,11 +234,16 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 		}
 		return "", false
 	}
-	if strings.EqualFold(r.Type, "semver") && !typedInterval(k, "semver") && !osType(k.Ecosystem) {
+	typ := r.versionType()
+	unbounded := r.unboundedStart()
+	if typ == "semver" && !typedInterval(k, "semver") && !osType(k.Ecosystem) {
 		// The publisher explicitly selected SemVer. Restrict its use in other
 		// ecosystems to exact SemVer releases, including all interval endpoints.
 		strict := coordinate{"cargo", k.Name}
-		bounds := []string{version, r.Version}
+		bounds := []string{version}
+		if !unbounded {
+			bounds = append(bounds, r.Version)
+		}
 		for _, v := range []string{r.Less, r.Through} {
 			if v != "" && v != "*" {
 				bounds = append(bounds, v)
@@ -223,15 +259,19 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 		}
 		k = strict
 	}
-	if !typedInterval(k, strings.ToLower(r.Type)) {
+	if !typedInterval(k, typ) {
 		return unknown, true
 	}
-	low, ok := compareRelease(k, version, r.Version)
-	if !ok {
-		return unknown, true
-	}
-	if low < 0 {
-		return "", false
+	low := 0
+	if !unbounded {
+		var ok bool
+		low, ok = compareRelease(k, version, r.Version)
+		if !ok {
+			return unknown, true
+		}
+		if low < 0 {
+			return "", false
+		}
 	}
 	upper := r.Less
 	if upper == "" {
@@ -241,9 +281,11 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 		return "", false
 	}
 	if upper != "" && upper != "*" {
-		order, ok := compareRelease(k, upper, r.Version)
-		if !ok || order < 0 {
-			return unknown, true
+		if !unbounded {
+			order, ok := compareRelease(k, upper, r.Version)
+			if !ok || order < 0 {
+				return unknown, true
+			}
 		}
 		cmp, ok := compareRelease(k, version, upper)
 		if !ok {
@@ -256,9 +298,11 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 	st := knownStatus(r.Status)
 	last := ""
 	for _, ch := range r.Changes {
-		low, ok := compareRelease(k, ch.At, r.Version)
-		if !ok || low < 0 {
-			return unknown, true
+		if !unbounded {
+			low, ok := compareRelease(k, ch.At, r.Version)
+			if !ok || low < 0 {
+				return unknown, true
+			}
 		}
 		if last != "" {
 			cmp, ok := compareRelease(k, ch.At, last)
@@ -280,9 +324,6 @@ func intervalMatch(k coordinate, version string, r interval) (status string, app
 
 func cveMatch(c occurrence, a cveClaim) string {
 	p := a.Product
-	if a.Conditional || len(p.Platforms)+len(p.Modules)+len(p.Files)+len(p.Routines) > 0 {
-		return unknown
-	}
 	if p.PURL != "" {
 		q, e := packageurl.FromString(p.PURL)
 		if osType(c.Key.Ecosystem) {
@@ -319,6 +360,14 @@ func cveMatch(c occurrence, a cveClaim) string {
 		}
 		state = st
 	}
+	// Additional platform or CPE conditions can restrict an affected version.
+	// They cannot bring a version outside every range into an opt-in range.
+	if a.Conditional || len(p.Platforms)+len(p.Modules)+len(p.Files)+len(p.Routines) > 0 {
+		if state == "" && p.Default == unaffected && len(p.Versions) > 0 {
+			return unaffected
+		}
+		return unknown
+	}
 	if state != "" {
 		return state
 	}
@@ -328,10 +377,48 @@ func cveMatch(c occurrence, a cveClaim) string {
 	return knownStatus(p.Default)
 }
 
+// An affected interval is less specific than the upstream's exact fixed
+// release. Preserve an explicit affected release or a change at that release.
+func broadCVEClaim(c occurrence, p *cveProduct) bool {
+	if p == nil {
+		return false
+	}
+	if p.PURL != "" {
+		if identity, err := packageurl.FromString(p.PURL); err == nil && identity.Version != "" {
+			return false
+		}
+	}
+	for _, r := range p.Versions {
+		if st, applies := intervalMatch(c.Key, c.Version, r); !applies || st != affected {
+			continue
+		}
+		// An inclusive boundary or a change can identify this very release.
+		// Keep that disagreement instead of resolving it by specificity.
+		if len(r.Changes) > 0 {
+			return false
+		}
+		if !r.unboundedStart() {
+			for term := range strings.SplitSeq(r.Version, ",") {
+				bound := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(term), "<>="))
+				if cmp, ok := compareRelease(c.Key, c.Version, bound); ok && cmp == 0 {
+					return false
+				}
+			}
+		}
+		if r.Through != "" {
+			if cmp, ok := compareRelease(c.Key, c.Version, r.Through); ok && cmp == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type Evidence struct {
 	Published  string      `json:"publishedAt,omitempty"`
 	Observed   string      `json:"observedAt,omitempty"`
 	Related    []string    `json:"related,omitempty"`
+	RSSRelated []string    `json:"relatedFromRSS,omitempty"`
 	OSVQuery   *osvQuery   `json:"osvQuery,omitempty"`
 	Aliases    []string    `json:"aliases,omitempty"`
 	SourceURLs []string    `json:"sourceUrls,omitempty"`
@@ -347,6 +434,7 @@ type Evidence struct {
 	Updated    string      `json:"updated,omitempty"`
 	Digest     string      `json:"recordDigest,omitempty"`
 	Conditions *cveProduct `json:"cveAffected,omitempty"`
+	rangeGap   bool
 }
 
 type Finding struct {
@@ -461,13 +549,18 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 					continue
 				}
 				status, gap, fixed := repositoryAssessment(c.Key, c.Version, p.Range, p.Fixed)
-				if fixed && !a.CachedOnly {
-					listedFixes[link] = true
-				}
-				if a.CachedOnly || (status == affected || status == conflicting) && (c.IdentityIssue != "" || !explicit || len(c.Repositories) > 1) {
+				trusted := explicit && len(c.Repositories) == 1 && c.IdentityIssue == ""
+				if a.CachedOnly || (fixed || status == affected) && !trusted {
 					status = unknown
+				} else if fixed {
+					if rec.Issue == "" {
+						listedFixes[link] = true
+					} else {
+						status = unknown
+					}
 				}
 				ev := Evidence{Source: "github-repository", ID: a.ID, Publisher: repo, URL: link, Status: status, Severity: a.Severity, Range: p.Range, Fixed: p.Fixed, Published: a.Published, Updated: a.Updated, Digest: a.Digest}
+				ev.rangeGap = gap && trusted && !a.CachedOnly && rec.Issue == ""
 				if rec.Issue == "" && !a.CachedOnly {
 					ev.Observed = rec.Checked
 				}
@@ -524,19 +617,24 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 			return strings.Compare(a.Source+a.Publisher+a.ID+a.Range, b.Source+b.Publisher+b.ID+b.Range)
 		})
 		// Disjoint vulnerable ranges within an advisory are alternatives.
-		// An explicit contradiction in a record still needs to be reported.
+		// A verified exact fix wins over range-only claims for this advisory.
+		hasFix := slices.ContainsFunc(ev, func(e Evidence) bool { return listedFixes[e.URL] })
 		precedence := []string{unaffected, unknown, affected, conflicting}
 		byRecord := map[string]string{}
 		sev := "unknown"
 		for _, e := range ev {
+			if e.rangeGap && !rangeGaps[id] {
+				// A current CVE record explicitly excludes this version.
+				continue
+			}
 			key := e.Source + "/" + e.Publisher + "/" + e.ID
 			prev := byRecord[key]
-			if slices.Index(precedence, e.Status) > slices.Index(precedence, prev) {
-				byRecord[key] = e.Status
+			st := e.Status
+			if listedFixes[e.URL] || hasFix && st == affected && broadCVEClaim(c, e.Conditions) {
+				st = unaffected
 			}
-			// Maintenance lines can use separate rows in the same advisory.
-			if e.Status == affected && listedFixes[e.URL] {
-				byRecord[key] = conflicting
+			if slices.Index(precedence, st) > slices.Index(precedence, prev) {
+				byRecord[key] = st
 			}
 			if (e.Status == affected || e.Status == conflicting) && severityRank(e.Severity) > severityRank(sev) {
 				sev = e.Severity
@@ -552,7 +650,7 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 			st = conflicting
 		case states[affected]:
 			st = affected
-		case !states[unknown] && !rangeGaps[id]:
+		case hasFix || !states[unknown] && !rangeGaps[id]:
 			continue
 		}
 		reason := c.IdentityIssue
@@ -574,7 +672,7 @@ func match(c occurrence, s Snapshot, cves []cveClaim, byAdvisory map[string][]cv
 		if st != affected {
 			reason := fmt.Sprintf("advisory assessment: %s", st)
 			if st == unknown && rangeGaps[id] {
-				reason += ": the affected range includes a listed fix but excludes this version before another listed fix"
+				reason += ": the published range does not establish the status of this release before a listed fix"
 			}
 			issues = append(issues, Issue{Component: c.ID, Source: id, Reason: reason})
 		}

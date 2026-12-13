@@ -59,7 +59,7 @@ func TestVulnFlaskBackport(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := []string{"--input", input, "--format", "json", "--output", output, "--cache-dir", dir, "--strict", "--sources", "repository,cve"}
-	if got := runVuln(append(base, "--network", "allow", "--cve-list", record, "--save-snapshot", snapshot)); got != 3 {
+	if got := runVuln(append(base, "--network", "allow", "--cve-list", record, "--save-snapshot", snapshot)); got != 0 {
 		t.Fatalf("collecting source snapshot: strict exit = %d", got)
 	}
 	for _, tc := range []struct {
@@ -67,14 +67,19 @@ func TestVulnFlaskBackport(t *testing.T) {
 		args              []string
 		gap               string
 		unmatchedProducts int
+		wantIssues        int
 	}{
-		{"both", []string{"--cve-list", record}, "conflicting", 0},
-		{"offline replay", []string{"--snapshot", snapshot}, "conflicting", 0},
-		{"repository only", []string{"--sources", "repository"}, "needs_review", 0},
-		{"CVE names a sibling", []string{"--cve-list", unmatched}, "needs_review", 5},
+		{"both", []string{"--cve-list", record}, "affected", 0, 0},
+		{"offline replay", []string{"--snapshot", snapshot}, "affected", 0, 0},
+		{"repository only", []string{"--sources", "repository"}, "needs_review", 0, 1},
+		{"CVE names a sibling", []string{"--cve-list", unmatched}, "needs_review", 5, 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := runVuln(append(base, tc.args...)); got != 3 {
+			wantExit := 0
+			if tc.wantIssues > 0 {
+				wantExit = 3
+			}
+			if got := runVuln(append(base, tc.args...)); got != wantExit {
 				t.Fatalf("strict exit = %d", got)
 			}
 			b, err := os.ReadFile(output)
@@ -91,24 +96,24 @@ func TestVulnFlaskBackport(t *testing.T) {
 					t.Fatal(f)
 				}
 				got[f.Version] = f.Status
-				if f.Version == "2.3.1" && tc.gap == "conflicting" {
+				if f.Version == "2.3.1" && tc.gap == "affected" {
 					evidence := map[string]string{}
 					for _, e := range f.Evidence {
 						evidence[e.Source] = e.Status
 					}
-					if evidence["cvelistV5"] != "affected" || evidence["github-repository"] != "unaffected" {
+					if evidence["cvelistV5"] != "affected" || evidence["github-repository"] != "needs_review" {
 						t.Fatalf("range evidence: %v", evidence)
 					}
 				}
 			}
-			want := map[string]string{"2.2.4": "affected", "2.2.5": "conflicting", "2.3.1": tc.gap}
+			want := map[string]string{"2.2.4": "affected", "2.3.1": tc.gap}
 			unmatchedCount := 0
 			for _, issue := range report.Issues {
 				if issue.Source == "CVE-2023-30861" && strings.Contains(issue.Reason, "no matching CVE List product") {
 					unmatchedCount++
 				}
 			}
-			if !reflect.DeepEqual(got, want) || !report.Partial || unmatchedCount != tc.unmatchedProducts || len(report.Issues) != 2+unmatchedCount {
+			if !reflect.DeepEqual(got, want) || report.Partial != (tc.wantIssues > 0) || unmatchedCount != tc.unmatchedProducts || len(report.Issues) != tc.wantIssues {
 				t.Fatalf("findings %v, issues %v", got, report.Issues)
 			}
 		})

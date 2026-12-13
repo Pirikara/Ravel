@@ -350,6 +350,7 @@ func collectRPMUpdates(ctx context.Context, dir string, occs []occurrence, onlin
 	}
 	source := &rpmUpdates{Feeds: map[string]rpmFeed{}, Matches: map[string][]Evidence{}}
 	client := &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	rssRefs := map[string]map[string][]string{}
 	for _, origin := range slices.Sorted(maps.Keys(targets)) {
 		feed, matches, err := loadRPMFeed(ctx, client, dir, origin, online, targets[origin])
 		if err != nil {
@@ -357,6 +358,17 @@ func collectRPMUpdates(ctx context.Context, dir string, occs []occurrence, onlin
 			feed.Checked = ""
 		}
 		source.Feeds[origin] = feed
+		if endpoint := alasRSS(origin); endpoint != "" && len(matches) > 0 {
+			if _, loaded := source.Feeds[endpoint]; !loaded {
+				rss, refs, err := loadALAS(ctx, client, dir, endpoint, online)
+				if err != nil {
+					rss = rpmFeed{URL: endpoint, Issue: err.Error()}
+				}
+				source.Feeds[endpoint] = rss
+				rssRefs[endpoint] = refs
+			}
+			addALASReferences(matches, rssRefs[endpoint], endpoint)
+		}
 		for id, rows := range matches {
 			source.Matches[id] = append(source.Matches[id], rows...)
 		}

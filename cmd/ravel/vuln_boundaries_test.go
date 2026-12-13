@@ -17,7 +17,7 @@ import (
 
 // Release notes supply the affected/fixed controls. Repository Advisory and
 // CVE List V5 (b9f59901f4c44ff58bbae2aa1c40a5a1439f2f26) supply the input.
-// Keep disputes in the frozen source records distinct from the release labels.
+// A published fixed release takes precedence over a broader range in these records.
 func TestVulnPublishedReleaseBoundaries(t *testing.T) {
 	dir := t.TempDir()
 	corpus := filepath.Join(dir, "cves")
@@ -34,7 +34,7 @@ func TestVulnPublishedReleaseBoundaries(t *testing.T) {
 	for _, path := range files {
 		var sample struct {
 			Package, Ecosystem, Repository, AdvisoryID string
-			Affected, Fixed, ConflictingInSnapshot     []string
+			Affected, Fixed                            []string
 			RepositoryRecord, CVERecord                json.RawMessage
 		}
 		b, err := os.ReadFile(path)
@@ -54,10 +54,7 @@ func TestVulnPublishedReleaseBoundaries(t *testing.T) {
 			inventory.Components = append(inventory.Components, model.Component{ID: id, Name: sample.Package, Kind: "package", Version: v, PURL: "pkg:" + sample.Ecosystem + "/" + id})
 			inventory.Development = append(inventory.Development, model.Development{Occurrence: id, SafeURL: "https://github.com/" + sample.Repository, Status: "declared"})
 			key := id + "/" + sample.AdvisoryID
-			switch {
-			case slices.Contains(sample.ConflictingInSnapshot, v):
-				want[key] = "conflicting"
-			case slices.Contains(sample.Affected, v):
+			if slices.Contains(sample.Affected, v) {
 				want[key] = "affected"
 			}
 		}
