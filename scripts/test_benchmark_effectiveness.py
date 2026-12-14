@@ -11,6 +11,21 @@ import benchmark_faults as faults
 
 
 class EffectivenessTests(unittest.TestCase):
+    def test_runtime_only_contracts_and_observed_images_have_separate_counts(self):
+        def fixture(case_id, category, populations, **expectations):
+            return {'descriptor': {'id': case_id, 'category': category},
+                    'expected': {'populations': populations, **expectations}}
+
+        population = [{'id': 'packages'}]
+        cases, excluded = analysis.package_comparison_cases([
+            fixture('package', 'authored-contract', population),
+            fixture('mixed', 'authored-contract', population, runtime_requirements=[]),
+            fixture('runtime', 'authored-contract', [], runtime_requirements=[]),
+            fixture('image', 'observed-image', population),
+        ])
+        self.assertEqual(set(cases), {'package', 'mixed'})
+        self.assertEqual(excluded, {'observed_image': 1, 'runtime_only': 1})
+
     def test_configuration_memberships_keep_input_kind_and_names(self):
         case = {'expected':{'populations':[{'ecosystem':'maven','lifecycle':'resolved-declaration',
             'metrics':['configuration_memberships'],'packages':[],
@@ -105,6 +120,8 @@ class SourceFaultTests(unittest.TestCase):
         self.assertFalse(faults.eligible(case, faults.FAULTS['classic-dev-scope']))
         case['expected']['populations'][0]['packages'] = [{'name':'anything'}]
         self.assertTrue(faults.eligible(case, faults.FAULTS['pnpm-dev-scope']))
+        case['expected'] = {'populations': [], 'runtime_requirements': []}
+        self.assertFalse(faults.eligible(case, faults.FAULTS['pnpm-dev-scope']))
 
 
 if __name__ == '__main__':

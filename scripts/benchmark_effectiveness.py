@@ -250,10 +250,22 @@ def source_fault_evidence(path, cases, catalog_sha256):
     return data
 
 
+def package_comparison_cases(all_cases):
+    cases = {}
+    excluded = Counter()
+    for case in all_cases:
+        descriptor = case['descriptor']
+        if descriptor['category'] == 'observed-image':
+            excluded['observed_image'] += 1
+        elif case['expected']['populations']:
+            cases[descriptor['id']] = case
+        else:
+            excluded['runtime_only'] += 1
+    return cases, excluded
+
+
 def evaluate(root, reader, fault_path=None):
-    all_cases = corpus.load_corpus(root)
-    cases = {c['descriptor']['id']: c for c in all_cases
-             if c['descriptor']['category'] == 'authored-contract' and c['expected']['populations']}
+    cases, excluded = package_comparison_cases(corpus.load_corpus(root))
     result = reader.json('results.json')
     metadata = result['metadata']
     corpus.need(re.fullmatch('[0-9a-f]{40}', metadata.get('ravel_commit', '')), 'invalid measured source revision')
@@ -354,7 +366,8 @@ def evaluate(root, reader, fault_path=None):
     modes = {f['mode'] for f in source['faults']}
     return {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT, 'comparison_metadata': metadata,
             'catalog_sha256': metadata['catalog_sha256'], 'interaction_models_sha256': corpus.digest(root/'interaction-models.json'),
-            'authored_cases': len(cases), 'observed_images_excluded': len(all_cases)-len(cases), 'case_summaries': summaries,
+            'authored_cases': len(cases), 'observed_images_excluded': excluded['observed_image'],
+            'runtime_only_cases_excluded': excluded['runtime_only'], 'case_summaries': summaries,
             'stratified': stats, 'coordinate_macro_by_population': macro,
             'symptom_groups': [v for v in signatures.values()],
             'identical_expected_files': [v for v in expectations.values() if len(v) > 1],
@@ -384,7 +397,9 @@ def evaluate(root, reader, fault_path=None):
 def write_report(path, result):
     subset = result['fast_subset_proposal']; mutation = result['source_mutation']
     lines = ['# ベンチマークの評価能力', '',
-             f"人工fixture {result['authored_cases']}件。実イメージ{result['observed_images_excluded']}件は別母集団として除外。", '',
+             f"パッケージ比較の対象は人工fixture {result['authored_cases']}件。"
+             f"実イメージ{result['observed_images_excluded']}件、ランタイム宣言専用の人工fixture "
+             f"{result['runtime_only_cases_excluded']}件は集計対象外。", '',
              f"- 固定ツール版での観測結果パターン: {len(result['symptom_groups'])}種類。独立欠陥数ではない。",
              f"- 同一正解ファイルのグループ: {len(result['identical_expected_files'])}。入力が異なれば冗長とは断定しない。",
              f"- 同一入力ファイル集合のグループ: {len(result['identical_input_files'])}。",
