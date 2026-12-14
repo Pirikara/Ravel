@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +21,50 @@ import (
 
 var projectSystems = map[string]string{"npm": "NPM", "pypi": "PYPI", "golang": "GO", "cargo": "CARGO", "nuget": "NUGET", "maven": "MAVEN", "gem": "RUBYGEMS"}
 var registryNamePart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// A failed lookup cannot retire a previously observed repository for the same
+// inventory occurrence. A successful lookup that omits or replaces it can.
+func restoreUpstreams(path string, s *Snapshot) []model.Development {
+	type lookup struct{ id, issue string }
+	failed := map[lookup]bool{}
+	for _, issue := range s.EnrichmentIssues {
+		if issue.Code == "registry_metadata_unavailable" || issue.Code == "upstream_metadata_unavailable" {
+			failed[lookup{issue.Scope, issue.Code}] = true
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	for _, d := range s.Development {
+		if d.Status == "registry_metadata" && repoName(d.SafeURL) != "" {
+			delete(failed, lookup{d.Occurrence, "registry_metadata_unavailable"})
+			delete(failed, lookup{d.Occurrence, "upstream_metadata_unavailable"})
+		}
+	}
+	for k := range failed {
+		s.RefreshFailures["upstream:"+k.id] = ""
+	}
+	var previous, restored []model.Development
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &previous) != nil {
+		return nil
+	}
+	for _, d := range previous {
+		if d.Status != "registry_metadata" || repoName(d.SafeURL) == "" {
+			continue
+		}
+		issue := "registry_metadata_unavailable"
+		if d.Evidence.Collector == "version-upstream" || d.Evidence.Collector == "packagist-version" {
+			issue = "upstream_metadata_unavailable"
+		}
+		if failed[lookup{d.Occurrence, issue}] {
+			restored = append(restored, d)
+			key := "upstream:" + d.Occurrence
+			s.RefreshFailures[key] = max(s.RefreshFailures[key], d.Evidence.ObservedAt)
+		}
+	}
+	return restored
+}
 
 func projectEndpoint(c occurrence) (string, string) {
 	v, ok := releaseVersion(c.Key, c.Version)

@@ -337,6 +337,22 @@ func loadRPMFeed(ctx context.Context, client *http.Client, dir, origin string, o
 	return feed, matches, nil
 }
 
+// Only a previously verified feed can supply results after a failed refresh.
+func readVendorMetadata[T any](origin string, online bool, read func(bool) (rpmFeed, T, error)) (rpmFeed, T) {
+	feed, data, err := read(online)
+	if err == nil {
+		return feed, data
+	}
+	if online {
+		if cached, previous, cacheErr := read(false); cacheErr == nil {
+			cached.Issue = "using cached vendor metadata after refresh failed: " + err.Error()
+			return cached, previous
+		}
+	}
+	var empty T
+	return rpmFeed{URL: origin, Issue: err.Error()}, empty
+}
+
 func collectRPMUpdates(ctx context.Context, dir string, occs []occurrence, online bool) *rpmUpdates {
 	targets := map[string]map[string][]rpmTarget{}
 	for _, c := range occs {
@@ -352,24 +368,26 @@ func collectRPMUpdates(ctx context.Context, dir string, occs []occurrence, onlin
 	client := &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rssRefs := map[string]map[string][]string{}
 	for _, origin := range slices.Sorted(maps.Keys(targets)) {
-		feed, matches, err := loadRPMFeed(ctx, client, dir, origin, online, targets[origin])
-		if err != nil {
-			feed.Issue = err.Error()
-			feed.Checked = ""
-		}
+		feed, matches := readVendorMetadata(origin, online, func(refresh bool) (rpmFeed, map[string][]Evidence, error) {
+			return loadRPMFeed(ctx, client, dir, origin, refresh, targets[origin])
+		})
 		source.Feeds[origin] = feed
 		if endpoint := alasRSS(origin); endpoint != "" && len(matches) > 0 {
 			if _, loaded := source.Feeds[endpoint]; !loaded {
-				rss, refs, err := loadALAS(ctx, client, dir, endpoint, online)
-				if err != nil {
-					rss = rpmFeed{URL: endpoint, Issue: err.Error()}
-				}
+				rss, refs := readVendorMetadata(endpoint, online, func(refresh bool) (rpmFeed, map[string][]string, error) {
+					return loadALAS(ctx, client, dir, endpoint, refresh)
+				})
 				source.Feeds[endpoint] = rss
 				rssRefs[endpoint] = refs
 			}
 			addALASReferences(matches, rssRefs[endpoint], endpoint)
 		}
 		for id, rows := range matches {
+			if feed.Issue != "" {
+				for i := range rows {
+					rows[i].Status = unknown
+				}
+			}
 			source.Matches[id] = append(source.Matches[id], rows...)
 		}
 	}

@@ -51,6 +51,58 @@ func TestVersionSpecificUpstreamDiscovery(t *testing.T) {
 	}
 }
 
+func TestUpstreamOutageKeepsPriorAssociationUntilSuccessfulRemoval(t *testing.T) {
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	const repo = "example/clock"
+	body := `{"versionKey":{"system":"CARGO","name":"clock","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/example/clock"}}]}`
+	outage := false
+	http.DefaultTransport = osvTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "api.deps.dev":
+			if outage {
+				return nil, fmt.Errorf("registry unavailable")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(body))}, nil
+		case "api.github.com":
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(`[{"ghsa_id":"GHSA-aaaa-bbbb-cccc","state":"published","published_at":"2025-01-01T00:00:00Z","vulnerabilities":[{"package":{"ecosystem":"rust","name":"clock"},"vulnerable_version_range":"< 2.0.0"}]}]`))}, nil
+		default:
+			return nil, fmt.Errorf("unexpected request to %s", r.URL.Host)
+		}
+	})
+	doc := model.Document{Components: []model.Component{{ID: "pkg", Kind: "package", Name: "clock", Version: "1.2.3", PURL: "pkg:cargo/clock@1.2.3"}}}
+	cache := t.TempDir()
+	collect := func(online bool) Snapshot {
+		t.Helper()
+		s, err := Collect(context.Background(), doc, Options{CacheDir: cache, Network: online, Repository: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	fresh := collect(true)
+	if len(fresh.Development) != 1 || fresh.Development[0].Evidence.ObservedAt == "" {
+		t.Fatal(fresh)
+	}
+	outage = true
+	stale := collect(true)
+	r, err := Evaluate(doc, stale)
+	if err != nil || r.RefreshFailures["upstream:pkg"] != fresh.Development[0].Evidence.ObservedAt || r.Repositories[repo] == "" || len(r.Findings) != 1 || r.Findings[0].Status != unknown {
+		t.Fatalf("lookup outage: %+v %v", r, err)
+	}
+	offline, err := Evaluate(doc, collect(false))
+	if err != nil || len(offline.RefreshFailures) != 0 || len(offline.Findings) != 1 || offline.Findings[0].Status != affected {
+		t.Fatalf("offline after outage: %+v %v", offline, err)
+	}
+	outage, body = false, `{"versionKey":{"system":"CARGO","name":"clock","version":"1.2.3"},"relatedProjects":[]}`
+	for _, online := range []bool{true, false} {
+		s := collect(online)
+		if len(s.Development) != 0 || len(s.RefreshFailures) != 0 || len(s.Repositories) != 0 {
+			t.Fatalf("revoked association reused: %+v", s)
+		}
+	}
+}
+
 func TestComposerReleaseRequiresRegistryAndCheckoutAgreement(t *testing.T) {
 	const revision = "0123456789abcdef0123456789abcdef01234567"
 	const repo = "acme/clock"

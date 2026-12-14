@@ -28,7 +28,7 @@ ravel scan . --all --recursive \
   --output sbom.cdx.json --report coverage.json
 ```
 
-This writes a CycloneDX SBOM and a coverage report. Local scans are offline and static by default; network access and package-manager resolution are explicit options.
+This writes a CycloneDX SBOM and a coverage report. Local SBOM generation is offline and static by default; network access and package-manager resolution are explicit options.
 
 **Other ways to install:** [macOS, Linux, and Windows binaries](https://github.com/Pirikara/Ravel/releases) · [Container image](docs/install.md#use-the-container-image) · [Build from source](docs/install.md#build-from-source).
 
@@ -103,12 +103,13 @@ repository, including advisories awaiting a CVE ID. It also checks the CVE
 List, OSV.dev and supported Linux distributions’ security updates.
 
 ```sh
-ravel vuln . --network allow
-ravel vuln myorg/myapp:1.2.3 --platform linux/amd64 --network allow
-ravel vuln --input scan.ravel.json --network allow --save-snapshot advisories.json
+ravel vuln .
+ravel vuln myorg/myapp:1.2.3 --platform linux/amd64
+ravel vuln --input scan.ravel.json --save-snapshot advisories.json
 ravel vuln --input scan.ravel.json --snapshot advisories.json
 ```
 
+The command refreshes advisories online by default. Use `--network deny` for a cached scan.
 The report includes the matching version range, source evidence, and any gaps
 in coverage. See the [advisory guide](docs/guides/advisories.md) for data
 download sizes, offline use, and CI exit codes.

@@ -162,7 +162,7 @@ func TestVulnRepositoryLifecycle(t *testing.T) {
 		body := fmt.Sprintf(`[{"state":"published","ghsa_id":%q,"cve_id":%q,"severity":"high","published_at":"2099-01-01","withdrawn_at":%q,"vulnerabilities":[{"package":{"ecosystem":"npm","name":"demo"},"vulnerable_version_range":">= 1.0.0, < 2.0.0","patched_versions":"2.0.0"}]}]`, ghsa, alias, withdrawn)
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	args := []string{"--input", sbom, "--network", "allow", "--output", dst, "--format", "json", "--cache-dir", dir}
+	args := []string{"--input", sbom, "--output", dst, "--format", "json", "--cache-dir", dir}
 	read := func() vuln.Report {
 		t.Helper()
 		b, e := os.ReadFile(dst)
@@ -247,10 +247,87 @@ func TestVulnLocalInputsAndFailureCoverage(t *testing.T) {
 			t.Fatal(string(b), e)
 		}
 	}
-	if code := runVuln([]string{lock, "--sources", "repository", "--cache-dir", dir, "--output", out}); code != 1 {
+	if code := runVuln([]string{lock, "--network", "deny", "--sources", "repository", "--cache-dir", dir, "--output", out}); code != 1 {
 		t.Fatalf("offline with no sources = %d", code)
 	}
 	if code := runVuln([]string{lock, "--output", lock}); code != 2 {
 		t.Fatalf("input/output collision = %d", code)
+	}
+}
+
+func TestVulnDefaultRefreshFailureAndOfflineModes(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "sbom.json")
+	output := filepath.Join(dir, "report.json")
+	snapshot := filepath.Join(dir, "partial.snapshot.json")
+	const inventory = `{"schemaVersion":"0.1","components":[{"id":"lib","kind":"package","name":"demo","version":"1.0.0","purl":"pkg:npm/demo@1.0.0"}],"development":[{"occurrence":"lib","safeUrl":"https://github.com/example/demo","status":"declared"}]}`
+	if err := os.WriteFile(input, []byte(inventory), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	t.Setenv("RAVEL_GITHUB_TOKEN", "")
+	outage := false
+	calls := 0
+	http.DefaultTransport = advisoryTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Host != "api.github.com" || r.URL.Path != "/repos/example/demo/security-advisories" {
+			return nil, fmt.Errorf("unexpected URL %s", r.URL)
+		}
+		if outage {
+			return nil, fmt.Errorf("source unavailable")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`[{"ghsa_id":"GHSA-aaaa-bbbb-cccc","state":"published","published_at":"2025-01-01T00:00:00Z","severity":"high","vulnerabilities":[{"package":{"ecosystem":"npm","name":"demo"},"vulnerable_version_range":"<2.0.0"}]}]`))}, nil
+	})
+	run := func(code int, flags ...string) vuln.Report {
+		t.Helper()
+		args := []string{"--input", input, "--cache-dir", dir, "--format", "json", "--output", output}
+		if got := runVuln(append(args, flags...)); got != code {
+			t.Fatalf("%v: exit %d, want %d", flags, got, code)
+		}
+		data, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r vuln.Report
+		if err := json.Unmarshal(data, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first := run(0, "--sources", "repository")
+	checked := first.Repositories["example/demo"]
+	if checked == "" || len(first.RefreshFailures) != 0 || len(first.Findings) != 1 || first.Findings[0].Status != "affected" {
+		t.Fatalf("first scan: %+v", first)
+	}
+	outage = true
+	stale := run(3, "--sources", "repository", "--save-snapshot", snapshot)
+	const key = "github:example/demo"
+	if !stale.Partial || stale.RefreshFailures[key] != checked || len(stale.Findings) != 1 || stale.Findings[0].Status != "needs_review" || !strings.Contains(vuln.Text(stale), checked) {
+		t.Fatalf("failed refresh: %+v", stale)
+	}
+	replay := run(3, "--snapshot", snapshot)
+	if !reflect.DeepEqual(stale, replay) {
+		t.Fatal("failed refresh changed on replay")
+	}
+	offline := run(0, "--network", "deny", "--sources", "repository")
+	if len(offline.RefreshFailures) != 0 || offline.Repositories["example/demo"] != checked || len(offline.Findings) != 1 || offline.Findings[0].Status != "affected" || calls != 2 {
+		t.Fatalf("offline or replay used network or lost cache: calls=%d report=%+v", calls, offline)
+	}
+	if code := runVuln([]string{"--input", input, "--snapshot", snapshot, "--network", "allow"}); code != 2 || calls != 2 {
+		t.Fatal("explicit online replay must be rejected before network access")
+	}
+	cold := run(1, "--sources", "repository", "--cache-dir", t.TempDir())
+	if last, ok := cold.RefreshFailures[key]; !ok || last != "" {
+		t.Fatalf("cold cache refresh: %+v", cold)
+	}
+	local := filepath.Join(dir, "CVE-2099-12345.json")
+	const record = `{"dataType":"CVE_RECORD","cveMetadata":{"cveId":"CVE-2099-12345","state":"PUBLISHED"},"containers":{"cna":{"affected":[{"packageURL":"pkg:npm/demo","versions":[{"version":"1.0.0","status":"affected"}]}],"metrics":[{"cvssV3_1":{"baseSeverity":"HIGH"}}]}}}`
+	if err := os.WriteFile(local, []byte(record), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mixed := run(3, "--sources", "repository,cve", "--cve-list", local, "--fail-on", "high")
+	if !mixed.Partial || !mixed.ThresholdMet || len(mixed.Findings) != 2 || mixed.RefreshFailures[key] != checked {
+		t.Fatalf("healthy source and failed refresh: %+v", mixed)
 	}
 }

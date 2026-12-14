@@ -48,32 +48,42 @@ func TestCVESyncKeepsPreviousReleaseIfNewAssetFails(t *testing.T) {
 	keys := []coordinate{{"npm", "demo"}}
 	const id = "CVE-2099-12345"
 	const record = `{"dataType":"CVE_RECORD","cveMetadata":{"cveId":"CVE-2099-12345","state":"PUBLISHED"},"containers":{"cna":{"affected":[{"packageURL":"pkg:npm/demo","versions":[{"version":"1.0.0","status":"affected"}]}]}}}`
-	previous := cveRelease{Tag: "cve_2099-01-01_0000Z", Base: releaseAsset{Digest: digest([]byte("previous zip"))}}
+	const previousTag = "cve_2099-01-01_0000Z"
+	const previousName = "2099-01-01_all_CVEs_at_midnight.zip"
+	previous := cveRelease{Tag: previousTag, Base: releaseAsset{Name: previousName, Digest: digest([]byte("previous zip")), Size: 12, URL: "https://github.com/CVEProject/cvelistV5/releases/download/" + previousTag + "/" + previousName}}
 	index := indexFilename(cache, previous.Base.Digest)
 	if err := buildIndex(ctx, index, func(visit func(string, io.Reader) error) error { return visit(id+".json", strings.NewReader(record)) }, false); err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := json.Marshal(previous)
-	if err != nil {
-		t.Fatal(err)
-	}
 	manifestPath := filepath.Join(cache, "cve-latest-v1.json")
-	if err = os.WriteFile(manifestPath, manifest, 0600); err != nil {
-		t.Fatal(err)
-	}
 	const tag = "cve_2099-01-02_0000Z"
 	const file = "2099-01-02_all_CVEs_at_midnight.zip"
 	transport := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = transport })
+	offerPrevious := true
 	http.DefaultTransport = cveTestTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "api.github.com" {
+			if offerPrevious {
+				body, err := json.Marshal(map[string]any{"tag_name": previous.Tag, "assets": []releaseAsset{previous.Base}})
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, err
+			}
 			body := fmt.Sprintf(`{"tag_name":%q,"assets":[{"name":%q,"size":1,"digest":%q,"browser_download_url":%q}]}`, tag, file, digest([]byte("b")), "https://github.com/CVEProject/cvelistV5/releases/download/"+tag+"/"+file)
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		}
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
 	s, err := loadCVEs(ctx, cache, "", keys, true)
-	if err != nil || !s.CachedOnly || s.Checked != "" || s.Issue == "" || !strings.HasPrefix(s.Revision, previous.Tag) || len(s.Claims) != 1 {
+	if err != nil || s.Checked == "" || s.CachedOnly || s.Issue != "" {
+		t.Fatalf("initial sync: %+v %v", s, err)
+	}
+	last := s.Checked
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offerPrevious = false
+	s, err = loadCVEs(ctx, cache, "", keys, true)
+	if err != nil || !s.CachedOnly || s.Checked != last || s.Issue == "" || !strings.HasPrefix(s.Revision, previous.Tag) || len(s.Claims) != 1 {
 		t.Fatalf("%+v %v", s, err)
 	}
 	data, err := os.ReadFile(manifestPath)
@@ -86,8 +96,20 @@ func TestCVESyncKeepsPreviousReleaseIfNewAssetFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err = loadCVEs(ctx, cache, "", keys, false)
-	if err != nil || s.RepositoryLinks || len(s.Claims) != 1 {
+	if err != nil || s.Checked != last || s.RepositoryLinks || len(s.Claims) != 1 {
 		t.Fatalf("offline legacy index: %+v, %v", s, err)
+	}
+	// v0.2.0 manifests have no observation time; a failed refresh must not invent one.
+	legacy, err := json.Marshal(previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = loadCVEs(ctx, cache, "", keys, true)
+	if err != nil || s.Checked != "" || !s.CachedOnly || len(s.Claims) != 1 {
+		t.Fatalf("legacy manifest: %+v %v", s, err)
 	}
 }
 

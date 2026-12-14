@@ -22,6 +22,7 @@ import (
 )
 
 type Snapshot struct {
+	RefreshFailures   map[string]string     `json:"refreshFailures,omitempty"`
 	RPM               *rpmUpdates           `json:"rpmUpdates,omitempty"`
 	Format            string                `json:"format"`
 	Inventory         string                `json:"inventoryDigest"`
@@ -58,6 +59,7 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 		return Snapshot{}, e
 	}
 	s := Snapshot{Format: "ravel-advisories-2", Inventory: hash, RepositoryEnabled: o.Repository, CVEEnabled: o.CVE, Development: recordedRepositories(doc), Repositories: map[string]repository{}}
+	s.RefreshFailures = map[string]string{}
 	if o.Repository || o.OSV {
 		metadataPath := filepath.Join(dir, "upstreams-v1-"+strings.TrimPrefix(hash, "sha256:")+".json")
 		if !o.Repository {
@@ -74,12 +76,17 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 			if e != nil {
 				return s, e
 			}
-			cached, err := json.Marshal(s.Development)
+			previous := restoreUpstreams(metadataPath, &s)
+			cached, err := json.Marshal(append(slices.Clone(s.Development), previous...))
 			if err != nil {
 				return s, err
 			}
 			if err = atomicFile(metadataPath, cached); err != nil {
 				s.EnrichmentIssues = append(s.EnrichmentIssues, model.Issue{Code: "upstream_metadata_cache_write_failed"})
+			}
+			for _, d := range previous {
+				d.Status = "cached_registry_metadata"
+				s.Development = append(s.Development, d)
 			}
 		} else if cached, err := os.ReadFile(metadataPath); err == nil {
 			var development []model.Development
@@ -117,6 +124,9 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 		eachIndex(len(names), func(i int) { loaded[i] = g.load(ctx, names[i], o.Network) })
 		for i, r := range names {
 			s.Repositories[r] = loaded[i]
+			if loaded[i].refreshFailed {
+				s.RefreshFailures["github:"+r] = loaded[i].Checked
+			}
 			for _, a := range s.Repositories[r].Advisories {
 				if a.Withdrawn == "" && !a.CachedOnly && cveID.MatchString(a.CVE) && lookups[a.singlePackage()] {
 					lookups[coordinate{advisoryIndex, repositoryAdvisoryURL(r, a.ID)}] = true
@@ -136,12 +146,29 @@ func Collect(ctx context.Context, doc model.Document, o Options) (Snapshot, erro
 		if e != nil {
 			s.CVE.Issue = e.Error()
 		}
+		if o.Network && o.CVEList == "" && (e != nil || s.CVE.CachedOnly) {
+			s.RefreshFailures["cvelistV5"] = s.CVE.Checked
+		}
 	}
 	if o.OSV {
 		s.OSV = collectOSV(ctx, dir, occs, o.Network)
+		if o.Network {
+			for key, result := range s.OSV.Results {
+				if result.Stale || result.Checked == "" && result.Issue != "" {
+					s.RefreshFailures["osv:"+key] = result.Checked
+				}
+			}
+		}
 	}
 	if o.RPM {
 		r := collectRPMUpdates(ctx, dir, occs, o.Network)
+		if o.Network {
+			for origin, feed := range r.Feeds {
+				if feed.Issue != "" {
+					s.RefreshFailures[origin] = feed.Checked
+				}
+			}
+		}
 		if len(r.Feeds) > 0 || !o.CVE && !o.OSV && !o.Repository {
 			s.RPM = r
 		}
@@ -162,6 +189,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		return Report{}, e
 	}
 	r := Report{InventoryDigest: h, SnapshotDigest: digest(encoded), CVERevision: s.CVE.Revision, Repositories: map[string]string{}, Findings: []Finding{}, Issues: []Issue{}}
+	r.RefreshFailures = s.RefreshFailures
 	if s.RepositoryEnabled {
 		r.Sources = append(r.Sources, "github-repository")
 	}
@@ -211,7 +239,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 			if feed.Issue != "" {
 				r.Issues = append(r.Issues, Issue{Source: origin, Reason: feed.Issue})
 			}
-			usable = usable || feed.Checked != "" && feed.Issue == ""
+			usable = usable || feed.Checked != ""
 		}
 	}
 	for _, repo := range s.Repositories {
@@ -323,7 +351,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		return strings.Compare(a.Target, b.Target)
 	})
 	r.Issues = slices.Compact(r.Issues)
-	r.Partial = len(r.Issues) > 0
+	r.Partial = len(r.Issues) > 0 || len(r.RefreshFailures) > 0
 	if !usable && supportedCount > 0 {
 		return r, errors.New("no usable advisory source for this inventory; see coverage issues")
 	}
@@ -356,6 +384,13 @@ func Text(r Report) string {
 	fmt.Fprintf(&b, "%d finding(s), %d package occurrence(s), %d upstream repositories, %d coverage issue(s)\n", len(r.Findings), r.Packages, len(r.Repositories), len(r.Issues))
 	if r.CVERevision != "" {
 		fmt.Fprintf(&b, "CVE List revision: %s\n", printable(r.CVERevision))
+	}
+	for _, source := range slices.Sorted(maps.Keys(r.RefreshFailures)) {
+		last := r.RefreshFailures[source]
+		if last == "" {
+			last = "unknown"
+		}
+		fmt.Fprintf(&b, "Advisory refresh failed for %s (last successful check: %s)\n", printable(source), printable(last))
 	}
 	for _, i := range r.Issues {
 		fmt.Fprintf(&b, "  %s %s: %s", printable(i.Source), printable(i.Component), printable(i.Reason))

@@ -22,7 +22,7 @@ func runVuln(args []string) int {
 	}
 	fs := flag.NewFlagSet("vuln", flag.ContinueOnError)
 	input := fs.String("input", "", "saved Ravel JSON")
-	network := fs.String("network", "deny", "allow or deny network access")
+	network := fs.String("network", "allow", "refresh advisories online; use deny for cached data (snapshot replay is offline)")
 	const defaultSources = "repository,cve,osv,rpm-updateinfo"
 	sources := fs.String("sources", defaultSources, "comma-separated repository, cve, osv and rpm-updateinfo advisory sources")
 	cves := fs.String("cve-list", "", "local CVE List V5 directory, official ZIP, or CVE record")
@@ -37,6 +37,17 @@ func runVuln(args []string) int {
 	ref := fs.String("git-ref", "", "revision for a remote Git repository")
 	if e := fs.Parse(args); e != nil {
 		return 2
+	}
+	if *snapshot != "" {
+		explicitNetwork := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "network" {
+				explicitNetwork = true
+			}
+		})
+		if !explicitNetwork {
+			*network = "deny"
+		}
 	}
 	if target == "" && fs.NArg() == 1 {
 		target = fs.Arg(0)
@@ -185,6 +196,10 @@ func runVuln(args []string) int {
 	if assessErr != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", assessErr)
 		return 1
+	}
+	if len(report.RefreshFailures) > 0 {
+		fmt.Fprintln(os.Stderr, "ravel: advisory refresh incomplete; see refresh failures in the report")
+		return 3
 	}
 	if *strict && report.Partial {
 		return 3

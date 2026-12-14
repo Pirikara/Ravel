@@ -15,8 +15,10 @@ Within a stable minor series, documented commands, flags, default output format,
 | `0` | The command completed successfully. This alone does not establish complete scan coverage. |
 | `1` | An input, scan, update, or other operation failed. |
 | `2` | Invalid command usage. |
-| `3` | Coverage is partial under `--strict`, or `validate` failed its quality profile. The command wrote the requested output. |
-| `4` | `vuln --fail-on` found an affected occurrence at or above the selected severity. If strict coverage also fails, exit code `3` takes precedence. See [advisory reports](../guides/advisories.md#ci-exit-codes). |
+| `3` | An advisory refresh failed with a usable report, coverage is partial under `--strict`, or `validate` failed its quality profile. The command wrote the requested output. |
+| `4` | `vuln --fail-on` found an affected occurrence at or above the selected severity. If an advisory refresh fails or strict coverage is partial, exit code `3` takes precedence when a usable report exists. See [advisory reports](../guides/advisories.md#ci-exit-codes). |
+
+Starting with the next minor release after v0.2.0, `vuln` uses the network by default. Scripts that previously relied on its offline default should pass `--network deny`. Snapshot replay remains offline. Other commands retain their network defaults.
 
 `diff` returns `0` when the comparison succeeds, including when differences exist. An available update also returns `0` with `update --check`. Neither command's exit status is a change detector.
 
