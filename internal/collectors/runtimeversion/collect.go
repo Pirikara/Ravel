@@ -24,6 +24,14 @@ const maxSourceBytes = 2 << 20
 
 var swiftToolsVersion = regexp.MustCompile(`^//\s*swift-tools-version:\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$`)
 
+var toolRuntimes = map[string]string{
+	"node": "node", "nodejs": "node", "go": "go", "golang": "go", "python": "python", "ruby": "ruby",
+	"rust": "rust", "java": "java", "deno": "deno", "bun": "bun", "dotnet": "dotnet-sdk", "flutter": "flutter",
+	"dart": "dart", "elixir": "elixir", "erlang": "erlang", "php": "php", "julia": "julia", "crystal": "crystal",
+	"scala": "scala", "kotlin": "kotlin", "lua": "lua", "perl": "perl", "R": "r", "r": "r", "ghc": "haskell",
+	"swift": "swift", "zig": "zig",
+}
+
 type Result struct {
 	Requirements []model.RuntimeRequirement
 	Sources      []string
@@ -36,7 +44,7 @@ func CollectDirectory(directory string) Result {
 	result := Result{}
 	rustLegacy := false
 	for _, name := range []string{
-		".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions",
+		".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "mise.toml", ".mise.toml",
 		"package.json", "pyproject.toml", "go.mod", "go.work", "Cargo.toml",
 		"rust-toolchain", "rust-toolchain.toml", "global.json", "Package.swift", "pubspec.yaml",
 	} {
@@ -95,6 +103,7 @@ func readSource(path string) ([]byte, bool, error) {
 
 func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, error) {
 	var out []model.RuntimeRequirement
+	var source common.EvidenceSource
 	add := func(runtime, requirement, relation, pointer, policy string) error {
 		requirement = strings.TrimSpace(requirement)
 		if requirement == "" || requirement == "*" || requirement == "system" {
@@ -103,7 +112,10 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 		if len(requirement) > 128 || strings.ContainsAny(requirement, "\x00\r\n\t") || len(policy) > 128 || strings.ContainsAny(policy, "\x00\r\n\t") {
 			return errors.New("invalid runtime version requirement")
 		}
-		evidence := common.Evidence(file, "repository-runtime", pointer, data)
+		if len(out) == 0 {
+			source = common.NewEvidenceSource(file, "repository-runtime", data)
+		}
+		evidence := source.At(pointer)
 		evidence.Method = "repository-declaration"
 		if line, err := strconv.Atoi(strings.TrimPrefix(pointer, "line:")); strings.HasPrefix(pointer, "line:") && err == nil {
 			evidence.Line = line
@@ -132,12 +144,7 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 			if len(fields) < 2 {
 				continue
 			}
-			runtime := map[string]string{
-				"nodejs": "node", "python": "python", "ruby": "ruby", "golang": "go", "rust": "rust",
-				"java": "java", "deno": "deno", "bun": "bun", "dotnet": "dotnet-sdk", "flutter": "flutter", "dart": "dart",
-				"elixir": "elixir", "erlang": "erlang", "php": "php", "julia": "julia", "crystal": "crystal",
-				"scala": "scala", "kotlin": "kotlin", "lua": "lua", "perl": "perl", "R": "r", "ghc": "haskell",
-			}[fields[0]]
+			runtime := toolRuntimes[fields[0]]
 			if runtime == "" {
 				continue
 			}
@@ -149,6 +156,10 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 					return nil, err
 				}
 			}
+		}
+	case "mise.toml", ".mise.toml":
+		if err := parseMiseTools(data, add); err != nil {
+			return nil, err
 		}
 	case "package.json":
 		var manifest struct {

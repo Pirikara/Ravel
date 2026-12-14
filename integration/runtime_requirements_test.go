@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,6 +144,72 @@ func TestRuntimeOnlyRepositoryAndStandardExports(t *testing.T) {
 	}
 	if _, message, code := runtimeTestScan(t, root, "--output", filepath.Join(root, ".nvmrc")); code != 2 || !strings.Contains(message, "cannot overwrite") {
 		t.Fatalf("runtime declaration could be overwritten: code=%d message=%s", code, message)
+	}
+}
+
+func TestMiseRuntimeDeclarations(t *testing.T) {
+	root := t.TempDir()
+	runtimeTestWrite(t, root, "mise.toml", `[tools]
+go = "1.27"
+node = ["22", {version = "lts", os = ["linux", "macos"]}]
+"core:bun" = {prefix = "1.2", os = "linux/arm64"}
+ruby = "{{ env.RUBY_VERSION }}"
+python = {path = "./local-python"}
+deno = "system"
+"npm:node" = "9"
+ripgrep = "14"
+perl = "1"
+py = "3.13"
+[tool_alias]
+perl = "npm:unrelated"
+py = {backend = "core:python"}
+[tasks.build]
+run = "exit 1"
+`)
+	runtimeTestWrite(t, root, ".ruby-version", "3.3.6\n")
+	runtimeTestWrite(t, root, "package-lock.json", `{"name":"app","lockfileVersion":3,"packages":{"":{"name":"app"}}}`)
+	runtimeTestWrite(t, root, "frontend/.mise.toml", "[tools]\ndeno = '2.3.1'\n")
+
+	// Adding a lockfile or choosing it explicitly must preserve the declarations
+	// and the location of each selection within the config.
+	type declaration struct{ file, pointer, name, version, policy string }
+	want := []declaration{
+		{".ruby-version", "line:1", "ruby", "3.3.6", ""},
+		{"mise.toml", "tools.core:bun.prefix", "bun", "prefix:1.2", "os=linux/arm64"},
+		{"mise.toml", "tools.go", "go", "1.27", ""},
+		{"mise.toml", "tools.node[0]", "node", "22", ""},
+		{"mise.toml", "tools.node[1].version", "node", "lts", "os=linux,macos"},
+		{"mise.toml", "tools.py", "python", "3.13", ""},
+	}
+	nested := declaration{".mise.toml", "tools.deno", "deno", "2.3.1", ""}
+	for _, tc := range []struct {
+		name  string
+		path  string
+		flags []string
+		want  []declaration
+	}{
+		{"directory", root, nil, want},
+		{"lockfile", filepath.Join(root, "package-lock.json"), nil, want},
+		{"runtime-only", filepath.Join(root, "frontend"), nil, []declaration{nested}},
+		{"recursive", root, []string{"--all", "--recursive"}, append(slices.Clone(want), nested)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, msg, code := runtimeTestScan(t, tc.path, tc.flags...)
+			if code != 0 {
+				t.Fatalf("scan exited %d: %s", code, msg)
+			}
+			var got []declaration
+			for _, r := range doc.Runtimes {
+				e := r.Evidence
+				if r.Relation != "selection" || e.Method != "repository-declaration" || !strings.HasPrefix(e.InputDigest, "sha256:") || filepath.Clean(r.Scope) != filepath.Dir(e.InputPath) {
+					t.Fatalf("incomplete declaration: %#v", r)
+				}
+				got = append(got, declaration{filepath.Base(e.InputPath), e.Pointer, r.Name, r.Requirement, r.Policy})
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }
 
