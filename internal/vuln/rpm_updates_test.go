@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -133,7 +135,7 @@ func TestAmazonRSSFailureRetainsRPMMatch(t *testing.T) {
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c := occurrence{Component: model.Component{ID: "lib", Version: "1-1", PURL: "pkg:rpm/amzn/lib?arch=aarch64&distro=amzn-2023"}, Key: coordinate{"rpm", "amzn/lib"}}
+	c := occurrence{Component: model.Component{ID: "lib", Kind: "package", Name: "lib", Version: "1-1", PURL: "pkg:rpm/amzn/lib?arch=aarch64&distro=amzn-2023"}, Key: coordinate{"rpm", "amzn/lib"}}
 	feeds, _ := rpmFeeds(c)
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
@@ -184,5 +186,18 @@ func TestAmazonRSSFailureRetainsRPMMatch(t *testing.T) {
 		if len(rows) != 1 || rows[0].Fixed != "2-1" || !slices.Equal(rows[0].RSSRelated, []string{"CVE-2099-12345"}) || (rows[0].Status == unknown) != online {
 			t.Fatalf("online=%t, matches=%+v", online, rows)
 		}
+	}
+	origin := feeds[0]
+	if err := os.Remove(filepath.Join(dir, "rpm-updateinfo-"+strings.TrimPrefix(fresh.Feeds[origin].Digest, "sha256:"))); err != nil {
+		t.Fatal(err)
+	}
+	doc := model.Document{Components: []model.Component{c.Component}}
+	s, err := Collect(context.Background(), doc, Options{CacheDir: dir, RPM: true, Network: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Evaluate(doc, s)
+	if err == nil || !report.Partial || report.RefreshFailures[origin] != fresh.Feeds[origin].Checked || !report.VendorFeeds[origin].Unavailable || len(report.Findings) != 0 {
+		t.Fatalf("missing cached asset: %+v %v", report, err)
 	}
 }

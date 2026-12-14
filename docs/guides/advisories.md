@@ -146,6 +146,11 @@ The utility reports the earliest recorded observation per component, source, pub
 
 A refresh failure takes precedence over the severity gate. JSON `refreshFailures` maps each failed source, advisory query or upstream metadata lookup to its last successful UTC check time, or an empty string when unknown. Text reports show the same information. A saved snapshot preserves these failures on replay. Explicit offline scans evaluate the last synchronized data without attempting a refresh.
 
+For example, if npm metadata is unavailable but deps.dev responds, the report
+still lists the failed npm check for that package occurrence. A vendor feed
+with `unavailable: true` may have a known previous check time even though its
+cached data can no longer be read.
+
 When both CI conditions apply, the exit code is 3 and the JSON report sets
 both `partial` and `thresholdMet` to true.
 

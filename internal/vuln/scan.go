@@ -206,7 +206,11 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 		r.Issues = append(r.Issues, Issue{Component: i.Scope, Source: "inventory", Reason: i.Code, Target: i.Name})
 	}
 	for _, i := range s.EnrichmentIssues {
-		r.Issues = append(r.Issues, Issue{Component: i.Name, Source: "enrichment", Reason: i.Code})
+		issue := Issue{Component: i.Name, Source: "enrichment", Reason: i.Code}
+		if i.Scope != "" {
+			issue.Component, issue.Target = i.Scope, i.Name
+		}
+		r.Issues = append(r.Issues, issue)
 	}
 	if s.CVE.Issue != "" {
 		r.Issues = append(r.Issues, Issue{Source: "cvelistV5", Reason: s.CVE.Issue})
@@ -239,7 +243,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 			if feed.Issue != "" {
 				r.Issues = append(r.Issues, Issue{Source: origin, Reason: feed.Issue})
 			}
-			usable = usable || feed.Checked != ""
+			usable = usable || feed.Checked != "" && !feed.Unavailable
 		}
 	}
 	for _, repo := range s.Repositories {

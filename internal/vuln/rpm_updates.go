@@ -27,10 +27,11 @@ import (
 )
 
 type rpmFeed struct {
-	URL     string `json:"url"`
-	Digest  string `json:"digest,omitempty"`
-	Checked string `json:"checkedAt,omitempty"`
-	Issue   string `json:"issue,omitempty"`
+	URL         string `json:"url"`
+	Digest      string `json:"digest,omitempty"`
+	Checked     string `json:"checkedAt,omitempty"`
+	Issue       string `json:"issue,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 type rpmUpdates struct {
 	Feeds   map[string]rpmFeed    `json:"feeds"`
@@ -276,7 +277,7 @@ func loadRPMFeed(ctx context.Context, client *http.Client, dir, origin string, o
 			return feed, nil, errors.New("no synchronized vendor repository metadata")
 		}
 		if err = json.Unmarshal(raw, &feed); err != nil || !sha256Digest.MatchString(feed.Digest) || feed.Checked == "" {
-			return feed, nil, errors.New("invalid cached vendor metadata")
+			return rpmFeed{URL: origin}, nil, errors.New("invalid cached vendor metadata")
 		}
 		checksum = strings.TrimPrefix(feed.Digest, "sha256:")
 	}
@@ -343,14 +344,20 @@ func readVendorMetadata[T any](origin string, online bool, read func(bool) (rpmF
 	if err == nil {
 		return feed, data
 	}
+	failure := rpmFeed{URL: origin, Issue: err.Error()}
 	if online {
-		if cached, previous, cacheErr := read(false); cacheErr == nil {
+		cached, previous, cacheErr := read(false)
+		if cacheErr == nil {
 			cached.Issue = "using cached vendor metadata after refresh failed: " + err.Error()
 			return cached, previous
 		}
+		failure.Checked = cached.Checked
+	} else {
+		failure.Checked = feed.Checked
 	}
+	failure.Unavailable = true
 	var empty T
-	return rpmFeed{URL: origin, Issue: err.Error()}, empty
+	return failure, empty
 }
 
 func collectRPMUpdates(ctx context.Context, dir string, occs []occurrence, online bool) *rpmUpdates {

@@ -25,24 +25,20 @@ var registryNamePart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 // A failed lookup cannot retire a previously observed repository for the same
 // inventory occurrence. A successful lookup that omits or replaces it can.
 func restoreUpstreams(path string, s *Snapshot) []model.Development {
-	type lookup struct{ id, issue string }
-	failed := map[lookup]bool{}
+	failed := false
 	for _, issue := range s.EnrichmentIssues {
-		if issue.Code == "registry_metadata_unavailable" || issue.Code == "upstream_metadata_unavailable" {
-			failed[lookup{issue.Scope, issue.Code}] = true
+		switch issue.Code {
+		case "registry_metadata_unavailable":
+			s.RefreshFailures["registry-metadata:"+issue.Scope] = ""
+		case "upstream_metadata_unavailable":
+			s.RefreshFailures["version-metadata:"+issue.Scope] = ""
+		default:
+			continue
 		}
+		failed = true
 	}
-	if len(failed) == 0 {
+	if !failed {
 		return nil
-	}
-	for _, d := range s.Development {
-		if d.Status == "registry_metadata" && repoName(d.SafeURL) != "" {
-			delete(failed, lookup{d.Occurrence, "registry_metadata_unavailable"})
-			delete(failed, lookup{d.Occurrence, "upstream_metadata_unavailable"})
-		}
-	}
-	for k := range failed {
-		s.RefreshFailures["upstream:"+k.id] = ""
 	}
 	var previous, restored []model.Development
 	data, err := os.ReadFile(path)
@@ -53,14 +49,13 @@ func restoreUpstreams(path string, s *Snapshot) []model.Development {
 		if d.Status != "registry_metadata" || repoName(d.SafeURL) == "" {
 			continue
 		}
-		issue := "registry_metadata_unavailable"
+		key := "registry-metadata:" + d.Occurrence
 		if d.Evidence.Collector == "version-upstream" || d.Evidence.Collector == "packagist-version" {
-			issue = "upstream_metadata_unavailable"
+			key = "version-metadata:" + d.Occurrence
 		}
-		if failed[lookup{d.Occurrence, issue}] {
+		if last, failed := s.RefreshFailures[key]; failed {
 			restored = append(restored, d)
-			key := "upstream:" + d.Occurrence
-			s.RefreshFailures[key] = max(s.RefreshFailures[key], d.Evidence.ObservedAt)
+			s.RefreshFailures[key] = max(last, d.Evidence.ObservedAt)
 		}
 	}
 	return restored
