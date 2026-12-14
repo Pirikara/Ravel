@@ -18,6 +18,16 @@ type miseConfig struct {
 }
 
 func (c miseConfig) runtime(tool string) string {
+	// mise looks up backend overrides under the canonical short name.
+	tool = strings.TrimPrefix(tool, "core:")
+	switch tool {
+	case "nodejs":
+		tool = "node"
+	case "golang":
+		tool = "go"
+	case "dotnet-core":
+		tool = "dotnet"
+	}
 	alias, ok := c.ToolAlias[tool]
 	if !ok {
 		alias = c.Alias[tool]

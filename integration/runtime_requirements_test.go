@@ -150,7 +150,7 @@ func TestRuntimeOnlyRepositoryAndStandardExports(t *testing.T) {
 func TestMiseRuntimeDeclarations(t *testing.T) {
 	root := t.TempDir()
 	runtimeTestWrite(t, root, "mise.toml", `[tools]
-go = "1.27"
+golang = "1.27"
 node = ["22", {version = "lts", os = ["linux", "macos"]}]
 "core:bun" = {prefix = "1.2", os = "linux/arm64"}
 ruby = "{{ env.RUBY_VERSION }}"
@@ -168,7 +168,15 @@ run = "exit 1"
 `)
 	runtimeTestWrite(t, root, ".ruby-version", "3.3.6\n")
 	runtimeTestWrite(t, root, "package-lock.json", `{"name":"app","lockfileVersion":3,"packages":{"":{"name":"app"}}}`)
-	runtimeTestWrite(t, root, "frontend/.mise.toml", "[tools]\ndeno = '2.3.1'\n")
+	runtimeTestWrite(t, root, "frontend/.mise.toml", `[tools]
+deno = "2.3.1"
+nodejs = "3.3.3"
+golang = "1.2"
+[tool_alias]
+node = "npm:prettier"
+[plugins]
+go = "https://example.invalid/custom-plugin.git"
+`)
 
 	// Adding a lockfile or choosing it explicitly must preserve the declarations
 	// and the location of each selection within the config.
@@ -176,7 +184,7 @@ run = "exit 1"
 	want := []declaration{
 		{".ruby-version", "line:1", "ruby", "3.3.6", ""},
 		{"mise.toml", "tools.core:bun.prefix", "bun", "prefix:1.2", "os=linux/arm64"},
-		{"mise.toml", "tools.go", "go", "1.27", ""},
+		{"mise.toml", "tools.golang", "go", "1.27", ""},
 		{"mise.toml", "tools.node[0]", "node", "22", ""},
 		{"mise.toml", "tools.node[1].version", "node", "lts", "os=linux,macos"},
 		{"mise.toml", "tools.py", "python", "3.13", ""},
