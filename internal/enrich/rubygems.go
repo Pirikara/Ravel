@@ -105,7 +105,7 @@ func RubyGems(ctx context.Context, doc model.Document, options Options) (model.D
 			cache[key] = result
 		}
 		if result.Issue != "" {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: result.Issue, Name: component.Name})
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: result.Issue, Name: component.Name, Scope: component.ID})
 			continue
 		}
 		duplicate := false

@@ -467,6 +467,8 @@ type SourceCoverage struct {
 	RPMFeedsChecked   int `json:"rpmFeedsChecked"`
 }
 type Report struct {
+	// Source or query to last successful check time. An empty time means unknown.
+	RefreshFailures     map[string]string          `json:"refreshFailures,omitempty"`
 	CoverageByEcosystem map[string]*SourceCoverage `json:"coverageByEcosystem,omitempty"`
 	VendorFeeds         map[string]rpmFeed         `json:"vendorFeeds,omitempty"`
 	OSVCheckedAt        map[string]string          `json:"osvCheckedAt,omitempty"`

@@ -144,10 +144,29 @@ func TestVulnOSVReleaseBoundaries(t *testing.T) {
 		t.Fatal("missing", wantIDs)
 	}
 	http.DefaultTransport = advisoryTransport(func(r *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("OSV unavailable")
+	})
+	if code := runVuln(append(slices.Clone(base), "--sources", "osv")); code != 3 {
+		t.Fatalf("OSV refresh failure exit %d", code)
+	}
+	staleBytes, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stale vuln.Report
+	if err := json.Unmarshal(staleBytes, &stale); err != nil || len(stale.RefreshFailures) != len(report.OSVCheckedAt) || !stale.Partial || stale.ThresholdMet {
+		t.Fatalf("stale OSV report: %+v, %v", stale, err)
+	}
+	for key, checked := range report.OSVCheckedAt {
+		if stale.RefreshFailures["osv:"+key] != checked {
+			t.Errorf("missing last successful check for %s", key)
+		}
+	}
+	http.DefaultTransport = advisoryTransport(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("unexpected network during replay: %s", r.URL)
 		return nil, fmt.Errorf("offline")
 	})
-	for _, args := range [][]string{{"--sources", "osv"}, {"--snapshot", snapshot}} {
+	for _, args := range [][]string{{"--sources", "osv", "--network", "deny"}, {"--snapshot", snapshot}} {
 		if code := runVuln(append(slices.Clone(base), args...)); code != 4 {
 			t.Fatalf("%v exit %d", args, code)
 		}

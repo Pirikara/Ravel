@@ -132,6 +132,7 @@ func assetIndex(ctx context.Context, cache, tag string, a releaseAsset, delta bo
 type cveRelease struct {
 	Tag         string
 	Base, Delta releaseAsset
+	Checked     string `json:"checkedAt,omitempty"`
 }
 
 func (v cveRelease) selectPackages(ctx context.Context, cache string, keys []coordinate, online bool) (cveSource, error) {
@@ -219,6 +220,7 @@ func loadCVEs(ctx context.Context, cache, local string, keys []coordinate, onlin
 			r, updateErr = latest.selectPackages(ctx, cache, keys, true)
 			if updateErr == nil {
 				r.Checked = time.Now().UTC().Format(time.RFC3339Nano)
+				latest.Checked = r.Checked
 				b, err := json.Marshal(latest)
 				if err == nil {
 					err = atomicFile(manifestPath, b)
@@ -240,8 +242,9 @@ func loadCVEs(ctx context.Context, cache, local string, keys []coordinate, onlin
 	}
 	r, err := saved.selectPackages(ctx, cache, keys, false)
 	if err != nil {
-		return cveSource{}, errors.Join(updateErr, err)
+		return cveSource{Checked: saved.Checked}, errors.Join(updateErr, err)
 	}
+	r.Checked = saved.Checked
 	if updateErr != nil {
 		r.Issue = "using cached CVE revision: " + updateErr.Error()
 		r.CachedOnly = true

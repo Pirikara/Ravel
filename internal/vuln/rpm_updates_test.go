@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -133,29 +135,69 @@ func TestAmazonRSSFailureRetainsRPMMatch(t *testing.T) {
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	c := occurrence{Component: model.Component{ID: "lib", Version: "1-1", PURL: "pkg:rpm/amzn/lib?arch=aarch64&distro=amzn-2023"}, Key: coordinate{"rpm", "amzn/lib"}}
+	c := occurrence{Component: model.Component{ID: "lib", Kind: "package", Name: "lib", Version: "1-1", PURL: "pkg:rpm/amzn/lib?arch=aarch64&distro=amzn-2023"}, Key: coordinate{"rpm", "amzn/lib"}}
 	feeds, _ := rpmFeeds(c)
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
+	rpmUnavailable, rssUnavailable := false, true
 	http.DefaultTransport = osvTransport(func(req *http.Request) (*http.Response, error) {
 		var body []byte
 		switch req.URL.String() {
 		case feeds[0]:
+			if rpmUnavailable {
+				return nil, fmt.Errorf("vendor repository unavailable")
+			}
 			body = []byte(base)
 		case base + "repodata/repomd.xml":
 			body = fmt.Appendf(nil, `<repomd><data type="updateinfo"><location href="repodata/u.xml.gz"/><checksum type="sha256">%s</checksum></data></repomd>`, digest(z.Bytes())[7:])
 		case base + "repodata/u.xml.gz":
 			body = z.Bytes()
 		case alasRSS(feeds[0]):
-			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+			if rssUnavailable {
+				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			body = []byte("<rss><channel><item><title>" + id + "</title><description>CVE-2099-12345</description></item></channel></rss>")
 		default:
 			t.Fatalf("unexpected URL %s", req.URL)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})
-	data := collectRPMUpdates(context.Background(), t.TempDir(), []occurrence{c}, true)
+	dir := t.TempDir()
+	collect := func(online bool) *rpmUpdates {
+		return collectRPMUpdates(context.Background(), dir, []occurrence{c}, online)
+	}
+	data := collect(true)
 	rss := data.Feeds[alasRSS(feeds[0])]
 	if rss.Issue == "" || rss.Checked != "" || data.Feeds[feeds[0]].Checked == "" || len(data.Matches["lib"]) != 1 || data.Matches["lib"][0].Status != affected || data.Matches["lib"][0].Fixed != "2-1" {
 		t.Fatalf("unexpected partial result %+v", data)
+	}
+	rssUnavailable = false
+	fresh := collect(true)
+	rpmUnavailable, rssUnavailable = true, true
+	for _, online := range []bool{true, false} {
+		got := collect(online)
+		for _, url := range []string{feeds[0], alasRSS(feeds[0])} {
+			feed := got.Feeds[url]
+			if feed.Checked == "" || feed.Checked != fresh.Feeds[url].Checked || (feed.Issue != "") != online {
+				t.Fatalf("online=%t, feed=%+v", online, feed)
+			}
+		}
+		rows := got.Matches["lib"]
+		if len(rows) != 1 || rows[0].Fixed != "2-1" || !slices.Equal(rows[0].RSSRelated, []string{"CVE-2099-12345"}) || (rows[0].Status == unknown) != online {
+			t.Fatalf("online=%t, matches=%+v", online, rows)
+		}
+	}
+	origin := feeds[0]
+	if err := os.Remove(filepath.Join(dir, "rpm-updateinfo-"+strings.TrimPrefix(fresh.Feeds[origin].Digest, "sha256:"))); err != nil {
+		t.Fatal(err)
+	}
+	doc := model.Document{Components: []model.Component{c.Component}}
+	s, err := Collect(context.Background(), doc, Options{CacheDir: dir, RPM: true, Network: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Evaluate(doc, s)
+	if err == nil || !report.Partial || report.RefreshFailures[origin] != fresh.Feeds[origin].Checked || !report.VendorFeeds[origin].Unavailable || len(report.Findings) != 0 {
+		t.Fatalf("missing cached asset: %+v %v", report, err)
 	}
 }

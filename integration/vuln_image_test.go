@@ -77,7 +77,7 @@ func TestVulnMixedImageReleaseBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := filepath.Join(dir, "report.json")
-	command := exec.Command(executable, "vuln", layout, "--sources", "osv", "--cache-dir", dir, "--format", "json", "--output", report)
+	command := exec.Command(executable, "vuln", layout, "--network", "deny", "--sources", "osv", "--cache-dir", dir, "--format", "json", "--output", report)
 	if b, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("cached image scan: %v: %s", err, b)
 	}

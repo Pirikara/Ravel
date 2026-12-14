@@ -4,12 +4,15 @@
 Supply a local path, image reference, Git URL with an explicit ref, or saved
 native Ravel JSON (including an inventory from `ravel aws`). Local project
 directories are scanned recursively. A saved inventory lets you check an older
-deployment against today's advisories.
+deployment against today's advisories. By default, Ravel checks for updates on
+each run. Depending on the selected sources, it sends eligible package identities,
+versions or commits to OSV and metadata services, and upstream repository names
+to GitHub. Use `--network deny` for a cached scan or `--snapshot` for offline replay.
 
 ```sh
-ravel vuln ./package-lock.json --network allow
-ravel vuln myorg/myapp:1.2.3 --platform linux/amd64 --network allow
-ravel vuln --input scan.ravel.json --network allow \
+ravel vuln ./package-lock.json
+ravel vuln myorg/myapp:1.2.3 --platform linux/amd64
+ravel vuln --input scan.ravel.json \
   --save-snapshot advisories.json --format json --output findings.json
 ravel vuln --input scan.ravel.json --snapshot advisories.json --format json
 ```
@@ -57,7 +60,7 @@ A CVE product without registry coordinates can contribute evidence when it
 names the GitHub owner and package, links to that exact upstream advisory, and
 the advisory identifies one package in the verified upstream.
 
-Network access requires `--network allow`. The first online CVE sync downloads
+The first online CVE sync downloads
 the daily baseline (about 665 MiB on 2026-12-12) and temporarily needs room
 for the outer archive, extracted inner archive, and SQLite index. Updates reuse
 indexes by asset digest. A new daily baseline requires a new download.
@@ -72,7 +75,7 @@ Offline runs can use synchronized sources from the user cache
 local CVE List tree, official ZIP, or single `CVE-*.json` file. For example:
 
 ```sh
-ravel vuln . --sources cve --cve-list ../cvelistV5/cves
+ravel vuln . --network deny --sources cve --cve-list ../cvelistV5/cves
 ```
 
 OSV results are cached per package and version, including completed queries
@@ -122,7 +125,7 @@ The repository includes a utility to compare those reports:
 
 ```sh
 mkdir -p observations
-ravel vuln --input scan.ravel.json --network allow --format json \
+ravel vuln --input scan.ravel.json --format json \
   --output "observations/$(date -u +%Y%m%dT%H%M%SZ).json"
 python3 scripts/advisory_observations.py observations/*.json > first-seen.json
 ```
@@ -138,8 +141,15 @@ The utility reports the earliest recorded observation per component, source, pub
 | 0 | Report written. Findings alone do not change the exit code. |
 | 1 | Operational error, including no usable advisory source for an eligible inventory. |
 | 2 | Invalid arguments or input rejected by the scanner. |
-| 3 | `--strict` was set and coverage is partial. |
+| 3 | An advisory refresh failed and a usable report was written, or `--strict` was set and coverage is partial. |
 | 4 | `--fail-on low\|medium\|high\|critical` matched an affected occurrence at or above that severity. |
+
+A refresh failure takes precedence over the severity gate. JSON `refreshFailures` maps each failed source, advisory query or upstream metadata lookup to its last successful UTC check time, or an empty string when unknown. Text reports show the same information. A saved snapshot preserves these failures on replay. Explicit offline scans evaluate the last synchronized data without attempting a refresh.
+
+For example, if npm metadata is unavailable but deps.dev responds, the report
+still lists the failed npm check for that package occurrence. A vendor feed
+with `unavailable: true` may have a known previous check time even though its
+cached data can no longer be read.
 
 When both CI conditions apply, the exit code is 3 and the JSON report sets
 both `partial` and `thresholdMet` to true.

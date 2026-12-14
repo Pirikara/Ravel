@@ -38,9 +38,10 @@ type repoAdvisory struct {
 }
 
 type repository struct {
-	Checked    string         `json:"checkedAt,omitempty"`
-	Issue      string         `json:"issue,omitempty"`
-	Advisories []repoAdvisory `json:"advisories"`
+	refreshFailed bool
+	Checked       string         `json:"checkedAt,omitempty"`
+	Issue         string         `json:"issue,omitempty"`
+	Advisories    []repoAdvisory `json:"advisories"`
 }
 
 func repositoryAdvisoryURL(repo, id string) string {
@@ -255,6 +256,7 @@ func (g githubSource) load(ctx context.Context, repo string, online bool) reposi
 	} else {
 		result.Checked = old.Checked
 		result.Issue = problem.Error()
+		result.refreshFailed = true
 	}
 	for _, r := range fresh.Records {
 		result.Advisories = append(result.Advisories, r)
