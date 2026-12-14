@@ -18,12 +18,12 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`bc4d98fc480aa24d71e4d14a65b4fc49faa3cbdb`: **629 authored metadata contracts
-and 7 observed container images**, with 647 separately scoped populations.
+`4b25513f46134c8cd954d66eacbcef8d9cb222b4`: **648 authored metadata contracts
+and 7 observed container images**, with 648 package populations and 28 case-wide runtime or SDK expectations.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `suite` | `all` | `contracts`, `images`, or both. |
+| `suite` | `all` | `contracts`, `images`, `runtimes`, or `all`. |
 | `case_id` | Empty | Optional exact case ID within the selected suite. |
 | `timeout_seconds` | `300` | Per-scan limit, from 1 to 1800 seconds. |
 
@@ -31,6 +31,7 @@ For example, with GitHub CLI:
 
 ```sh
 gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main -f suite=all
+gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main -f suite=runtimes
 gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main \
   -f suite=contracts -f case_id=npm-alias-lock-contract
 ```
@@ -90,6 +91,23 @@ The workflow succeeds only if every selected case passes its declared metrics.
 non-passing states. A scanner exit of zero alone is insufficient. Individual
 case failures do not prevent the remaining selected cases from being attempted.
 
+## Repository runtimes and SDKs
+
+Select `suite=runtimes` to scan the 28 project fixtures with explicit runtime
+oracles. The full suite also runs these checks. Each record identifies a runtime
+or SDK, its requested or recorded value, what the version means, its scope, the
+registered source file and the field or line supporting it. The adapter checks
+the input digest against the corpus and reports missing, extra and unlocatable
+records. An explicitly empty set tests for false positives. Cases without a
+runtime oracle contribute no runtime score.
+
+For example, the Go fixture emits two independent claims from one file. Losing
+either the minimum Go version or the suggested toolchain fails the case even
+when every package still matches. The pnpm fixture checks the development
+runtime requests, the resolver's three selected interpreters and a registry
+package named `node`. The report keeps runtime scores separate from package
+coordinates and observed image inventories.
+
 ## What the pinned corpus covers
 
 The authored contracts contain small first-party metadata fixtures, not copies
@@ -100,7 +118,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/bc4d98fc480aa24d71e4d14a65b4fc49faa3cbdb/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/4b25513f46134c8cd954d66eacbcef8d9cb222b4/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -146,7 +164,7 @@ Bundler declared roots; Gemfile groups are not inferred from Gemfile.lock.
 
 The adapter in [scripts/benchmark_corpus.py](../../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/bc4d98fc480aa24d71e4d14a65b4fc49faa3cbdb/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/4b25513f46134c8cd954d66eacbcef8d9cb222b4/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a

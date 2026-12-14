@@ -53,7 +53,7 @@ func collectSetupRuntimes(doc *model.Document, source common.EvidenceSource, job
 			if strings.Contains(line, "/") && !(name == "node" && nodeLTS.MatchString(line)) || strings.ContainsAny(line, "\\:`$") {
 				continue
 			}
-			common.RecordRuntime(doc, name, line, "selection", "ci-job="+jobName, ev)
+			common.RecordScopedRuntime(doc, name, line, "selection", "ci-job="+jobName, ev.InputPath, ev)
 		}
 	}
 	for _, field := range setupInputs[strings.ToLower(action)] {
@@ -63,7 +63,7 @@ func collectSetupRuntimes(doc *model.Document, source common.EvidenceSource, job
 				ev := source.At(pointer + "/uses")
 				ev.Line = uses.Line
 				ev.Method = "workflow-analysis"
-				common.RecordRuntime(doc, "rust", ref, "selection", "ci-job="+jobName, ev)
+				common.RecordScopedRuntime(doc, "rust", ref, "selection", "ci-job="+jobName, ev.InputPath, ev)
 			}
 			continue
 		}

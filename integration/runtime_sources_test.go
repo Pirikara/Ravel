@@ -182,7 +182,7 @@ jobs:
 				t.Fatal(r)
 			}
 		case "node", "erlang", "elixir":
-			if r.Policy != "ci-job=unit" || r.Evidence.Method != "workflow-analysis" || r.Evidence.Line == 0 {
+			if r.Scope != filepath.Join(root, ".github", "workflows", "build.yml") || r.Policy != "ci-job=unit" || r.Evidence.Method != "workflow-analysis" || r.Evidence.Line == 0 {
 				t.Fatal(r)
 			}
 		default:

@@ -253,7 +253,7 @@ def source_fault_evidence(path, cases, catalog_sha256):
 def evaluate(root, reader, fault_path=None):
     all_cases = corpus.load_corpus(root)
     cases = {c['descriptor']['id']: c for c in all_cases
-             if c['descriptor']['category'] == 'authored-contract'}
+             if c['descriptor']['category'] == 'authored-contract' and c['expected']['populations']}
     result = reader.json('results.json')
     metadata = result['metadata']
     corpus.need(re.fullmatch('[0-9a-f]{40}', metadata.get('ravel_commit', '')), 'invalid measured source revision')

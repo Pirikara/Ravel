@@ -16,7 +16,9 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
-CORPUS_COMMIT = 'bc4d98fc480aa24d71e4d14a65b4fc49faa3cbdb'
+import benchmark_runtimes
+
+CORPUS_COMMIT = '4b25513f46134c8cd954d66eacbcef8d9cb222b4'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -125,7 +127,8 @@ def load_corpus(root):
         home = path.parent
         expect_file = checked_file(home, case.get('expectations'))
         expected = read_json(expect_file)
-        need(expected.get('schema_version') == 1 and expected.get('populations'), 'unsupported expectations')
+        need(expected.get('schema_version') == 1 and isinstance(expected.get('populations'),list)
+             and (expected['populations'] or 'runtime_requirements' in expected), 'unsupported expectations')
         registered = {path, expect_file}
         evidence = {}
         for ref in case.get('evidence', []):
@@ -165,9 +168,11 @@ def load_corpus(root):
             raise CorpusError('unsupported target kind')
         need(not any(p.is_symlink() for p in home.rglob('*')), 'symlink in case')
         need(registered == {p for p in home.rglob('*') if p.is_file()}, 'unregistered case file')
+        if 'runtime_requirements' in expected:
+            benchmark_runtimes.validate_expected(expected['runtime_requirements'], target, evidence)
         pop_ids = set()
         for pop in expected['populations']:
-            need(pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
+            need(pop.get('id') != '@repository-runtimes' and pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
             pop_ids.add(pop['id'])
             need(pop.get('identity_fields') == ['name','version'] and pop.get('comparison') == 'distinct-coordinates', 'unsupported identity contract')
             need(pop.get('evidence') and set(pop['evidence']) <= evidence.keys(), 'unregistered population evidence')
@@ -574,7 +579,7 @@ def root_dependencies_metric(doc, pairs, pop, gold):
     return result, want == got and not unknown
 
 
-def score_document(doc, case):
+def score_document(doc, case, scan_root='/input'):
     need(isinstance(doc, dict) and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list), 'not a native Ravel document')
     need(doc.get('schemaVersion') == '0.1', 'unsupported native Ravel schema version')
     results = []
@@ -679,6 +684,8 @@ def score_document(doc, case):
             'status': 'passed' if passed else 'mismatch', 'closed_world': pop['closed_world'],
             'metrics': metrics, 'unreviewed_extra': sorted_values(extra) if not pop['closed_world'] else [],
             'unclassified_components': unclassified, 'coverage': pop['coverage']})
+    if 'runtime_requirements' in case['expected']:
+        results.append(benchmark_runtimes.score(doc, case, scan_root))
     return results
 
 
@@ -832,9 +839,16 @@ def write_reports(output, metadata, rows, setup_error=None):
              '- Ravel source: `'+cell(metadata.get('ravel_commit', 'unknown'))+'`',
              '- 実行するのはRavelのみ。対象のプログラム・oracleコマンド・corpus内のコードは実行しません。',
              '- 走査上限: 2 CPU・RAM/swap合計1GiB。これはピークメモリの実測値ではありません。',
-             '- 判定は各populationの名前・版、指定されたedge／取得元／source record／空集合・否定系のassertionに限定します。',
+             '- 判定は各populationの名前・版、指定されたedge／取得元／source record／空集合・否定系と、明記されたリポジトリのランタイム宣言を採点します。',
              '- 実イメージの既知母集団と自作fixtureを区別し、総合精度には換算しません。', '',
              '状態: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
+    runtime_scores = [p['metrics']['runtime_requirements'] for r in rows for p in r.get('populations', [])
+                      if 'runtime_requirements' in p.get('metrics', {})]
+    if runtime_scores:
+        matched = sum(m['matched'] for m in runtime_scores)
+        expected = sum(m['expected'] for m in runtime_scores)
+        exact = sum(not (m['missing'] or m['extra'] or m['unclassified_records']) for m in runtime_scores)
+        lines.append(f'ランタイム宣言は {exact}/{len(runtime_scores)} ケースで完全一致、正解レコードは {matched}/{expected} 件一致。')
     if setup_error:
         lines += ['セットアップ失敗: '+cell(setup_error), '']
     lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',
@@ -882,7 +896,7 @@ def main():
     parser.add_argument('--ravel-image', required=True)
     parser.add_argument('--ravel-commit', required=True)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--suite', choices=['all', 'contracts', 'images'], default='all')
+    parser.add_argument('--suite', choices=['all', 'contracts', 'images', 'runtimes'], default='all')
     parser.add_argument('--case', dest='case_id', default='')
     parser.add_argument('--timeout-seconds', type=int, default=300)
     parser.add_argument('--image-policy', choices=['pull','cached'], default='pull',
@@ -909,8 +923,12 @@ def main():
                             timeout=30).returncode == 0, 'corpus has modified tracked files')
         metadata['catalog_sha256'] = digest(corpus/'catalog.json')
         cases = load_corpus(corpus)
-        selected = [c for c in cases if (not args.case_id or c['descriptor']['id'] == args.case_id)
-                    and (args.suite == 'all' or (c['descriptor']['category'] == 'observed-image') == (args.suite == 'images'))]
+        selected = [c for c in cases if not args.case_id or c['descriptor']['id'] == args.case_id]
+        if args.suite == 'runtimes':
+            selected = [c for c in selected if 'runtime_requirements' in c['expected']]
+        elif args.suite in {'contracts', 'images'}:
+            category = 'observed-image' if args.suite == 'images' else 'authored-contract'
+            selected = [c for c in selected if c['descriptor']['category'] == category]
         need(selected, 'no cases selected')
         inspect = subprocess.check_output(['docker','image','inspect',args.ravel_image], text=True, timeout=30)
         metadata['ravel_image_id'] = json.loads(inspect)[0]['Id']
