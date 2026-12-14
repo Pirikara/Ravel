@@ -98,10 +98,12 @@ func TestMavenVersionlessDeclaration(t *testing.T) {
 	}
 }
 
+const javaCompilerPlugin = `<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><jdkToolchain><version>21</version></jdkToolchain></configuration></plugin></plugins></build>`
+
 func TestMavenResolverOptInAndSelection(t *testing.T) {
 	project := t.TempDir()
 	pom := filepath.Join(project, "pom.xml")
-	pomData := []byte(`<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version><dependencyManagement><dependencies><dependency><groupId>managed</groupId><artifactId>not-selected</artifactId><version>9</version></dependency></dependencies></dependencyManagement><dependencies><dependency><groupId>declared</groupId><artifactId>dep</artifactId><version>1</version><scope>test</scope><optional>true</optional></dependency><dependency><groupId>dynamic</groupId><artifactId>dep</artifactId><version>${v}</version></dependency></dependencies></project>`)
+	pomData := []byte(`<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version><dependencyManagement><dependencies><dependency><groupId>managed</groupId><artifactId>not-selected</artifactId><version>9</version></dependency></dependencies></dependencyManagement><dependencies><dependency><groupId>declared</groupId><artifactId>dep</artifactId><version>1</version><scope>test</scope><optional>true</optional></dependency><dependency><groupId>dynamic</groupId><artifactId>dep</artifactId><version>${v}</version></dependency></dependencies>` + javaCompilerPlugin + `</project>`)
 	if err := os.WriteFile(pom, pomData, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +170,9 @@ func TestMavenResolverOptInAndSelection(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
+	if len(doc.Runtimes) != 1 || doc.Runtimes[0].Requirement != "21" || doc.Runtimes[0].Evidence.InputPath != pom {
+		t.Fatalf("resolved POM toolchain: %+v", doc.Runtimes)
+	}
 	if doc.Source != pom || doc.Coverage.Manager != "maven" || doc.Coverage.Packages != 1 || doc.Coverage.Edges != 1 || doc.Coverage.GraphState != "complete_for_scope" {
 		t.Fatalf("unexpected resolved document: %#v", doc)
 	}
@@ -194,7 +199,8 @@ func TestMavenResolverOptInAndSelection(t *testing.T) {
 		t.Fatalf("static scan failed, code=%d output=%s", code, output)
 	}
 	data, _ = os.ReadFile(result)
-	if err := json.Unmarshal(data, &doc); err != nil || doc.Components[0].Name != "static:dep" {
+	doc = model.Document{}
+	if err := json.Unmarshal(data, &doc); err != nil || doc.Components[0].Name != "static:dep" || len(doc.Runtimes) != 1 || doc.Runtimes[0].Requirement != "21" {
 		t.Fatalf("static tree not preferred: %v %#v", err, doc.Components)
 	}
 	if output, code := mavenScan(t, project, "--resolve", "--allow-exec", "--network", "allow", "--format", "ravel-json", "--output", result); code != 0 {
@@ -261,7 +267,7 @@ func TestMavenResolverReactorGraph(t *testing.T) {
 	}
 	write(filepath.Join(project, "pom.xml"), `<project><modelVersion>4.0.0</modelVersion><groupId>org.demo</groupId><artifactId>parent</artifactId><version>1.0.0</version><packaging>pom</packaging><modules><module>api</module><module>web</module></modules></project>`)
 	childHead := `<project><modelVersion>4.0.0</modelVersion><parent><groupId>org.demo</groupId><artifactId>parent</artifactId><version>1.0.0</version></parent>`
-	write(filepath.Join(project, "api", "pom.xml"), childHead+`<artifactId>api</artifactId><dependencies><dependency><groupId>org.libs</groupId><artifactId>alpha</artifactId><version>1</version></dependency></dependencies></project>`)
+	write(filepath.Join(project, "api", "pom.xml"), childHead+javaCompilerPlugin+`<artifactId>api</artifactId><dependencies><dependency><groupId>org.libs</groupId><artifactId>alpha</artifactId><version>1</version></dependency></dependencies></project>`)
 	write(filepath.Join(project, "web", "pom.xml"), childHead+`<artifactId>web</artifactId><dependencies><dependency><groupId>org.demo</groupId><artifactId>api</artifactId><version>1.0.0</version></dependency><dependency><groupId>org.libs</groupId><artifactId>alpha</artifactId><version>1</version></dependency><dependency><groupId>org.libs</groupId><artifactId>beta</artifactId><version>2</version></dependency></dependencies></project>`)
 	treesDir := t.TempDir()
 	write(filepath.Join(treesDir, "parent.json"), `{"groupId":"org.demo","artifactId":"parent","version":"1.0.0","type":"pom"}`)
@@ -309,6 +315,9 @@ done
 	var doc model.Document
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
+	}
+	if len(doc.Runtimes) != 1 || doc.Runtimes[0].Scope != filepath.Join(project, "api") || doc.Runtimes[0].Requirement != "21" {
+		t.Fatalf("reactor module toolchain: %+v", doc.Runtimes)
 	}
 	if doc.Coverage.Packages != 5 || doc.Coverage.Edges != 6 || doc.Coverage.GraphState != "complete_for_scope" || len(doc.Origins) != 2 || len(doc.Sources) != 2 {
 		t.Fatalf("reactor coverage incorrect: %#v", doc)

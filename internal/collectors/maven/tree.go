@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -28,7 +29,26 @@ func CollectTree(file, project string) (model.Document, error) {
 	if err != nil {
 		return model.Document{}, err
 	}
-	return collectTree(file, project, data, root, nil)
+	doc, err := collectTree(file, project, data, root, nil)
+	if err != nil {
+		return model.Document{}, err
+	}
+	// A saved tree records the resolver output. A sibling POM can still
+	// independently document the project's requested Java toolchain.
+	pom := filepath.Join(filepath.Dir(file), "pom.xml")
+	info, err := os.Lstat(pom)
+	if os.IsNotExist(err) {
+		return doc, nil
+	}
+	if err == nil && info.Mode().IsRegular() {
+		manifest, contents, readErr := readPOM(pom)
+		if readErr == nil {
+			recordPluginRuntimes(&doc, manifest.Plugins, manifest.localProperties(), common.NewEvidenceSource(pom, "maven-pom", contents))
+			return doc, nil
+		}
+	}
+	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "runtime_declaration_invalid", Scope: pom})
+	return doc, nil
 }
 
 func readTree(file string) ([]byte, node, error) {

@@ -22,7 +22,7 @@ func CollectResolved(pom, project string, networkAllow bool) (model.Document, er
 	if filepath.Base(pom) != "pom.xml" {
 		return model.Document{}, errors.New("Maven resolver requires pom.xml")
 	}
-	manifest, _, err := readPOM(pom)
+	manifest, data, err := readPOM(pom)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -79,6 +79,7 @@ func CollectResolved(pom, project string, networkAllow bool) (model.Document, er
 		return model.Document{}, err
 	}
 	doc.Source = pom
+	recordPluginRuntimes(&doc, manifest.Plugins, manifest.localProperties(), common.NewEvidenceSource(pom, "maven-pom", data))
 	if doc.Root != nil {
 		doc.Root.Evidence.InputPath = "mvn dependency:tree"
 	}

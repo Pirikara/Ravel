@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,14 @@ const maxSourceBytes = 2 << 20
 
 var swiftToolsVersion = regexp.MustCompile(`^//\s*swift-tools-version:\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)\s*$`)
 
+var toolRuntimes = map[string]string{
+	"node": "node", "nodejs": "node", "go": "go", "golang": "go", "python": "python", "ruby": "ruby",
+	"rust": "rust", "java": "java", "deno": "deno", "bun": "bun", "dotnet": "dotnet-sdk", "flutter": "flutter",
+	"dart": "dart", "elixir": "elixir", "erlang": "erlang", "php": "php", "julia": "julia", "crystal": "crystal",
+	"scala": "scala", "kotlin": "kotlin", "lua": "lua", "perl": "perl", "R": "r", "r": "r", "ghc": "haskell",
+	"swift": "swift", "zig": "zig", "ocaml": "ocaml", "gleam": "gleam", "elm": "elm", "clojure": "clojure", "graalvm": "graalvm", "groovy": "groovy", "jruby": "jruby", "raku": "raku", "nim": "nim", "racket": "racket", "terraform": "terraform", "opentofu": "opentofu",
+}
+
 type Result struct {
 	Requirements []model.RuntimeRequirement
 	Sources      []string
@@ -34,40 +43,49 @@ type Result struct {
 // root. It never invokes a runtime or treats a declaration as an installed one.
 func CollectDirectory(directory string) Result {
 	result := Result{}
-	rustLegacy := false
-	for _, name := range []string{
-		".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions",
-		"package.json", "pyproject.toml", "go.mod", "go.work", "Cargo.toml",
-		"rust-toolchain", "rust-toolchain.toml", "global.json", "Package.swift", "pubspec.yaml",
-	} {
+	files, err := projectFiles(directory)
+	if err != nil {
+		result.Issues = append(result.Issues, model.Issue{Code: "runtime_declaration_invalid", Scope: directory})
+	}
+	rustLegacy := slices.Contains(files, "rust-toolchain")
+	for _, name := range files {
 		if name == "rust-toolchain.toml" && rustLegacy {
-			continue // rustup gives rust-toolchain precedence when both exist.
-		}
-		file := filepath.Join(directory, name)
-		data, exists, err := readSource(file)
-		if !exists {
 			continue
 		}
-		if name == "rust-toolchain" {
-			rustLegacy = true
-		}
-		if err != nil {
-			result.Sources = append(result.Sources, file)
-			result.Issues = append(result.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: name, Scope: file})
-			continue
-		}
-		declarations, err := parse(name, file, directory, data)
-		if err != nil {
-			result.Sources = append(result.Sources, file)
-			result.Issues = append(result.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: name, Scope: file})
-			continue
-		}
-		if len(declarations) > 0 {
-			result.Sources = append(result.Sources, file)
-		}
-		result.Requirements = append(result.Requirements, declarations...)
+		result.collectFile(directory, name)
 	}
 	return result
+}
+
+// CollectFile scans a recognized runtime configuration without including its siblings.
+func CollectFile(scope, file string) Result {
+	var result Result
+	name, err := filepath.Rel(scope, file)
+	if err == nil {
+		result.collectFile(scope, filepath.ToSlash(name))
+	}
+	return result
+}
+
+func (result *Result) collectFile(directory, name string) {
+	file := filepath.Join(directory, name)
+	data, exists, err := readSource(file)
+	if !exists {
+		return
+	}
+	var declarations []model.RuntimeRequirement
+	if err == nil {
+		declarations, err = parse(name, file, directory, data)
+	}
+	if err != nil {
+		result.Sources = append(result.Sources, file)
+		result.Issues = append(result.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: name, Scope: file})
+		return
+	}
+	if len(declarations) > 0 {
+		result.Sources = append(result.Sources, file)
+		result.Requirements = append(result.Requirements, declarations...)
+	}
 }
 
 func readSource(path string) ([]byte, bool, error) {
@@ -95,7 +113,19 @@ func readSource(path string) ([]byte, bool, error) {
 
 func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, error) {
 	var out []model.RuntimeRequirement
+	kind := fileKind(name)
+	profile := miseProfile(name)
+	if kind == "python-script" {
+		scope = file
+	}
+	var source common.EvidenceSource
 	add := func(runtime, requirement, relation, pointer, policy string) error {
+		if profile != "" {
+			if policy != "" {
+				policy += " "
+			}
+			policy += "config=" + profile
+		}
 		requirement = strings.TrimSpace(requirement)
 		if requirement == "" || requirement == "*" || requirement == "system" {
 			return nil
@@ -103,7 +133,10 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 		if len(requirement) > 128 || strings.ContainsAny(requirement, "\x00\r\n\t") || len(policy) > 128 || strings.ContainsAny(policy, "\x00\r\n\t") {
 			return errors.New("invalid runtime version requirement")
 		}
-		evidence := common.Evidence(file, "repository-runtime", pointer, data)
+		if len(out) == 0 {
+			source = common.NewEvidenceSource(file, "repository-runtime", data)
+		}
+		evidence := source.At(pointer)
 		evidence.Method = "repository-declaration"
 		if line, err := strconv.Atoi(strings.TrimPrefix(pointer, "line:")); strings.HasPrefix(pointer, "line:") && err == nil {
 			evidence.Line = line
@@ -111,9 +144,21 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 		out = append(out, model.RuntimeRequirement{Name: runtime, Requirement: requirement, Relation: relation, Scope: scope, Policy: policy, Evidence: evidence})
 		return nil
 	}
-	switch name {
-	case ".nvmrc", ".node-version", ".python-version", ".ruby-version":
-		runtime := map[string]string{".nvmrc": "node", ".node-version": "node", ".python-version": "python", ".ruby-version": "ruby"}[name]
+	switch kind {
+	case "hermit":
+		if match := hermitPin.FindStringSubmatch(filepath.Base(file)); match != nil {
+			name := match[1]
+			if name == "python3" {
+				name = "python"
+			}
+			if runtime := toolRuntimes[name]; runtime != "" {
+				if err := add(runtime, match[2], "selection", "filename", "hermit"); err != nil {
+					return nil, err
+				}
+			}
+		}
+	case "version-file":
+		runtime := singleVersion[name]
 		lines := versionLines(data)
 		if len(lines) == 0 {
 			return nil, errors.New("empty version file")
@@ -122,6 +167,9 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 			lines = lines[:1]
 		}
 		for _, line := range lines {
+			if !staticSelector(line.value) {
+				continue
+			}
 			if err := add(runtime, line.value, "selection", fmt.Sprintf("line:%d", line.number), ""); err != nil {
 				return nil, err
 			}
@@ -132,17 +180,12 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 			if len(fields) < 2 {
 				continue
 			}
-			runtime := map[string]string{
-				"nodejs": "node", "python": "python", "ruby": "ruby", "golang": "go", "rust": "rust",
-				"java": "java", "deno": "deno", "bun": "bun", "dotnet": "dotnet-sdk", "flutter": "flutter", "dart": "dart",
-				"elixir": "elixir", "erlang": "erlang", "php": "php", "julia": "julia", "crystal": "crystal",
-				"scala": "scala", "kotlin": "kotlin", "lua": "lua", "perl": "perl", "R": "r", "ghc": "haskell",
-			}[fields[0]]
+			runtime := toolRuntimes[fields[0]]
 			if runtime == "" {
 				continue
 			}
 			for _, value := range fields[1:] {
-				if value == "system" || strings.HasPrefix(value, "path:") {
+				if !staticSelector(value) {
 					continue
 				}
 				if err := add(runtime, value, "selection", fmt.Sprintf("line:%d", line.number), ""); err != nil {
@@ -150,17 +193,9 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 				}
 			}
 		}
-	case "package.json":
-		var manifest struct {
-			Engines map[string]string `json:"engines"`
-		}
-		if err := json.Unmarshal(data, &manifest); err != nil {
+	case "mise.toml", ".mise.toml":
+		if err := parseMiseTools(data, add); err != nil {
 			return nil, err
-		}
-		if value := manifest.Engines["node"]; value != "" {
-			if err := add("node", value, "compatibility", "/engines/node", ""); err != nil {
-				return nil, err
-			}
 		}
 	case "pyproject.toml":
 		var manifest struct {
@@ -302,6 +337,10 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 			return nil, err
 		}
 		if err := add("flutter", manifest.Environment.Flutter, "compatibility", "environment.flutter", ""); err != nil {
+			return nil, err
+		}
+	default:
+		if err := parseProjectConfig(kind, data, add); err != nil {
 			return nil, err
 		}
 	}

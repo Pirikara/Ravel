@@ -14,7 +14,7 @@ These pages follow `main`. To read the documentation for an installed release, r
 
 | Your input | Guide |
 | --- | --- |
-| A local project, lockfile, monorepo, or remote Git revision | [Scan repositories and project files](guides/repositories.md) |
+| A local project, lockfile, monorepo, or remote Git revision | [Scan repositories and project files](guides/repositories.md) and [read runtime declarations from mise and other version files](guides/repositories.md#repository-runtime-versions) |
 | A container image, package archive, or installed root filesystem | [Scan images, archives, and installed systems](guides/images.md) |
 | Rendered Kubernetes manifests before deployment | [Scan the images declared by workloads](guides/kubernetes.md) |
 | An AWS account with ECS, EKS, Lambda, or EC2 workloads | [Inventory AWS workloads](guides/aws.md) |

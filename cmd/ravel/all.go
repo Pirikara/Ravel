@@ -70,6 +70,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		fmt.Fprintln(os.Stderr, "ravel: output and report must be distinct files")
 		return 2
 	}
+	path = filepath.Clean(path)
 	var inputs []model.Document
 	var skipped []model.Issue
 	var observed []string
@@ -450,7 +451,9 @@ func scanDirectories(root string, includeTestVendor bool) ([]string, error) {
 			dirs[filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))] = true
 		}
 		_, _, _, wordpressCandidate := wordpress.InstalledPath(filepath.ToSlash(path))
-		if recursiveCandidate(name) || isWorkflowPath(path) || wordpressCandidate {
+		if directory, ok := runtimeversion.ProjectDirectory(root, path); ok {
+			dirs[directory] = true
+		} else if recursiveCandidate(name) || isWorkflowPath(path) || wordpressCandidate {
 			dirs[filepath.Dir(path)] = true
 		}
 		return nil
@@ -711,7 +714,7 @@ func recursiveCandidate(name string) bool {
 		return true
 	}
 	switch name {
-	case "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "uv.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "rust-toolchain", "rust-toolchain.toml", "global.json":
+	case "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "uv.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", "global.json":
 		return true
 	}
 	return isPylockName(name) || isJuliaManifestName(name) || isCondaLockName(name) || strings.HasSuffix(name, ".gemspec") || strings.HasSuffix(name, ".sbt.lock") || strings.HasSuffix(name, ".project.freeze") || strings.HasSuffix(name, ".yaml.lock") || isRequirementsName(name)

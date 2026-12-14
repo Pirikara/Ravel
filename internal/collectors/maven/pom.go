@@ -25,7 +25,8 @@ type pomDependency struct {
 }
 
 type pomDocument struct {
-	SCM struct {
+	Plugins []runtimePlugin `xml:"build>plugins>plugin"`
+	SCM     struct {
 		URL                 string `xml:"url"`
 		Connection          string `xml:"connection"`
 		DeveloperConnection string `xml:"developerConnection"`
@@ -77,6 +78,28 @@ func (p *pomProperties) UnmarshalXML(decoder *xml.Decoder, start xml.StartElemen
 	}
 }
 
+func (pom pomDocument) localProperties() pomProperties {
+	properties := pom.Properties
+	if properties == nil {
+		properties = pomProperties{}
+	}
+	if version := strings.TrimSpace(pom.Version); version != "" {
+		properties["project.version"] = version
+		properties["pom.version"] = version
+	} else if version := strings.TrimSpace(pom.Parent.Version); version != "" {
+		properties["project.version"] = version
+		properties["pom.version"] = version
+	}
+	if group := strings.TrimSpace(pom.GroupID); group != "" {
+		properties["project.groupId"] = group
+		properties["pom.groupId"] = group
+	} else if group := strings.TrimSpace(pom.Parent.GroupID); group != "" {
+		properties["project.groupId"] = group
+		properties["pom.groupId"] = group
+	}
+	return properties
+}
+
 // collectSinglePOM records directly declared coordinates and unresolved version
 // requirements without treating a range or a property as a selected version. Maven's
 // selected transitive graph requires the opt-in resolver and is not inferred.
@@ -108,24 +131,8 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 	if len(pom.Profiles) > 0 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "maven_profiles_unresolved"})
 	}
-	properties := pom.Properties
-	if properties == nil {
-		properties = pomProperties{}
-	}
-	if version := strings.TrimSpace(pom.Version); version != "" {
-		properties["project.version"] = version
-		properties["pom.version"] = version
-	} else if version := strings.TrimSpace(pom.Parent.Version); version != "" {
-		properties["project.version"] = version
-		properties["pom.version"] = version
-	}
-	if group := strings.TrimSpace(pom.GroupID); group != "" {
-		properties["project.groupId"] = group
-		properties["pom.groupId"] = group
-	} else if group := strings.TrimSpace(pom.Parent.GroupID); group != "" {
-		properties["project.groupId"] = group
-		properties["pom.groupId"] = group
-	}
+	properties := pom.localProperties()
+	recordPluginRuntimes(&doc, pom.Plugins, properties, pomEvidence)
 	managed, managementIssues := localPOMManagement(pom.Management, properties)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, managementIssues...)
 	coordinateCounts := map[string]int{}

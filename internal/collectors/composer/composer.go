@@ -17,9 +17,12 @@ import (
 )
 
 type lockfile struct {
-	Packages    []lockedPackage `json:"packages"`
-	PackagesDev []lockedPackage `json:"packages-dev"`
-	ContentHash string          `json:"content-hash"`
+	Platform          json.RawMessage `json:"platform"`
+	PlatformDev       json.RawMessage `json:"platform-dev"`
+	PlatformOverrides json.RawMessage `json:"platform-overrides"`
+	Packages          []lockedPackage `json:"packages"`
+	PackagesDev       []lockedPackage `json:"packages-dev"`
+	ContentHash       string          `json:"content-hash"`
 }
 
 type lockedPackage struct {
@@ -58,6 +61,20 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("composer.lock has no package arrays")
 	}
 	doc := common.NewDocument(file, project, "composer", data)
+	for _, group := range []struct {
+		raw                   json.RawMessage
+		key, relation, policy string
+	}{
+		{lock.Platform, "platform", "compatibility", ""}, {lock.PlatformDev, "platform-dev", "compatibility", "group=dev"},
+		{lock.PlatformOverrides, "platform-overrides", "selection", "simulated-platform"},
+	} {
+		var platform map[string]any
+		if len(group.raw) > 0 && json.Unmarshal(group.raw, &platform) == nil {
+			if version, ok := platform["php"].(string); ok {
+				common.RecordRuntime(&doc, "php", version, group.relation, group.policy, common.Evidence(file, "composer-lock", "/"+group.key+"/php", data))
+			}
+		}
+	}
 	nodes := []node{}
 	byName := map[string][]node{}
 	for group, packages := range [][]lockedPackage{lock.Packages, lock.PackagesDev} {

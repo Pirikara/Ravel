@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"golang.org/x/mod/semver"
 	"gopkg.in/yaml.v3"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -118,6 +121,13 @@ type occurrence struct {
 var packageName = regexp.MustCompile(`^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+$`)
 var packageVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+\-]*$`)
 
+func runtimeKey(key string) (string, string, bool) {
+	name, version, ok := strings.Cut(key, "@runtime:")
+	core, _, _ := strings.Cut(version, "-")
+	core, _, _ = strings.Cut(core, "+")
+	return name, version, ok && common.IsJSRuntime(name) && strings.Count(core, ".") == 2 && semver.IsValid("v"+version)
+}
+
 func sameImporterSpecifiers(locked map[string]imported, declared map[string]string) bool {
 	if len(locked) != len(declared) {
 		return false
@@ -161,6 +171,7 @@ func Collect(file, project string) (model.Document, error) {
 	doc := common.NewDocument(file, project, "pnpm", data)
 	lockEvidence := common.NewEvidenceSource(file, "pnpm-lock", data)
 	var manifest struct {
+		DevEngines           struct{ Runtime json.RawMessage }
 		Name                 string            `json:"name"`
 		Version              string            `json:"version"`
 		Dependencies         map[string]string `json:"dependencies"`
@@ -176,6 +187,22 @@ func Collect(file, project string) (model.Document, error) {
 		} else {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_freshness_unverified"})
 		}
+		// pnpm materializes devEngines.runtime in the importer as a dev dependency.
+		if manifestLoaded {
+			requests, _, err := common.JSRuntimeRequests(manifest.DevEngines.Runtime)
+			if err == nil {
+				for _, request := range requests {
+					if common.IsJSRuntime(request.Name) && request.OnFail == "download" && common.StaticJSVersion(request.Version) {
+						if manifest.DevDependencies == nil {
+							manifest.DevDependencies = map[string]string{}
+						}
+						if _, exists := manifest.DevDependencies[request.Name]; !exists {
+							manifest.DevDependencies[request.Name] = "runtime:" + request.Version
+						}
+					}
+				}
+			}
+		}
 		if manifestLoaded && manifest.Name != "" {
 			manifestEvidence := common.NewEvidenceSource(manifestPath, "pnpm-manifest", manifestData)
 			doc.Root = &model.ProjectIdentity{Name: manifest.Name, Version: manifest.Version,
@@ -188,6 +215,7 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	for documentIndex, lock := range documents {
 		byKey := map[string]occurrence{}
+		runtimeRecords := map[string]bool{}
 		if strings.HasPrefix(lock.LockfileVersion, "6.") {
 			// pnpm 8 stores dependency edges on each package and may use top-level
 			// dependency groups instead of an importers map for a single project.
@@ -215,6 +243,10 @@ func Collect(file, project string) (model.Document, error) {
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "snapshot without package metadata"})
 					continue
 				}
+				if _, _, ok := runtimeKey(key); ok {
+					runtimeRecords[key] = false
+					continue
+				}
 				occ := addPackage(&doc, file, lockEvidence, documentIndex, "snapshots", key, base, pkg, snap)
 				byKey[key] = occ
 			}
@@ -227,7 +259,11 @@ func Collect(file, project string) (model.Document, error) {
 					}
 				}
 				if !found {
-					byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
+					if _, _, ok := runtimeKey(key); ok {
+						runtimeRecords[key] = false
+					} else {
+						byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
+					}
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unreachable_graph", Name: "package without snapshot"})
 				}
 			}
@@ -254,6 +290,9 @@ func Collect(file, project string) (model.Document, error) {
 				return occ
 			}
 			key := name + "@" + version
+			if _, ok := runtimeRecords[key]; ok {
+				return occurrence{}
+			}
 			if strings.HasPrefix(version, "npm:") {
 				key = strings.TrimPrefix(version, "npm:")
 			}
@@ -285,7 +324,8 @@ func Collect(file, project string) (model.Document, error) {
 				}
 			}
 		}
-		for path, importer := range lock.Importers {
+		for _, path := range slices.Sorted(maps.Keys(lock.Importers)) {
+			importer := lock.Importers[path]
 			condition := ""
 			if path != "." {
 				condition = "workspace=" + path
@@ -294,22 +334,34 @@ func Collect(file, project string) (model.Document, error) {
 				condition = join(condition, "boot")
 			}
 			for _, group := range []struct {
+				field     string
 				deps      map[string]imported
 				condition string
-			}{{importer.Dependencies, ""}, {importer.DevDependencies, "group=dev"}, {importer.ConfigDependencies, ""}, {importer.PackageManagerDependencies, ""}} {
-				for name, item := range group.deps {
+			}{{"dependencies", importer.Dependencies, ""}, {"devDependencies", importer.DevDependencies, "group=dev"}, {"configDependencies", importer.ConfigDependencies, ""}, {"packageManagerDependencies", importer.PackageManagerDependencies, ""}, {"optionalDependencies", importer.OptionalDependencies, "optional"}} {
+				for _, name := range slices.Sorted(maps.Keys(group.deps)) {
+					item := group.deps[name]
+					key := name + "@" + item.Version
+					if _, ok := runtimeRecords[key]; ok {
+						_, version, _ := runtimeKey(key)
+						pointer := fmt.Sprintf("/documents/%d/importers/%s/%s/%s/version", documentIndex, strings.NewReplacer("~", "~0", "/", "~1").Replace(path), group.field, name)
+						common.RecordRuntime(&doc, name, version, "resolved", join(condition, group.condition), lockEvidence.At(pointer))
+						runtimeRecords[key] = true
+						continue
+					}
 					if to := resolve(name, item.Version); to.ref != "" {
 						appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition, group.condition))
 					}
 				}
 			}
-			for name, item := range importer.OptionalDependencies {
-				if to := resolve(name, item.Version); to.ref != "" {
-					appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition, "optional"))
-				}
-			}
 			if condition != "" {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: path})
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(runtimeRecords)) {
+			if !runtimeRecords[key] {
+				name, version, _ := runtimeKey(key)
+				pointer := fmt.Sprintf("/documents/%d/packages/%s", documentIndex, key)
+				common.RecordRuntime(&doc, name, version, "resolved", "package-record", lockEvidence.At(pointer))
 			}
 		}
 	}
@@ -474,8 +526,9 @@ func collectLocalIdentity(doc *model.Document, lockfile, directory string, compo
 		return false
 	}
 	var manifest struct {
-		Name    string `json:"name"`
-		Version string `json:"version"`
+		DevEngines struct{ Runtime json.RawMessage }
+		Name       string `json:"name"`
+		Version    string `json:"version"`
 	}
 	if json.Unmarshal(data, &manifest) != nil || manifest.Name != component.Name || manifest.Version == "" {
 		return false

@@ -78,6 +78,13 @@ func CollectPDM(file, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "pdm", data)
 	if len(lock.Metadata.Targets) > 0 {
+		ev := common.NewEvidenceSource(file, "pdm-lock", data)
+		for i, target := range lock.Metadata.Targets {
+			version, _ := target["requires_python"].(string)
+			common.RecordRuntime(&doc, "python", version, "compatibility", fmt.Sprintf("target=%d", i), ev.At(fmt.Sprintf("/metadata/targets/%d/requires_python", i)))
+		}
+	}
+	if len(lock.Metadata.Targets) > 0 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: "lock targets"})
 	}
 	byName := map[string][]pdmNode{}

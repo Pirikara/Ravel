@@ -130,6 +130,7 @@ func collectResolvedMulti(pom, project string, manifest pomDocument, staticDoc m
 	doc.Root = &model.ProjectIdentity{Name: rootTree.root.GroupID + ":" + rootTree.root.ArtifactID,
 		Version: rootTree.root.Version, Evidence: rootEvidence}
 	doc.Sources = append(doc.Sources, staticDoc.Sources...)
+	doc.Runtimes = append(doc.Runtimes, staticDoc.Runtimes...)
 	doc.Origins = append(doc.Origins, staticDoc.Origins...)
 	for _, component := range staticDoc.Components {
 		if component.Kind == "application" && strings.HasPrefix(component.ID, "maven-module:") {
