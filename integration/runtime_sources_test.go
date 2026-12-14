@@ -222,3 +222,18 @@ packages:
 		t.Fatalf("Bundler engine: %d %s %+v", code, msg, doc.Runtimes)
 	}
 }
+
+func TestFlavorAndSnapshotRuntimeEvidence(t *testing.T) {
+	root := t.TempDir()
+	runtimeTestWrite(t, root, "stack.yaml", "snapshot:\n  url: https://example.test/snapshot.yaml\n  size: 250\n")
+	runtimeTestWrite(t, root, ".fvmrc", `{"flutter":"3.19.0","flavors":{"develop":"beta"}}`)
+	doc, msg, code := runtimeTestScan(t, root)
+	if code != 0 || len(doc.Runtimes) != 2 || doc.Runtimes[0].Requirement != "3.19.0" || doc.Runtimes[1].Policy != "flavor=develop" || doc.Runtimes[1].Requirement != "beta" {
+		t.Fatalf("%d %s %+v", code, msg, doc)
+	}
+	for _, issue := range doc.Coverage.Issues {
+		if issue.Code == "runtime_declaration_invalid" {
+			t.Fatal(issue)
+		}
+	}
+}

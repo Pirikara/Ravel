@@ -148,10 +148,14 @@ func projectFiles(directory string) ([]string, error) {
 			if entry.IsDir() {
 				if name == "bin" {
 					if info, err := os.Lstat(filepath.Join(directory, "bin", "hermit")); err == nil && info.Mode().IsRegular() {
-						nestedErrors = errors.Join(nestedErrors, walk(name))
+						if err := walk(name); err != nil {
+							nestedErrors = errors.Join(nestedErrors, err)
+						}
 					}
 				} else if configDirectories[name] || relative == ".devcontainer" {
-					nestedErrors = errors.Join(nestedErrors, walk(name))
+					if err := walk(name); err != nil {
+						nestedErrors = errors.Join(nestedErrors, err)
+					}
 				}
 			} else if kind := fileKind(name); kind != "" && (kind != "python-script" || hasScriptBlock(filepath.Join(directory, name))) {
 				files = append(files, name)

@@ -39,7 +39,7 @@ Repository scans collect the following language, runtime and SDK declarations. T
 
 | Source | Evidence collected |
 |---|---|
-| Version managers | asdf `.tool-versions`; mise project, profile and fragment TOML files and identifiable `mise.lock` tool entries; proto `.prototools`; Hermit `bin/.<tool>-<version>.pkg` markers beside `bin/hermit`; Devbox packages and search-resolved lock entries; SDKMAN! `.sdkmanrc`; Volta `volta.node`; current and legacy FVM configuration. |
+| Version managers | asdf `.tool-versions`; mise project, profile and fragment TOML files and identifiable `mise.lock` tool entries; proto `.prototools`; Hermit `bin/.<tool>-<version>.pkg` markers beside `bin/hermit`; Devbox packages and search-resolved lock entries; SDKMAN! `.sdkmanrc`; Volta `volta.node`; current and legacy FVM configuration, including flavor-specific SDK selections. |
 | Single-tool selectors | Node (`.nvmrc`, `.node-version`), Python, Ruby, Bun, Deno, Go, Java/JDK, PHP, Perl, Lua, Swift, Kotlin, Scala, Crystal, Elixir, Erlang, Julia, R, Zig, Haskell, OCaml, Nim, Gleam, Terraform, OpenTofu and Xcode version files. |
 | JavaScript | Root `package.json` and npm lockfile engines, `devEngines.runtime`, pnpm Node settings in project configuration, and resolved Node, Deno and Bun `runtime:` records in pnpm v9 lockfiles. Each workspace importer retains its own dependency group and lockfile pointer. |
 | Python | `pyproject.toml`, `Pipfile`, `setup.cfg`, `runtime.txt`, PEP 723 script metadata, uv and PEP 751 lockfile constraints, Poetry lock metadata, Pipenv lock requirements and PDM lock targets. Script metadata applies to the individual script. |

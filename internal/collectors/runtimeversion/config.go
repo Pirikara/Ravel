@@ -100,14 +100,21 @@ func parseProjectConfig(kind string, data []byte, add addRuntime) error {
 	case "dotnet-runtimeconfig":
 		return parseDotnetRuntime(data, add)
 	case "stack.yaml":
-		var config struct{ Compiler, Resolver, Snapshot string }
+		var config map[string]any
 		if err := yaml.Unmarshal(data, &config); err != nil {
 			return err
 		}
-		for _, field := range []struct{ name, value string }{{"compiler", config.Compiler}, {"resolver", config.Resolver}, {"snapshot", config.Snapshot}} {
-			if version, ok := strings.CutPrefix(field.value, "ghc-"); ok && numericVersion.MatchString(version) {
-				return add("haskell", version, "selection", field.name, "stack")
+		for _, key := range []string{"compiler", "snapshot", "resolver"} {
+			value, exists := config[key]
+			if !exists {
+				continue
 			}
+			literal, _ := value.(string)
+			if version, ok := strings.CutPrefix(literal, "ghc-"); ok && numericVersion.MatchString(version) {
+				return add("haskell", version, "selection", key, "stack")
+			}
+			// A custom compiler or snapshot has no static GHC release here.
+			break
 		}
 		return nil
 	case "devbox.lock":
@@ -115,7 +122,26 @@ func parseProjectConfig(kind string, data []byte, add addRuntime) error {
 	case "devbox.json":
 		return parseDevbox(data, add)
 	case ".fvmrc":
-		return extractFields(data, "json", add, configField{"flutter", "flutter", "selection", ""}, configField{"flutter", "flutterSdkVersion", "selection", ""})
+		var config struct {
+			Flutter, FlutterSDKVersion string
+			Flavors                    map[string]string
+		}
+		if err := json.Unmarshal(data, &config); err != nil {
+			return err
+		}
+		value, pointer := config.Flutter, "/flutter"
+		if value == "" {
+			value, pointer = config.FlutterSDKVersion, "/flutterSdkVersion"
+		}
+		if err := add.literal("flutter", value, "selection", pointer, ""); err != nil {
+			return err
+		}
+		for _, flavor := range slices.Sorted(maps.Keys(config.Flavors)) {
+			token := strings.NewReplacer("~", "~0", "/", "~1").Replace(flavor)
+			if err := add.literal("flutter", config.Flavors[flavor], "selection", "/flavors/"+token, "flavor="+flavor); err != nil {
+				return err
+			}
+		}
 	case "Pipfile":
 		return extractFields(data, "toml", add, configField{"python", "requires.python_version", "selection", ""}, configField{"python", "requires.python_full_version", "selection", ""})
 	case "composer.json":
