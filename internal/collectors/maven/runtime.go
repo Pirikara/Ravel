@@ -56,7 +56,8 @@ func recordPluginRuntimes(doc *model.Document, plugins []runtimePlugin, properti
 				if skip == "" {
 					skip = p.Configuration.Skip
 				}
-				if skip != "" && skip != "false" {
+				skip, ok := expandPOMValue(strings.TrimSpace(skip), properties)
+				if !ok || skip != "" && !strings.EqualFold(skip, "false") {
 					continue
 				}
 				v := execution.Configuration.EnforcerJava

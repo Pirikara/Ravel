@@ -98,6 +98,9 @@ func fileKind(relative string) string {
 // ProjectDirectory maps a discovered file to its owning project without moving
 // above the requested scan root or treating unrelated config.toml files as mise.
 func ProjectDirectory(root, file string) (string, bool) {
+	if root != "" {
+		root = filepath.Clean(root)
+	}
 	dir := filepath.Dir(file)
 	name := filepath.Base(file)
 	if strings.HasSuffix(name, ".py") {

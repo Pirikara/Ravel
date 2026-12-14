@@ -70,6 +70,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		fmt.Fprintln(os.Stderr, "ravel: output and report must be distinct files")
 		return 2
 	}
+	path = filepath.Clean(path)
 	var inputs []model.Document
 	var skipped []model.Issue
 	var observed []string

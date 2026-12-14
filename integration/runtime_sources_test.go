@@ -149,7 +149,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: ['20.18.0', '22.4.1']
+        node: ['20.18.0', '22.4.1', 'lts/*']
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -157,6 +157,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ inputs.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: |
+            ${{
+              inputs.node || '22'
+            }}
       - uses: unrelated/setup-node@v4
         with:
           node-version: '1'
@@ -166,7 +172,7 @@ jobs:
           elixir-version: '1.17'
 `)
 	doc, msg, code := runtimeTestScan(t, root, "--all", "--recursive")
-	if code != 0 || len(doc.Runtimes) != 5 {
+	if code != 0 || len(doc.Runtimes) != 6 || !slices.ContainsFunc(doc.Runtimes, func(r model.RuntimeRequirement) bool { return r.Requirement == "lts/*" }) {
 		t.Fatalf("code=%d %s %+v", code, msg, doc.Runtimes)
 	}
 	for _, r := range doc.Runtimes {
@@ -188,10 +194,10 @@ jobs:
 func TestMavenJDKRequirements(t *testing.T) {
 	root := t.TempDir()
 	pom := `<project><modelVersion>4.0.0</modelVersion><groupId>example</groupId><artifactId>app</artifactId><version>1</version>
-<properties><build.jdk>21</build.jdk><maven.compiler.release>8</maven.compiler.release></properties>
+<properties><checks.skip>false</checks.skip><build.jdk>21</build.jdk><maven.compiler.release>8</maven.compiler.release></properties>
 <build><plugins>
 <plugin><artifactId>maven-compiler-plugin</artifactId><configuration><jdkToolchain><version>${build.jdk}</version></jdkToolchain></configuration></plugin>
-<plugin><artifactId>maven-enforcer-plugin</artifactId><executions><execution><goals><goal>enforce</goal></goals><configuration><rules><requireJavaVersion><version>[17,)</version></requireJavaVersion></rules></configuration></execution></executions></plugin>
+<plugin><artifactId>maven-enforcer-plugin</artifactId><executions><execution><goals><goal>enforce</goal></goals><configuration><skip>${checks.skip}</skip><rules><requireJavaVersion><version>[17,)</version></requireJavaVersion></rules></configuration></execution></executions></plugin>
 </plugins><pluginManagement><plugins><plugin><artifactId>maven-compiler-plugin</artifactId><configuration><jdkToolchain><version>99</version></jdkToolchain></configuration></plugin></plugins></pluginManagement></build></project>`
 	runtimeTestWrite(t, root, "pom.xml", pom)
 	doc, msg, code := runtimeTestScan(t, filepath.Join(root, "pom.xml"))
@@ -235,5 +241,30 @@ func TestFlavorAndSnapshotRuntimeEvidence(t *testing.T) {
 		if issue.Code == "runtime_declaration_invalid" {
 			t.Fatal(issue)
 		}
+	}
+}
+
+func TestProjectRuntimeConfigSyntax(t *testing.T) {
+	root := t.TempDir()
+	runtimeTestWrite(t, root, ".npmrc", "use-node-version=\"22.4.1\"\nnode-version='20'\n")
+	runtimeTestWrite(t, root, "setup.cfg", "[options]\npython_requires =\n    >=3.9,\n    <4\nother = true\n")
+	runtimeTestWrite(t, root, "Gemfile", `ruby('3.1.4', engine_version: "9.4.5.0", engine: 'jruby')`)
+	doc, msg, code := runtimeTestScan(t, root, "--all")
+	got := map[string]bool{}
+	for _, r := range doc.Runtimes {
+		got[r.Name+" "+r.Requirement] = true
+	}
+	if code != 0 || len(doc.Runtimes) != 5 || !got["python >=3.9, <4"] || !got["node 22.4.1"] || !got["node 20"] || !got["ruby 3.1.4"] || !got["jruby 9.4.5.0"] {
+		t.Fatalf("%d %s %+v", code, msg, doc.Runtimes)
+	}
+	runtimeTestWrite(t, root, "setup.cfg", "[DEFAULT]\nmin_python = >=3.10\n[options]\npython_requires = %(min_python)s\n")
+	doc, msg, code = runtimeTestScan(t, root, "--all")
+	if code != 0 || slices.ContainsFunc(doc.Runtimes, func(r model.RuntimeRequirement) bool { return r.Name == "python" }) {
+		t.Fatalf("%d %s %+v", code, msg, doc.Runtimes)
+	}
+	runtimeTestWrite(t, root, ".config/mise/mise.toml", "[tools]\ngo = '1.25.0'\n")
+	doc, msg, code = runtimeTestScan(t, filepath.Join(root, ".config", "mise")+string(filepath.Separator), "--all", "--recursive")
+	if code != 0 || len(doc.Runtimes) != 1 || doc.Runtimes[0].Name != "go" {
+		t.Fatalf("%d %s %+v", code, msg, doc.Runtimes)
 	}
 }

@@ -156,7 +156,9 @@ func parseProjectConfig(kind string, data []byte, add addRuntime) error {
 		return extractFields(data, "yaml", add, configField{"crystal", "crystal", "compatibility", ""})
 	case "pnpm-workspace.yaml":
 		return extractFields(data, "yaml", add, configField{"node", "useNodeVersion", "selection", ""}, configField{"node", "nodeVersion", "compatibility", "engine-check"})
-	case ".sdkmanrc", "gradle-jvm", ".npmrc", "setup.cfg", "unity-version", "runtime.txt", "meteor-release", "Gemfile":
+	case "setup.cfg":
+		return setupPythonRequirement(data, add)
+	case ".sdkmanrc", "gradle-jvm", ".npmrc", "unity-version", "runtime.txt", "meteor-release", "Gemfile":
 		return parseLines(kind, data, add)
 	}
 	return nil
@@ -205,11 +207,10 @@ func packageJSON(data []byte, add addRuntime) error {
 
 var numericVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:[-+][a-zA-Z0-9._-]+)?$`)
 var gemfileSource = regexp.MustCompile(`^source\s+["'][^"'\\]+["']$`)
-var rubyDeclaration = regexp.MustCompile(`^ruby\s*(?:\(\s*)?["']([^"']+)["']\s*\)?\s*$`)
+var rubyString = regexp.MustCompile(`^('[^'\\#]*'|"[^"\\#]*")(.*)$`)
 var pythonRuntime = regexp.MustCompile(`^python-([0-9]+\.[0-9]+\.[0-9]+)$`)
 
 func parseLines(kind string, data []byte, add addRuntime) error {
-	section := ""
 	for _, line := range versionLines(data) {
 		pointer := fmt.Sprintf("line:%d", line.number)
 		name, value, relation, policy := "", "", "selection", ""
@@ -226,18 +227,12 @@ func parseLines(kind string, data []byte, add addRuntime) error {
 				name, value, policy = "java", v, "gradle-daemon"
 			}
 		case ".npmrc":
+			v = npmVersionValue(v)
 			switch key {
 			case "use-node-version":
 				name, value = "node", v
 			case "node-version":
 				name, value, relation, policy = "node", v, "compatibility", "engine-check"
-			}
-		case "setup.cfg":
-			if strings.HasPrefix(line.value, "[") {
-				section = line.value
-			}
-			if section == "[options]" && key == "python_requires" {
-				name, value, relation = "python", v, "compatibility"
 			}
 		case "unity-version":
 			if s, ok := strings.CutPrefix(line.value, "m_EditorVersion: "); ok {
@@ -252,8 +247,8 @@ func parseLines(kind string, data []byte, add addRuntime) error {
 				name, value = "python", m[1]
 			}
 		case "Gemfile":
-			if m := rubyDeclaration.FindStringSubmatch(line.value); m != nil {
-				return add.literal("ruby", m[1], "compatibility", pointer, "")
+			if strings.HasPrefix(line.value, "ruby ") || strings.HasPrefix(line.value, "ruby(") || strings.HasPrefix(line.value, "ruby\t") {
+				return gemfileRuby(strings.TrimSpace(line.value[4:]), pointer, add)
 			}
 			// A literal at the start of the DSL is unambiguous. Later lines may be
 			// inside conditional Ruby, a multiline string or a heredoc.
@@ -266,6 +261,96 @@ func parseLines(kind string, data []byte, add addRuntime) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+func npmVersionValue(value string) string {
+	if strings.HasPrefix(value, `"`) {
+		var decoded string
+		if json.Unmarshal([]byte(value), &decoded) != nil {
+			return ""
+		}
+		return decoded
+	}
+	if strings.HasPrefix(value, "'") {
+		if len(value) < 2 || value[len(value)-1] != '\'' {
+			return ""
+		}
+		return value[1 : len(value)-1]
+	}
+	value, _, _ = strings.Cut(value, ";")
+	return strings.TrimSpace(value)
+}
+
+func setupPythonRequirement(data []byte, add addRuntime) error {
+	lines := strings.Split(string(data), "\n")
+	inOptions := false
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "[") {
+			inOptions = line == "[options]"
+			continue
+		}
+		sep := strings.IndexAny(line, "=:")
+		if !inOptions || sep < 0 || !strings.EqualFold(strings.TrimSpace(line[:sep]), "python_requires") {
+			continue
+		}
+		parts := []string{strings.TrimSpace(line[sep+1:])}
+		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		for _, next := range lines[i+1:] {
+			text := strings.TrimSpace(next)
+			if text == "" || strings.HasPrefix(text, "#") || strings.HasPrefix(text, ";") {
+				continue
+			}
+			if len(next)-len(strings.TrimLeft(next, " \t")) <= indent {
+				break
+			}
+			parts = append(parts, text)
+		}
+		value := strings.TrimSpace(strings.Join(parts, " "))
+		if strings.ContainsAny(value, "%#;") {
+			return nil
+		}
+		return add.literal("python", value, "compatibility", fmt.Sprintf("line:%d", i+1), "")
+	}
+	return nil
+}
+
+// Recognize a literal Ruby version followed by Bundler's literal engine options.
+func gemfileRuby(args, pointer string, add addRuntime) error {
+	if strings.HasPrefix(args, "(") {
+		if !strings.HasSuffix(args, ")") {
+			return nil
+		}
+		args = strings.TrimSpace(args[1 : len(args)-1])
+	}
+	first := rubyString.FindStringSubmatch(args)
+	if first == nil {
+		return nil
+	}
+	version := first[1][1 : len(first[1])-1]
+	options := map[string]string{}
+	for rest := strings.TrimSpace(first[2]); rest != ""; {
+		next, ok := strings.CutPrefix(rest, ",")
+		key, raw, colon := strings.Cut(next, ":")
+		key = strings.TrimSpace(key)
+		if !ok || !colon || (key != "engine" && key != "engine_version") {
+			return nil
+		}
+		option := rubyString.FindStringSubmatch(strings.TrimSpace(raw))
+		if option == nil {
+			return nil
+		}
+		options[key] = option[1][1 : len(option[1])-1]
+		rest = strings.TrimSpace(option[2])
+	}
+	if err := add.literal("ruby", version, "compatibility", pointer, ""); err != nil {
+		return err
+	}
+	switch engine := options["engine"]; engine {
+	case "jruby", "truffleruby", "rbx":
+		return add.literal(engine, options["engine_version"], "compatibility", pointer, "ruby-engine")
 	}
 	return nil
 }

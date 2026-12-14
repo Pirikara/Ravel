@@ -26,6 +26,8 @@ var setupInputs = map[string][]struct{ input, runtime string }{
 
 var matrixField = regexp.MustCompile(`^\$\{\{\s*matrix\.([a-zA-Z0-9_-]+)\s*\}\}$`)
 
+var nodeLTS = regexp.MustCompile(`^lts/(?:\*|[a-zA-Z][a-zA-Z0-9-]*)$`)
+
 func collectSetupRuntimes(doc *model.Document, source common.EvidenceSource, jobName string, job, step *yaml.Node, index int) {
 	uses := mappingValue(step, "uses")
 	if uses == nil || uses.Kind != yaml.ScalarNode {
@@ -40,11 +42,15 @@ func collectSetupRuntimes(doc *model.Document, source common.EvidenceSource, job
 		if node == nil || node.Kind != yaml.ScalarNode || (node.Tag != "!!str" && node.Tag != "!!int" && node.Tag != "!!float") {
 			return
 		}
+		if strings.Contains(node.Value, "${{") {
+			return
+		}
 		ev := source.At(loc)
 		ev.Line = node.Line
 		ev.Method = "workflow-analysis"
 		for _, line := range strings.Split(node.Value, "\n") {
-			if strings.ContainsAny(line, "/\\:`$") {
+			line = strings.TrimSpace(line)
+			if strings.Contains(line, "/") && !(name == "node" && nodeLTS.MatchString(line)) || strings.ContainsAny(line, "\\:`$") {
 				continue
 			}
 			common.RecordRuntime(doc, name, line, "selection", "ci-job="+jobName, ev)
