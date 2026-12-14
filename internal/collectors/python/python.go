@@ -54,6 +54,7 @@ type uvPackage struct {
 }
 
 type uvLock struct {
+	RequiresPython    string      `toml:"requires-python"`
 	Version           int         `toml:"version"`
 	ResolutionMarkers []string    `toml:"resolution-markers"`
 	Packages          []uvPackage `toml:"package"`
@@ -80,9 +81,10 @@ type pyPackage struct {
 }
 
 type pyLock struct {
-	LockVersion  string      `toml:"lock-version"`
-	Environments []string    `toml:"environments"`
-	Packages     []pyPackage `toml:"packages"`
+	RequiresPython string      `toml:"requires-python"`
+	LockVersion    string      `toml:"lock-version"`
+	Environments   []string    `toml:"environments"`
+	Packages       []pyPackage `toml:"packages"`
 }
 
 type node struct {
@@ -141,6 +143,9 @@ func CollectUV(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported uv.lock version or empty package list")
 	}
 	doc := common.NewDocument(file, project, "uv", data)
+	if value := lock.RequiresPython; value != "" {
+		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "uv-lock", "/requires-python", data))
+	}
 	globalCondition := ""
 	if len(lock.ResolutionMarkers) > 0 {
 		globalCondition = resolutionCondition("resolution", lock.ResolutionMarkers)
@@ -222,6 +227,9 @@ func CollectPylock(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported pylock.toml version %q", lock.LockVersion)
 	}
 	doc := common.NewDocument(file, project, "pylock", data)
+	if value := lock.RequiresPython; value != "" {
+		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "pylock-lock", "/requires-python", data))
+	}
 	globalCondition := ""
 	if len(lock.Environments) > 0 {
 		globalCondition = "environment=" + strings.Join(lock.Environments, " || ")

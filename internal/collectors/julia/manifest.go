@@ -58,6 +58,11 @@ func CollectManifest(filename, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(filename, project, "julia", data)
 	baseEvidence := common.Evidence(filename, "julia-manifest", "", data)
+	if version, ok := raw["julia_version"].(string); ok {
+		ev := baseEvidence
+		ev.Pointer = "/julia_version"
+		common.RecordRuntime(&doc, "julia", version, "recorded", "", ev)
+	}
 	names := make([]string, 0, len(groups))
 	for name := range groups {
 		if name == "julia_version" || name == "manifest_format" || name == "project_hash" {

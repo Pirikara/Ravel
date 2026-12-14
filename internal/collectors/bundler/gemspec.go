@@ -58,6 +58,11 @@ func CollectGemspec(file, project string) (model.Document, error) {
 	evidence := common.Evidence(file, "ruby-gemspec", "/name", data)
 	evidence.Method = "source-analysis"
 	doc := common.NewDocument(file, project, "gemspec", data)
+	if required := rubyLiteral(assignment("required_ruby_version")); required != "" {
+		ev := evidence
+		ev.Pointer = "/required_ruby_version"
+		common.RecordRuntime(&doc, "ruby", required, "compatibility", "gemspec", ev)
+	}
 	component := model.Component{ID: "gemspec:" + common.ID(file+"\x00"+name), Kind: "package", Name: name, Version: version, Evidence: []model.Evidence{evidence}}
 	licenses, unresolved := DeclaredLicenses(data, string(block[1]), evidence)
 	component.Licenses = licenses

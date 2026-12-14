@@ -17,8 +17,9 @@ import (
 )
 
 type pipenvMetadata struct {
-	Spec    int `json:"pipfile-spec"`
-	Sources []struct {
+	Requires map[string]string `json:"requires"`
+	Spec     int               `json:"pipfile-spec"`
+	Sources  []struct {
 		Name string `json:"name"`
 		URL  string `json:"url"`
 	} `json:"sources"`
@@ -64,6 +65,12 @@ func CollectPipenv(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("Pipfile.lock has no package sections")
 	}
 	doc := common.NewDocument(file, project, "pipenv", data)
+	if value := metadata.Requires["python_version"]; value != "" {
+		common.RecordRuntime(&doc, "python", value, "selection", "", common.Evidence(file, "pipenv-lock", "/_meta/requires/python_version", data))
+	}
+	if value := metadata.Requires["python_full_version"]; value != "" {
+		common.RecordRuntime(&doc, "python", value, "selection", "", common.Evidence(file, "pipenv-lock", "/_meta/requires/python_full_version", data))
+	}
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"})
 	sources := map[string][]string{}
 	allSources := []string{}

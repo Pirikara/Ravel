@@ -17,6 +17,7 @@ import (
 )
 
 var specLine = regexp.MustCompile(`^ {4}([^ ()]+) \(([^()]+)\)$`)
+var lockedRubyVersion = regexp.MustCompile(`^ruby ([0-9][0-9a-zA-Z.+_-]*)(?: \(([a-zA-Z][a-zA-Z0-9_-]*) ([0-9][0-9a-zA-Z.+_-]*)\))?$`)
 var revisionPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 var artifactPlatform = regexp.MustCompile(`^(?:[A-Za-z0-9_]+-)?(?:aix|cygwin|darwin|freebsd|java|jruby|dalvik|dotnet|linux|mingw32|mingw|mswin32|mswin64|netbsdelf|openbsd|solaris|wasi|macruby)[0-9.]*(?:[-_][A-Za-z0-9_.]+)*$`)
 
@@ -92,6 +93,15 @@ func Collect(path, project string) (model.Document, error) {
 			case "GEM", "GIT", "PATH", "PLUGIN SOURCE":
 				blockNumber++
 				current = &block{kind: section}
+			}
+			continue
+		}
+		if section == "RUBY VERSION" {
+			if m := lockedRubyVersion.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+				common.RecordRuntime(&doc, "ruby", m[1], "recorded", "", evidence(lineNumber))
+				if m[2] != "" {
+					common.RecordRuntime(&doc, m[2], m[3], "recorded", "ruby-engine", evidence(lineNumber))
+				}
 			}
 			continue
 		}

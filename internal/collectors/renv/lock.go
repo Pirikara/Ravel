@@ -25,6 +25,7 @@ var remoteSHA = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 
 type lockfile struct {
 	R struct {
+		Version      string `json:"Version"`
 		Repositories []struct {
 			Name string `json:"Name"`
 			URL  string `json:"URL"`
@@ -82,6 +83,9 @@ func CollectLock(filename, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(filename, project, "renv", data)
 	baseEvidence := common.Evidence(filename, "renv-lock", "", data)
+	runtimeEvidence := baseEvidence
+	runtimeEvidence.Pointer = "/R/Version"
+	common.RecordRuntime(&doc, "r", lock.R.Version, "recorded", "", runtimeEvidence)
 	repositories := map[string]string{}
 	for _, repository := range lock.R.Repositories {
 		if repository.Name != "" {

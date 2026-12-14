@@ -23,6 +23,7 @@ type lockfile struct {
 }
 
 type lockPackage struct {
+	Engines              json.RawMessage   `json:"engines"`
 	License              json.RawMessage   `json:"license"`
 	Licenses             json.RawMessage   `json:"licenses"`
 	Name                 string            `json:"name"`
@@ -68,6 +69,14 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "npm", data)
 	lockEvidence := common.NewEvidenceSource(file, "npm-lock", data)
+	var rootEngines map[string]any
+	if raw := lock.Packages[""].Engines; len(raw) > 0 {
+		_ = json.Unmarshal(raw, &rootEngines)
+	}
+	for _, runtime := range []string{"node", "deno", "bun"} {
+		version, _ := rootEngines[runtime].(string)
+		common.RecordRuntime(&doc, runtime, version, "compatibility", "", lockEvidence.At("/packages//engines/"+runtime))
+	}
 	entries := map[string]*item{}
 	links := map[string]string{}
 	for location, meta := range lock.Packages {

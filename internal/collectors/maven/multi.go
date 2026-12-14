@@ -112,6 +112,7 @@ func CollectPOM(file, project string) (model.Document, error) {
 			doc.Edges = append(doc.Edges, model.Edge{From: parentRef, To: ref, Kind: "module", Evidence: parentEvidence})
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: relDir, Status: "declared", Evidence: moduleEvidence})
 			doc.Sources = append(doc.Sources, childFile)
+			doc.Runtimes = append(doc.Runtimes, childDoc.Runtimes...)
 			for _, component := range childDoc.Components {
 				if existing, found := byID[component.ID]; found {
 					doc.Components[existing].Evidence = append(doc.Components[existing].Evidence, component.Evidence...)

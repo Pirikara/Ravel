@@ -450,7 +450,9 @@ func scanDirectories(root string, includeTestVendor bool) ([]string, error) {
 			dirs[filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))] = true
 		}
 		_, _, _, wordpressCandidate := wordpress.InstalledPath(filepath.ToSlash(path))
-		if recursiveCandidate(name) || isWorkflowPath(path) || wordpressCandidate {
+		if directory, ok := runtimeversion.ProjectDirectory(root, path); ok {
+			dirs[directory] = true
+		} else if recursiveCandidate(name) || isWorkflowPath(path) || wordpressCandidate {
 			dirs[filepath.Dir(path)] = true
 		}
 		return nil

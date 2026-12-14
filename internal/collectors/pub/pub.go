@@ -16,6 +16,7 @@ import (
 )
 
 type lockfile struct {
+	SDKs     map[string]string        `yaml:"sdks"`
 	Packages map[string]lockedPackage `yaml:"packages"`
 }
 
@@ -52,6 +53,12 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("pubspec.lock has no packages map")
 	}
 	doc := common.NewDocument(file, project, "pub", data)
+	if len(lock.SDKs) > 0 {
+		ev := common.NewEvidenceSource(file, "pub-lock", data)
+		for _, sdk := range []string{"dart", "flutter"} {
+			common.RecordRuntime(&doc, sdk, lock.SDKs[sdk], "compatibility", "", ev.At("/sdks/"+sdk))
+		}
+	}
 	manifestFile := filepath.Join(filepath.Dir(file), "pubspec.yaml")
 	if manifestData, err := os.ReadFile(manifestFile); err == nil {
 		doc.Sources = append(doc.Sources, manifestFile)

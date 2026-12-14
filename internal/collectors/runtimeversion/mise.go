@@ -3,6 +3,7 @@ package runtimeversion
 import (
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -124,4 +125,45 @@ func miseOSPolicy(value any) string {
 		return ""
 	}
 	return "os=" + strings.Join(names, ",")
+}
+
+func miseLockedTools(data []byte, add addRuntime) error {
+	var lock struct {
+		Tools map[string][]struct {
+			Version string
+			Backend string
+		}
+	}
+	if err := toml.Unmarshal(data, &lock); err != nil {
+		return err
+	}
+	for _, tool := range slices.Sorted(maps.Keys(lock.Tools)) {
+		for i, entry := range lock.Tools[tool] {
+			identity := tool
+			if entry.Backend != "" {
+				var core bool
+				identity, core = strings.CutPrefix(entry.Backend, "core:")
+				if !core {
+					continue
+				}
+			}
+			if runtime := toolRuntimes[identity]; runtime != "" {
+				if err := add.literal(runtime, entry.Version, "resolved", fmt.Sprintf("tools.%s[%d].version", tool, i), ""); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func miseProfile(name string) string {
+	kind := fileKind(name)
+	if kind != "mise.toml" && kind != "mise.lock" || strings.HasPrefix(name, ".config/mise/conf.d/") {
+		return ""
+	}
+	base := path.Base(name)
+	stem := strings.TrimPrefix(strings.TrimSuffix(base, path.Ext(base)), ".")
+	_, profile, _ := strings.Cut(stem, ".")
+	return profile
 }

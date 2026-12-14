@@ -14,6 +14,7 @@ import (
 
 	"github.com/Pirikara/Ravel/internal/collectors/bundler"
 	"github.com/Pirikara/Ravel/internal/collectors/cargo"
+	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/collectors/deno"
 	"github.com/Pirikara/Ravel/internal/collectors/dpkg"
 	"github.com/Pirikara/Ravel/internal/collectors/gomod"
@@ -599,6 +600,15 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		doc, err = python.CollectWheel(lock, project)
 	case selected == "npm-archive":
 		doc, err = npm.CollectArchive(lock, project)
+	case selected == "runtime":
+		scope, _ := runtimeversion.ProjectDirectory("", path)
+		runtimeDeclarations = runtimeversion.CollectFile(scope, path)
+		if len(runtimeDeclarations.Requirements) == 0 && len(runtimeDeclarations.Issues) == 0 {
+			fmt.Fprintln(os.Stderr, "ravel: no static runtime declarations in input")
+			return 2
+		}
+		doc = common.NewDocument(path, filepath.Base(scope), "runtime", nil)
+		doc.Coverage.GraphState, doc.Coverage.OriginState = "unknown", "unknown"
 	case selected == "oci":
 		cache := imageAnalysisCache(*cacheDir, *noCache)
 		if info.IsDir() {
@@ -614,7 +624,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		return 1
 	}
 	if repositoryManager(selected) {
-		if !info.IsDir() {
+		if !info.IsDir() && selected != "runtime" {
 			runtimeDeclarations = runtimeversion.CollectDirectory(filepath.Dir(path))
 		}
 		if err := attachRuntimeRequirements(&doc, runtimeDeclarations, *output, *report); err != nil {
@@ -870,6 +880,11 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			}
 		}
 		selected := managerForFile(filepath.Base(input))
+		if selected == "" && requested == "auto" {
+			if _, ok := runtimeversion.ProjectDirectory("", input); ok {
+				selected = "runtime"
+			}
+		}
 		if selected == "" || requested != "auto" && requested != selected {
 			return "", "", errors.New("unsupported lockfile or manager mismatch")
 		}

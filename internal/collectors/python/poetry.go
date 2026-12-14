@@ -17,7 +17,8 @@ import (
 type poetryLock struct {
 	Package  []poetryPackage `toml:"package"`
 	Metadata struct {
-		LockVersion string `toml:"lock-version"`
+		LockVersion    string `toml:"lock-version"`
+		PythonVersions string `toml:"python-versions"`
 	} `toml:"metadata"`
 }
 
@@ -77,6 +78,9 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported poetry.lock version %q", lock.Metadata.LockVersion)
 	}
 	doc := common.NewDocument(file, project, "poetry", data)
+	if value := lock.Metadata.PythonVersions; value != "" {
+		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "poetry-lock", "/metadata/python-versions", data))
+	}
 	byName := map[string][]poetryNode{}
 	for i, pkg := range lock.Package {
 		if pkg.Name == "" || pkg.Version == "" {

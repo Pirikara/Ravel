@@ -25,7 +25,8 @@ type pomDependency struct {
 }
 
 type pomDocument struct {
-	SCM struct {
+	Plugins []runtimePlugin `xml:"build>plugins>plugin"`
+	SCM     struct {
 		URL                 string `xml:"url"`
 		Connection          string `xml:"connection"`
 		DeveloperConnection string `xml:"developerConnection"`
@@ -126,6 +127,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		properties["project.groupId"] = group
 		properties["pom.groupId"] = group
 	}
+	recordPluginRuntimes(&doc, pom.Plugins, properties, pomEvidence)
 	managed, managementIssues := localPOMManagement(pom.Management, properties)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, managementIssues...)
 	coordinateCounts := map[string]int{}

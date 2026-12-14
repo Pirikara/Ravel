@@ -40,6 +40,7 @@ func Collect(file, project string) (model.Document, error) {
 	if jobs == nil || jobs.Kind != yaml.MappingNode {
 		return doc, nil
 	}
+	source := common.NewEvidenceSource(file, "github-actions-workflow", data)
 	seen := map[string]int{}
 	add := func(node *yaml.Node, pointer string) {
 		if node == nil || node.Kind != yaml.ScalarNode {
@@ -55,7 +56,7 @@ func Collect(file, project string) (model.Document, error) {
 		name := match[1] + "/" + match[2] + match[3]
 		ref := match[4]
 		key := name + "@" + ref
-		evidence := common.Evidence(file, "github-actions-workflow", pointer, data)
+		evidence := source.At(pointer)
 		evidence.Line = node.Line
 		evidence.Method = "workflow-analysis"
 		if index, exists := seen[key]; exists {
@@ -87,6 +88,7 @@ func Collect(file, project string) (model.Document, error) {
 			}
 			if uses := mappingValue(step, "uses"); uses != nil {
 				add(uses, fmt.Sprintf("/jobs/%s/steps/%d/uses", jobName, index))
+				collectSetupRuntimes(&doc, source, jobName, job, step, index)
 			}
 		}
 	}
