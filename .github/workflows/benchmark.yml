@@ -6,7 +6,7 @@ on:
       suite:
         description: Cases to run
         type: choice
-        options: [all, contracts, images]
+        options: [all, contracts, images, runtimes]
         default: all
       case_id:
         description: Optional exact case ID within the selected suite
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      CORPUS_COMMIT: bc4d98fc480aa24d71e4d14a65b4fc49faa3cbdb
+      CORPUS_COMMIT: 4b25513f46134c8cd954d66eacbcef8d9cb222b4
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
@@ -44,7 +44,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, re
           assert re.fullmatch('[0-9a-f]{40}', os.environ['CORPUS_COMMIT']), 'full immutable corpus SHA required'
-          assert os.environ['BENCHMARK_SUITE'] in {'all', 'contracts', 'images'}
+          assert os.environ['BENCHMARK_SUITE'] in {'all', 'contracts', 'images', 'runtimes'}
           case = os.environ['BENCHMARK_CASE']
           assert not case or re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}', case), 'invalid case ID'
           assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: Pirikara/sbom-benchmark
-          ref: bc4d98fc480aa24d71e4d14a65b4fc49faa3cbdb
+          ref: 4b25513f46134c8cd954d66eacbcef8d9cb222b4
           path: .benchmark-corpus
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0

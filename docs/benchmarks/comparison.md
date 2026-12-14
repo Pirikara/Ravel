@@ -2,8 +2,10 @@
 
 The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Ravel/actions/workflows/benchmark-compare.yml)
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against the same pinned corpus inputs.
-The default `all-contracts` suite selects **all 629 authored contracts** and their
-633 closed populations. Multiple ecosystems and lifecycle populations are scored separately within a case.
+The default `all-contracts` suite selects **the 630 authored contracts with package expectations** and their
+634 closed package populations. The 18 runtime-only fixtures are available in
+the native runtime suite. The common three-tool projection does not score
+repository runtime declarations. Multiple ecosystems and lifecycle populations are scored separately within a case.
 The seven observed container images remain outside this
 comparison. Logical source-record links and named Node scopes are evaluated
 by the native Ravel contract; they remain unscored in the common three-tool

@@ -50,8 +50,9 @@ def apply_fault(source, fault):
 
 
 def eligible(case, fault):
-    return case['descriptor']['category'] == 'authored-contract' and any(
-        Path(ref['path']).name == fault['input'] for ref in case['descriptor']['target']['files'])
+    if case['descriptor']['category'] != 'authored-contract' or not case['expected']['populations']:
+        return False
+    return any(Path(ref['path']).name == fault['input'] for ref in case['descriptor']['target']['files'])
 
 
 def failed_metrics(row):

@@ -40,7 +40,7 @@ SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate':
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}
 UNSCORED = ['package_lifecycle', 'source_records', 'record_dependencies', 'root_dependencies', 'configuration_memberships',
-            'purls', 'hashes', 'placements', 'runtime_activation']
+            'purls', 'hashes', 'placements', 'runtime_activation', 'runtime_requirements']
 COORDINATE_UNSCORED = UNSCORED+['dependency_edges','declared_origins','recorded_origins','go_replacements']
 
 
@@ -427,6 +427,7 @@ def adapt_ravel(doc, case, project_roots=()):
     result = compare_coordinates(records, pop, project_roots=project_roots)
     # This is an audit only. It cannot replace the common primary projection.
     scoped = copy.deepcopy(case)
+    scoped['expected'].pop('runtime_requirements', None)
     empty = not pop['packages']
     scoped['expected']['populations'][0]['metrics'] = ['empty_inventory'] if empty else ['coordinate_recall', 'coordinate_precision']
     native = corpus.score_document(doc, scoped)[0]
@@ -763,7 +764,7 @@ def exit_code(rows, setup_error=None):
 
 def select_cases(cases, suite, case_id=''):
     allowed = list(CASES) if suite == 'reviewed20' else [cid for cid, c in cases.items()
-              if c['descriptor']['category'] == 'authored-contract']
+              if c['descriptor']['category'] == 'authored-contract' and c['expected']['populations']]
     wanted = [case_id] if case_id else allowed
     corpus.need(bool(wanted) and all(cid in allowed and cid in cases for cid in wanted),
                 'comparison case missing or outside selected suite')
