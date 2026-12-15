@@ -204,21 +204,22 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		}
 		roots := []rootDependency{}
 		seenRoots := map[string]int{}
-		addRoot := func(name, condition string, spec any) int {
+		addRoot := func(name, condition string, spec any, pointer string) {
 			key := normalized(name) + "|" + condition + "|" + poetryVersionText(spec)
-			if index, exists := seenRoots[key]; exists {
-				// Equivalent PyPI spellings can occur in the same group.
-				// Select their evidence consistently across map iterations.
-				if name < roots[index].name {
-					roots[index].name = name
-					roots[index].pointer = "/dependencies/" + name
-				}
-				return index
+			if pointer == "" {
+				pointer = "/dependencies/" + name
 			}
-			index := len(roots)
-			seenRoots[key] = index
-			roots = append(roots, rootDependency{name: name, condition: condition, pointer: "/dependencies/" + name, spec: spec})
-			return index
+			candidate := rootDependency{name: name, condition: condition, pointer: pointer, spec: spec}
+			if index, exists := seenRoots[key]; exists {
+				// Keep the spelling, specifier and evidence from one declaration.
+				prev := roots[index]
+				if name < prev.name || name == prev.name && pointer < prev.pointer {
+					roots[index] = candidate
+				}
+				return
+			}
+			seenRoots[key] = len(roots)
+			roots = append(roots, candidate)
 		}
 		addRequirement := func(req, scope, pointer string) {
 			match := requirementName.FindStringSubmatch(req)
@@ -233,10 +234,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 					spec = "==" + parsed.exactVersion
 				}
 			}
-			index := addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec)
-			if pointer != "" {
-				roots[index].pointer = pointer
-			}
+			addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec, pointer)
 		}
 		for _, req := range manifest.Project.Dependencies {
 			addRequirement(req, "", "")
@@ -269,23 +267,22 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				optional, _ := fields["optional"].(bool)
 				if extras := extrasByDependency[normalized(name)]; optional && len(extras) > 0 {
 					for _, extra := range extras {
-						addRoot(name, strings.Join(nonempty("extra="+extra, poetryDependencyCondition(variant)), " && "), variant)
+						addRoot(name, strings.Join(nonempty("extra="+extra, poetryDependencyCondition(variant)), " && "), variant, "")
 					}
 					continue
 				}
-				addRoot(name, poetryDependencyCondition(variant), variant)
+				addRoot(name, poetryDependencyCondition(variant), variant, "")
 			}
 		}
 		for name, spec := range manifest.Tool.Poetry.DevDependencies {
 			for _, variant := range poetryVariants(spec) {
-				index := addRoot(name, strings.Join(nonempty("group=dev", poetryDependencyCondition(variant)), " && "), variant)
-				roots[index].pointer = "/tool/poetry/dev-dependencies/" + roots[index].name
+				addRoot(name, strings.Join(nonempty("group=dev", poetryDependencyCondition(variant)), " && "), variant, "/tool/poetry/dev-dependencies/"+name)
 			}
 		}
 		for group, entry := range manifest.Tool.Poetry.Group {
 			for name, spec := range entry.Dependencies {
 				for _, variant := range poetryVariants(spec) {
-					addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(variant)), " && "), variant)
+					addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(variant)), " && "), variant, "")
 				}
 			}
 		}

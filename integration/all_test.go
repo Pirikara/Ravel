@@ -433,3 +433,39 @@ func TestRecursiveTestRequirementsKeepValidEntrypoints(t *testing.T) {
 		t.Fatal("accepted output over invalid requirements input")
 	}
 }
+
+func TestSkippedRequirementsProtectIncludedFiles(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "tests")
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"requirements.txt":         "base==1.0\n",
+			"tests/requirements-b.txt": "-r shared.in\n-r invalid.in\n",
+			"tests/shared.in":          "helper==1.0\n",
+			"tests/invalid.in":         "\xff",
+		}
+		if batch {
+			files["tests/requirements-a.txt"] = "valid==1.0\n"
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, flag := range []string{"--output", "--report"} {
+			for _, name := range []string{"tests/invalid.in", "tests/shared.in"} {
+				file := filepath.Join(root, name)
+				cmd := exec.Command(executable, "scan", root, "--all", "--recursive", flag, file)
+				if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 2 {
+					t.Fatalf("batch %t %s %s: %v", batch, flag, name, err)
+				}
+				if data, err := os.ReadFile(file); err != nil || string(data) != files[name] {
+					t.Fatal(file, err)
+				}
+			}
+		}
+	}
+}

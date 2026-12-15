@@ -76,6 +76,12 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 	var inputs []model.Document
 	var skipped []model.Issue
 	var observed []string
+	rememberRequirements := func(err error) {
+		var failed *python.RequirementsError
+		if errors.As(err, &failed) {
+			observed = append(observed, failed.Inputs...)
+		}
+	}
 	var wordpressFiles []string
 	runtimeDeclarations := runtimeversion.Result{}
 	project := filepath.Base(filepath.Clean(path))
@@ -181,7 +187,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 					project := filepath.Base(filepath.Clean(directory))
 					doc, err = python.CollectRequirementsFiles(requirements, project)
 					if err != nil && recursive && inTestVendorTree(path, lock, includeTestVendor) {
-						valid := validTestRequirements(requirements, project, &skipped)
+						rememberRequirements(err)
+						valid := validTestRequirements(requirements, project, &skipped, rememberRequirements)
 						if len(valid) == 0 {
 							continue
 						}
@@ -193,6 +200,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				}
 				if err != nil {
 					if recursive && inTestVendorTree(path, lock, includeTestVendor) {
+						rememberRequirements(err)
 						skipped = append(skipped, invalidTestInput(manager, lock, err))
 						continue
 					}
@@ -619,10 +627,11 @@ func invalidTestInput(manager, input string, err error) model.Issue {
 
 // Only retry individually after a failed batch in a test or vendor tree.
 // Recollect valid entrypoints together so shared includes stay deduplicated.
-func validTestRequirements(files []string, project string, skipped *[]model.Issue) []string {
+func validTestRequirements(files []string, project string, skipped *[]model.Issue, remember func(error)) []string {
 	var valid []string
 	for _, file := range files {
 		if _, err := python.CollectRequirements(file, project); err != nil {
+			remember(err)
 			*skipped = append(*skipped, invalidTestInput("requirements", file, err))
 			continue
 		}

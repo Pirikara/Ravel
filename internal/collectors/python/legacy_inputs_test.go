@@ -110,3 +110,19 @@ lock-version = "1.0"
 		}
 	}
 }
+
+func TestLegacyPoetryAliasKeepsDeclarationPointer(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "poetry.lock")
+	if err := os.WriteFile(lock, []byte("[[package]]\nname='helper'\nversion='1.0'\n[metadata]\nlock-version='1.0'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "[dependency-groups]\ndev=['Helper==1.0']\n[tool.poetry.dev-dependencies]\nhelper='==1.0'\n"
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := CollectPoetry(lock, "demo")
+	if err != nil || len(doc.Edges) != 1 || doc.Edges[0].Evidence.Pointer != "/dependency-groups/dev/0" {
+		t.Fatal(err, doc.Edges)
+	}
+}
