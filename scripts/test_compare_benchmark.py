@@ -24,6 +24,18 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_nuget_common_projection_retains_the_child_declaration(self):
+        case = case_for([{'id': 'p', 'name': 'example', 'version': '1.0'}],
+                        family='nuget', lifecycle='resolved-declaration')
+        doc = {'schemaVersion': '0.1', 'edges': [], 'components': [
+            package('r', 'example', family='nuget', collector='nuget-lock'),
+            package('d', 'example', None, family='nuget', collector='nuget-project'),
+        ]}
+        result = compare.adapt_ravel(doc, case)
+        self.assertEqual(result['coordinate_state'], 'mismatch')
+        self.assertEqual(result['native_lifecycle_audit']['status'], 'passed')
+        self.assertTrue(result['native_lifecycle_audit']['differs'])
+
     def test_nuget_declared_pin_normalization_is_narrow(self):
         pop = population('nuget')
         pop['lifecycle'] = 'declared'

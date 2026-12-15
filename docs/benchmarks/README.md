@@ -188,6 +188,13 @@ collectors. Python system and virtual-environment scopes use the recorded oracle
 executable and evidence paths; npm global scopes use `/usr/local/lib/node_modules`.
 Selection never filters packages by the expected names.
 
+NuGet project references count as declarations even when pinned. Lockfiles,
+assets and packages.config supply resolved records. A nested project can
+contribute both stages to one scan. The native scorer reports records from
+the other stage under `other_lifecycle_components`. Missing lifecycle evidence
+fails closed populations. The cross-tool comparison still reports the full
+fixture projection for every producer.
+
 Where a population requests `declared_origins`, the adapter compares explicit
 registry URLs, archive URLs, Git refs, and source subdirectories separately from
 package versions. Inferred defaults and development/homepage URLs do not satisfy
