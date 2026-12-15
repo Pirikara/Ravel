@@ -333,6 +333,15 @@ func UniqueSourceLocations(origins []model.Origin, component model.Component) []
 // CleanOriginURL keeps package-shaped npm download paths through both source
 // qualification and standard exports. Other origins retain the generic rules.
 func CleanOriginURL(o model.Origin, component model.Component) string {
+	if o.Kind == "declared_registry" && strings.HasPrefix(o.SafeURL, "oci://") {
+		// Apply the same authority, path and credential filtering as HTTPS,
+		// retaining the transport declared by the chart.
+		raw := strings.TrimPrefix(o.SafeURL, "oci://")
+		if clean := safeurl.Clean("https://" + raw); strings.HasPrefix(clean, "https://") {
+			return "oci://" + strings.TrimPrefix(clean, "https://")
+		}
+		return ""
+	}
 	if o.Kind == "download_url" {
 		npm := strings.HasPrefix(component.PURL, "pkg:npm/")
 		for _, e := range component.Evidence {

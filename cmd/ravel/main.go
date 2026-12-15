@@ -372,7 +372,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 			return 2
 		}
 	}
-	if *manager != "auto" && *manager != "wordpress" && *manager != "bundler" && *manager != "gemspec" && *manager != "github-actions" && *manager != "ruby-gem" && *manager != "npm" && *manager != "bun" && *manager != "deno" && *manager != "swiftpm" && *manager != "nuget" && *manager != "nuget-archive" && *manager != "npm-archive" && *manager != "deb-archive" && *manager != "rpm-archive" && *manager != "uv" && *manager != "pylock" && *manager != "requirements" && *manager != "pyproject" && *manager != "pnpm" && *manager != "poetry" && *manager != "yarn" && *manager != "cargo" && *manager != "composer" && *manager != "conan" && *manager != "cocoapods" && *manager != "pipenv" && *manager != "pdm" && *manager != "go" && *manager != "pub" && *manager != "gradle" && *manager != "maven" && *manager != "sbt" && *manager != "mix" && *manager != "rebar" && *manager != "shards" && *manager != "cabal" && *manager != "stack" && *manager != "julia" && *manager != "renv" && *manager != "conda-lock" && *manager != "pixi" && *manager != "dpkg" && *manager != "apk" && *manager != "rpm" && *manager != "oci" && *manager != "java-archive" && *manager != "python-wheel" {
+	if *manager != "auto" && *manager != "wordpress" && *manager != "bundler" && *manager != "gemspec" && *manager != "github-actions" && *manager != "helm" && *manager != "ruby-gem" && *manager != "npm" && *manager != "bun" && *manager != "deno" && *manager != "swiftpm" && *manager != "nuget" && *manager != "nuget-archive" && *manager != "npm-archive" && *manager != "deb-archive" && *manager != "rpm-archive" && *manager != "uv" && *manager != "pylock" && *manager != "requirements" && *manager != "pyproject" && *manager != "pnpm" && *manager != "poetry" && *manager != "yarn" && *manager != "cargo" && *manager != "composer" && *manager != "conan" && *manager != "cocoapods" && *manager != "pipenv" && *manager != "pdm" && *manager != "go" && *manager != "pub" && *manager != "gradle" && *manager != "maven" && *manager != "sbt" && *manager != "mix" && *manager != "rebar" && *manager != "shards" && *manager != "cabal" && *manager != "stack" && *manager != "julia" && *manager != "renv" && *manager != "conda-lock" && *manager != "pixi" && *manager != "dpkg" && *manager != "apk" && *manager != "rpm" && *manager != "oci" && *manager != "java-archive" && *manager != "python-wheel" {
 		fmt.Fprintln(os.Stderr, "ravel: unsupported manager")
 		return 2
 	}
@@ -814,6 +814,8 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			return "conda-lock"
 		case "pixi.lock":
 			return "pixi"
+		case "Chart.lock", "Chart.yaml":
+			return "helm"
 		case "Podfile.lock":
 			return "cocoapods"
 		}
@@ -916,6 +918,7 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		"renv.lock":            "renv",
 		"pixi.lock":            "pixi",
 		"Podfile.lock":         "cocoapods",
+		"Chart.lock":           "helm",
 	} {
 		candidate := filepath.Join(input, name)
 		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
@@ -925,6 +928,12 @@ func selectLock(input string, directory bool, requested string) (string, string,
 				}
 			}
 			candidates[manager] = candidate
+		}
+	}
+	if candidates["helm"] == "" && (requested == "auto" || requested == "helm") {
+		manifest := filepath.Join(input, "Chart.yaml")
+		if stat, err := os.Stat(manifest); err == nil && stat.Mode().IsRegular() {
+			candidates["helm"] = manifest
 		}
 	}
 	if requested == "auto" || requested == "bundler" {
