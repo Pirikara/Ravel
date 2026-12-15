@@ -14,11 +14,16 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
+type poetryFile struct {
+	Hash string `toml:"hash"`
+}
+
 type poetryLock struct {
 	Package  []poetryPackage `toml:"package"`
 	Metadata struct {
-		LockVersion    string `toml:"lock-version"`
-		PythonVersions string `toml:"python-versions"`
+		LockVersion    string                  `toml:"lock-version"`
+		Files          map[string][]poetryFile `toml:"files"`
+		PythonVersions string                  `toml:"python-versions"`
 	} `toml:"metadata"`
 }
 
@@ -29,10 +34,8 @@ type poetryPackage struct {
 	Groups       []string       `toml:"groups"`
 	Markers      any            `toml:"markers"`
 	Dependencies map[string]any `toml:"dependencies"`
-	Files        []struct {
-		Hash string `toml:"hash"`
-	} `toml:"files"`
-	Source struct {
+	Files        []poetryFile   `toml:"files"`
+	Source       struct {
 		Type              string `toml:"type"`
 		URL               string `toml:"url"`
 		Reference         string `toml:"reference"`
@@ -74,12 +77,17 @@ func CollectPoetry(file, project string) (model.Document, error) {
 	if err := toml.Unmarshal(data, &lock); err != nil {
 		return model.Document{}, fmt.Errorf("invalid poetry.lock: %w", err)
 	}
-	if lock.Metadata.LockVersion != "1.1" && lock.Metadata.LockVersion != "2.0" && lock.Metadata.LockVersion != "2.1" {
+	if lock.Metadata.LockVersion != "1.0" && lock.Metadata.LockVersion != "1.1" && lock.Metadata.LockVersion != "2.0" && lock.Metadata.LockVersion != "2.1" {
 		return model.Document{}, fmt.Errorf("unsupported poetry.lock version %q", lock.Metadata.LockVersion)
 	}
 	doc := common.NewDocument(file, project, "poetry", data)
 	if value := lock.Metadata.PythonVersions; value != "" {
 		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "poetry-lock", "/metadata/python-versions", data))
+	}
+	// V1 stores files by distribution name, across all versions.
+	counts := make(map[string]int)
+	for _, pkg := range lock.Package {
+		counts[normalized(pkg.Name)]++
 	}
 	byName := map[string][]poetryNode{}
 	for i, pkg := range lock.Package {
@@ -96,6 +104,9 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			// This is not evidence that the artifact came from public PyPI.
 			component.PURL = purl(pkg.Name, pkg.Version)
 			component.PURLBasis = "ecosystem_inferred"
+		}
+		if pkg.Files == nil && strings.HasPrefix(lock.Metadata.LockVersion, "1.") && pkg.Source.Type == "" && counts[normalized(pkg.Name)] == 1 {
+			pkg.Files = lock.Metadata.Files[pkg.Name]
 		}
 		if len(pkg.Files) == 1 {
 			component.Hashes = common.HexSHA256(strings.TrimPrefix(pkg.Files[0].Hash, "sha256:"))

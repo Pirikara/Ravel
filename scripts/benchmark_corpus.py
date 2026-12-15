@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = '9572ea47f0ab60acf264367978da463c8bfd06e0'
+CORPUS_COMMIT = 'b69cfe80bf7c94d96f29fdf36de4817c1a36e31f'
 METRICS = {'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -31,7 +31,7 @@ INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-f
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
              'r-installed-description', 'rpmdb', 'wordpress-plugin-header'}
-ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'nuget-archive'}
+ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'python-egg', 'nuget-archive'}
 MAX_JSON = 32 * 1024**2
 
 
@@ -149,7 +149,7 @@ def load_corpus(root):
             for ref in target.get('files', []):
                 f = checked_file(home, ref)
                 need(f.is_relative_to(directory) and f not in declared, 'invalid fixture inventory')
-                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'} or f.name == 'rpmdb.sqlite'
+                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.egg', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'} or f.name == 'rpmdb.sqlite'
                 binary_input |= binary
                 need(f.stat().st_size <= (65536 if binary else 8192), 'fixture file exceeds its text/binary size limit')
                 size += f.stat().st_size
@@ -616,7 +616,7 @@ def npm_dependency_applications(doc):
     targets = {e['to'] for e in doc['edges'] if e.get('kind') in
                {'direct', 'direct_dev', 'optional', 'depends_on', 'requires'}}
     return {c['id'] for c in doc['components'] if c.get('kind') == 'application'
-            and c['id'] in targets and any(e.get('collector') == 'npm-lock'
+            and c['id'] in targets and any(e.get('collector') in {'npm-lock', 'pnpm-lock'}
                                           for e in c.get('evidence', []))}
 
 

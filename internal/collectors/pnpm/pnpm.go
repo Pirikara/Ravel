@@ -118,6 +118,7 @@ type occurrence struct {
 	snapshot            snapshot
 }
 
+var escapePointer = strings.NewReplacer("~", "~0", "/", "~1")
 var packageName = regexp.MustCompile(`^(?:@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+$`)
 var packageVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+\-]*$`)
 
@@ -236,8 +237,10 @@ func Collect(file, project string) (model.Document, error) {
 				byKey[normalized] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, base, pkg, snap)
 			}
 		} else {
+			hasSnapshot := make(map[string]bool, len(lock.Snapshots))
 			for key, snap := range lock.Snapshots {
 				base := strings.SplitN(key, "(", 2)[0]
+				hasSnapshot[base] = true
 				pkg, exists := lock.Packages[base]
 				if !exists {
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "snapshot without package metadata"})
@@ -251,14 +254,7 @@ func Collect(file, project string) (model.Document, error) {
 				byKey[key] = occ
 			}
 			for key, pkg := range lock.Packages {
-				found := false
-				for snapshotKey := range lock.Snapshots {
-					if strings.SplitN(snapshotKey, "(", 2)[0] == key {
-						found = true
-						break
-					}
-				}
-				if !found {
+				if !hasSnapshot[key] {
 					if _, _, ok := runtimeKey(key); ok {
 						runtimeRecords[key] = false
 					} else {
@@ -268,7 +264,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 			}
 		}
-		if documentIndex == 0 && manifestLoaded {
+		if documentIndex == len(documents)-1 && manifestLoaded {
 			if root, ok := lock.Importers["."]; ok &&
 				(!sameImporterSpecifiers(root.Dependencies, manifest.Dependencies) ||
 					!sameImporterSpecifiers(root.DevDependencies, manifest.DevDependencies) ||
@@ -315,15 +311,16 @@ func Collect(file, project string) (model.Document, error) {
 		for _, occ := range byKey {
 			for name, version := range occ.snapshot.Dependencies {
 				if to := resolve(name, version); to.ref != "" {
-					appendEdge(&doc, lockEvidence, occ.ref, to.ref, "depends_on", join(occ.condition, to.condition))
+					appendEdge(&doc, lockEvidence.At("/snapshots"), occ.ref, to.ref, "depends_on", join(occ.condition, to.condition))
 				}
 			}
 			for name, version := range occ.snapshot.OptionalDependencies {
 				if to := resolve(name, version); to.ref != "" {
-					appendEdge(&doc, lockEvidence, occ.ref, to.ref, "depends_on", join(occ.condition, to.condition, "optional"))
+					appendEdge(&doc, lockEvidence.At("/snapshots"), occ.ref, to.ref, "depends_on", join(occ.condition, to.condition, "optional"))
 				}
 			}
 		}
+		members := linkedMembers(&doc, lock, file, documentIndex, lockEvidence)
 		for _, path := range slices.Sorted(maps.Keys(lock.Importers)) {
 			importer := lock.Importers[path]
 			condition := ""
@@ -341,15 +338,29 @@ func Collect(file, project string) (model.Document, error) {
 				for _, name := range slices.Sorted(maps.Keys(group.deps)) {
 					item := group.deps[name]
 					key := name + "@" + item.Version
+					pointer := fmt.Sprintf("/documents/%d/importers/%s/%s/%s/version", documentIndex, escapePointer.Replace(path), group.field, escapePointer.Replace(name))
 					if _, ok := runtimeRecords[key]; ok {
 						_, version, _ := runtimeKey(key)
-						pointer := fmt.Sprintf("/documents/%d/importers/%s/%s/%s/version", documentIndex, strings.NewReplacer("~", "~0", "/", "~1").Replace(path), group.field, name)
 						common.RecordRuntime(&doc, name, version, "resolved", join(condition, group.condition), lockEvidence.At(pointer))
 						runtimeRecords[key] = true
 						continue
 					}
-					if to := resolve(name, item.Version); to.ref != "" {
-						appendEdge(&doc, lockEvidence, "root", to.ref, "direct", join(condition, to.condition, group.condition))
+					var to occurrence
+					if strings.HasPrefix(item.Version, "link:") {
+						to.ref = members[linkedDirectory(path, item.Version)]
+						if to.ref == "" {
+							doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "local workspace dependency"})
+							continue
+						}
+					} else {
+						to = resolve(name, item.Version)
+					}
+					if to.ref != "" {
+						from, kind := "root", "direct"
+						if id := members[path]; id != "" {
+							from, kind = id, "depends_on"
+						}
+						appendEdge(&doc, lockEvidence.At(pointer), from, to.ref, kind, join(condition, to.condition, group.condition))
 					}
 				}
 			}
@@ -520,6 +531,54 @@ func isHTTP(location string) bool {
 	return (strings.HasPrefix(location, "https://") || strings.HasPrefix(location, "http://")) && safeurl.Clean(location) != ""
 }
 
+// A link is relative to its importer. Membership alone does not imply a dependency.
+func linkedDirectory(importer, version string) string {
+	target, ok := strings.CutPrefix(version, "link:")
+	if !ok || target == "" || filepath.IsAbs(target) || !filepath.IsLocal(importer) ||
+		strings.ContainsAny(importer+target, "\\\x00\r\n") {
+		return ""
+	}
+	dir := filepath.ToSlash(filepath.Join(importer, target))
+	if dir == "." || !filepath.IsLocal(dir) {
+		return ""
+	}
+	return dir
+}
+
+func linkedMembers(doc *model.Document, lock lockDocument, file string, index int, evidence common.EvidenceSource) map[string]string {
+	targets := map[string]bool{}
+	for path, imp := range lock.Importers {
+		for _, group := range []map[string]imported{imp.Dependencies, imp.DevDependencies, imp.OptionalDependencies} {
+			for _, item := range group {
+				dir := linkedDirectory(path, item.Version)
+				if _, ok := lock.Importers[dir]; dir != "" && ok {
+					targets[dir] = true
+				}
+			}
+		}
+	}
+	ids := map[string]string{}
+	for _, dir := range slices.Sorted(maps.Keys(targets)) {
+		pointer := fmt.Sprintf("/documents/%d/importers/%s", index, escapePointer.Replace(dir))
+		ev := evidence.At(pointer)
+		id := "pnpm:" + common.ID("workspace|"+pointer)
+		c := model.Component{ID: id, Kind: "application", Evidence: []model.Evidence{ev}}
+		if !collectLocalIdentity(doc, file, dir, &c) {
+			continue
+		}
+		if c.Version == "" {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "version_unresolved", Name: c.Name})
+		}
+		doc.Components = append(doc.Components, c)
+		doc.Origins = append(doc.Origins, model.Origin{Occurrence: id, Kind: "local", LocalPath: dir, Status: "declared", Evidence: ev})
+		ids[dir] = id
+	}
+	return ids
+}
+
+// A directory record must confirm its locked name and supply a release.
+// A linked importer can use an alias. Its manifest is authoritative, even
+// when it omits a version.
 func collectLocalIdentity(doc *model.Document, lockfile, directory string, component *model.Component) bool {
 	data, input, err := common.ReadLocalNodeManifest(lockfile, directory)
 	if err != nil {
@@ -530,11 +589,20 @@ func collectLocalIdentity(doc *model.Document, lockfile, directory string, compo
 		Name       string `json:"name"`
 		Version    string `json:"version"`
 	}
-	if json.Unmarshal(data, &manifest) != nil || manifest.Name != component.Name || manifest.Version == "" {
+	raw := data
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	if json.Unmarshal(data, &manifest) != nil || !packageName.MatchString(manifest.Name) {
+		return false
+	}
+	pointer := "/version"
+	if component.Name == "" {
+		component.Name = manifest.Name
+		pointer = "/name"
+	} else if manifest.Name != component.Name || manifest.Version == "" {
 		return false
 	}
 	component.Version = manifest.Version
-	ev := common.Evidence(input, "pnpm-local-manifest", "/version", data)
+	ev := common.Evidence(input, "pnpm-local-manifest", pointer, raw)
 	ev.Method = "source-analysis"
 	component.Evidence = append(component.Evidence, ev)
 	component.Licenses = licensing.JSONFields(data, ev)
@@ -572,8 +640,8 @@ func splitNamedHTTP(key string) (string, string, bool) {
 	return name, location, true
 }
 
-func appendEdge(doc *model.Document, lockEvidence common.EvidenceSource, from, to, kind, condition string) {
-	doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: kind, Condition: condition, Evidence: lockEvidence.At("/snapshots")})
+func appendEdge(doc *model.Document, evidence model.Evidence, from, to, kind, condition string) {
+	doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: kind, Condition: condition, Evidence: evidence})
 	if condition != "" {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: to})
 	}

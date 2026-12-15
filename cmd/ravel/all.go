@@ -176,7 +176,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
 				}
 				if err != nil {
-					if includeTestVendor && inTestVendorTree(path, lock) {
+					if recursive && inTestVendorTree(path, lock, includeTestVendor) {
 						fmt.Fprintf(os.Stderr, "ravel: skipped %s: %v\n", lock, err)
 						skipped = append(skipped, model.Issue{Code: "collector_skipped_invalid_input", Name: manager, Scope: lock})
 						continue
@@ -288,6 +288,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				doc, collectErr = javaarchive.Collect(archive.path, project)
 			case "ruby-gem":
 				doc, collectErr = bundler.CollectArchive(archive.path, project)
+			case "python-egg":
+				doc, collectErr = python.CollectEgg(archive.path, project)
 			case "python-wheel":
 				doc, collectErr = python.CollectWheel(archive.path, project)
 			case "npm-archive":
@@ -300,7 +302,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				skipped = append(skipped, model.Issue{Code: "collector_skipped_invalid_input", Name: archive.manager, Scope: archive.path})
 				continue
 			}
-			if archive.manager == "npm-archive" && (len(doc.Components) != 1 || doc.Components[0].Kind != "package") {
+			if (archive.manager == "npm-archive" || archive.manager == "python-egg") && (len(doc.Components) != 1 || doc.Components[0].Kind != "package") {
 				skipped = append(skipped, model.Issue{Code: "collector_skipped_unidentified_archive", Name: archive.manager, Scope: archive.path})
 				continue
 			}
@@ -563,6 +565,8 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 			manager = "java-archive"
 		case strings.HasSuffix(lower, ".gem"):
 			manager = "ruby-gem"
+		case strings.HasSuffix(lower, ".egg"):
+			manager = "python-egg"
 		case strings.HasSuffix(lower, ".whl"):
 			manager = "python-wheel"
 		case strings.HasSuffix(lower, ".nupkg"):
@@ -589,13 +593,13 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 	return candidates, err
 }
 
-func inTestVendorTree(root, path string) bool {
+func inTestVendorTree(root, path string, includeTestVendor bool) bool {
 	relative, err := filepath.Rel(root, path)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return false
 	}
 	for _, part := range strings.Split(relative, string(filepath.Separator)) {
-		if isTestVendorDirectory(part) {
+		if part == "test" || part == "tests" || includeTestVendor && isTestVendorDirectory(part) {
 			return true
 		}
 	}
