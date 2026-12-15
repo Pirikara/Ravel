@@ -130,7 +130,7 @@ func TestRuntimeOnlyRepositoryAndStandardExports(t *testing.T) {
 			t.Fatal(err)
 		}
 		if format == "cyclonedx-json" {
-			validateRuntimeCycloneDX(t, data)
+			validateRuntimeCycloneDX(t, data, doc.Runtimes)
 		} else {
 			var output struct {
 				Packages []struct {
@@ -295,7 +295,7 @@ func TestSwiftToolsVersionDoesNotBypassResolverGate(t *testing.T) {
 	}
 }
 
-func validateRuntimeCycloneDX(t *testing.T, data []byte) {
+func validateRuntimeCycloneDX(t *testing.T, data []byte, want []model.RuntimeRequirement) {
 	t.Helper()
 	compiler := jsonschema.NewCompiler()
 	for _, name := range []string{"bom-1.7.schema.json", "jsf-0.82.schema.json", "cryptography-defs.schema.json", "spdx.schema.json"} {
@@ -335,7 +335,17 @@ func validateRuntimeCycloneDX(t *testing.T, data []byte) {
 	if err := json.Unmarshal(data, &bom); err != nil {
 		t.Fatal(err)
 	}
-	if len(bom.Metadata.Component.Properties) != 2 || bom.Metadata.Component.Properties[0].Name != "ravel:runtimeRequirement" || !strings.Contains(bom.Metadata.Component.Properties[0].Value, `"name":"node"`) {
-		t.Fatalf("CycloneDX runtime properties missing: %s", data)
+	var got []model.RuntimeRequirement
+	for _, property := range bom.Metadata.Component.Properties {
+		if property.Name == "ravel:runtimeRequirement" {
+			var runtime model.RuntimeRequirement
+			if err := json.Unmarshal([]byte(property.Value), &runtime); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, runtime)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("CycloneDX runtime records differ from the native scan: got %#v, want %#v", got, want)
 	}
 }

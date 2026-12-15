@@ -57,14 +57,22 @@ func Losses(doc model.Document, format string) []Loss {
 			evidence++
 		}
 	}
+	runtimeSources := make(map[string]bool)
 	for _, runtime := range doc.Runtimes {
-		if runtime.Evidence.Collector != "" {
+		if format == "cyclonedx-json" {
+			runtimeSources[runtime.Evidence.InputPath] = true
+		} else if runtime.Evidence.Collector != "" {
 			evidence++
 		}
 	}
 	add("evidence_records_omitted", evidence)
-	sources := len(doc.Sources)
-	if doc.Source != "" {
+	sources := 0
+	for _, path := range doc.Sources {
+		if !runtimeSources[path] {
+			sources++
+		}
+	}
+	if doc.Source != "" && !runtimeSources[doc.Source] {
 		sources++
 	}
 	add("source_paths_omitted", sources)

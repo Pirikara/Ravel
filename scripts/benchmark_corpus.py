@@ -18,7 +18,7 @@ import uuid
 
 import benchmark_runtimes
 
-CORPUS_COMMIT = '4b25513f46134c8cd954d66eacbcef8d9cb222b4'
+CORPUS_COMMIT = 'f4b705cdf3430aa00cfe1708c06babe4f64fdb16'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -128,7 +128,7 @@ def load_corpus(root):
         expect_file = checked_file(home, case.get('expectations'))
         expected = read_json(expect_file)
         need(expected.get('schema_version') == 1 and isinstance(expected.get('populations'),list)
-             and (expected['populations'] or 'runtime_requirements' in expected), 'unsupported expectations')
+             and (expected['populations'] or 'runtime_requirements' in expected or 'installed_runtimes' in expected), 'unsupported expectations')
         registered = {path, expect_file}
         evidence = {}
         for ref in case.get('evidence', []):
@@ -170,9 +170,19 @@ def load_corpus(root):
         need(registered == {p for p in home.rglob('*') if p.is_file()}, 'unregistered case file')
         if 'runtime_requirements' in expected:
             benchmark_runtimes.validate_expected(expected['runtime_requirements'], target, evidence)
+        if 'installed_runtimes' in expected:
+            observations = expected['installed_runtimes']
+            need(target['kind'] == 'oci-image' and isinstance(observations, list) and observations,
+                 'installed runtime observations require an image')
+            for record in observations:
+                source = record['evidence']
+                method = evidence.get(source, {}).get('method')
+                need(isinstance(method, dict) and Path(method['entrypoint']).name == record['name']
+                     and safe_path(home, source).read_text().splitlines() == [record['version']],
+                     'invalid installed runtime observation')
         pop_ids = set()
         for pop in expected['populations']:
-            need(pop.get('id') != '@repository-runtimes' and pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
+            need(pop.get('id') not in {'@repository-runtimes', '@installed-runtimes', '@cyclonedx-runtimes'} and pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
             pop_ids.add(pop['id'])
             need(pop.get('identity_fields') == ['name','version'] and pop.get('comparison') == 'distinct-coordinates', 'unsupported identity contract')
             need(pop.get('evidence') and set(pop['evidence']) <= evidence.keys(), 'unregistered population evidence')
@@ -686,6 +696,8 @@ def score_document(doc, case, scan_root='/input'):
             'unclassified_components': unclassified, 'coverage': pop['coverage']})
     if 'runtime_requirements' in case['expected']:
         results.append(benchmark_runtimes.score(doc, case, scan_root))
+    if 'installed_runtimes' in case['expected']:
+        results.append(benchmark_runtimes.score_installed(doc, case['expected']['installed_runtimes']))
     return results
 
 
@@ -817,6 +829,15 @@ def run_case(case, image, home, timeout, image_policy):
             row['ravel_version'] = doc.get('metadata', {}).get('tool', {}).get('version')
             row['output_components'] = len(doc['components'])
             row['coverage'] = doc.get('coverage')
+            if 'runtime_requirements' in case['expected']:
+                export_args = argv.copy()
+                export_args[export_args.index('--format') + 1] = 'cyclonedx-json'
+                exported = command(export_args, home/'cyclonedx.json', home/'cyclonedx.log', timeout, container=cname)
+                row['cyclonedx_scan'] = exported
+                if exported['exit']:
+                    row['status'] = 'timeout' if exported['exit'] == 124 else 'scan_error'
+                    return row
+                row['populations'].append(benchmark_runtimes.score_cyclonedx(read_json(home/'cyclonedx.json'), case))
             states = {p['status'] for p in row['populations']}
             row['status'] = 'passed' if states == {'passed'} else 'unsupported' if 'unsupported' in states else 'mismatch'
         except (CorpusError, KeyError, TypeError, ValueError) as error:
@@ -842,13 +863,19 @@ def write_reports(output, metadata, rows, setup_error=None):
              '- 判定は各populationの名前・版、指定されたedge／取得元／source record／空集合・否定系と、明記されたリポジトリのランタイム宣言を採点します。',
              '- 実イメージの既知母集団と自作fixtureを区別し、総合精度には換算しません。', '',
              '状態: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
-    runtime_scores = [p['metrics']['runtime_requirements'] for r in rows for p in r.get('populations', [])
-                      if 'runtime_requirements' in p.get('metrics', {})]
-    if runtime_scores:
-        matched = sum(m['matched'] for m in runtime_scores)
-        expected = sum(m['expected'] for m in runtime_scores)
-        exact = sum(not (m['missing'] or m['extra'] or m['unclassified_records']) for m in runtime_scores)
-        lines.append(f'ランタイム宣言は {exact}/{len(runtime_scores)} ケースで完全一致、正解レコードは {matched}/{expected} 件一致。')
+    for metric, label in [('runtime_requirements', 'Ravel JSON'), ('cyclonedx_runtime_requirements', 'CycloneDX')]:
+        scores = [p['metrics'][metric] for r in rows for p in r.get('populations', []) if metric in p.get('metrics', {})]
+        if scores:
+            matched = sum(m['matched'] for m in scores)
+            expected = sum(m['expected'] for m in scores)
+            exact = sum(not (m['missing'] or m['extra'] or m['unclassified_records']) for m in scores)
+            lines.append(f'{label} のランタイム宣言は {exact}/{len(scores)} ケースで完全一致、正解レコードは {matched}/{expected} 件一致。')
+    installed = [p['metrics']['installed_runtimes'] for row in rows for p in row.get('populations', [])
+                 if 'installed_runtimes' in p.get('metrics', {})]
+    if installed:
+        matched = sum(m['matched'] for m in installed)
+        expected = sum(m['expected'] for m in installed)
+        lines.append(f'実イメージ内で独立に観測したランタイムは {matched}/{expected} 件一致。')
     if setup_error:
         lines += ['セットアップ失敗: '+cell(setup_error), '']
     lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',

@@ -106,7 +106,7 @@ See the [supported inputs](../reference/supported-inputs.md#repository-discovery
 
 Ravel reads the `[tools]` section of `mise.toml` and `.mise.toml` alongside a project or lockfile. For example, `go = "1.27"` records a Go selection of `1.27`, and `node = ["22", "lts"]` records both requests. Version and prefix tables can carry an OS filter. Ravel records literal runtime declarations from these files. It skips templates, paths, source references, and unrelated tools.
 
-These values describe repository requirements, not the runtime actually installed on a machine or in an image. For example, a Go checkout can carry a `.tool-versions` selection and a `go.mod` minimum, which may differ. CycloneDX puts them in root-component `ravel:runtimeRequirement` properties; SPDX puts them in the root package comment. Ravel JSON retains the source evidence. The Go main module is a separate application component with no version unless the checkout provides evidence for one.
+For example, a Go checkout can carry a `.tool-versions` selection and a different `go.mod` minimum. CycloneDX stores each declaration in a root-component `ravel:runtimeRequirement` property. Its JSON value contains the name, requirement, relation, scope, optional policy, and source evidence from Ravel JSON. The evidence identifies the input path, SHA-256, and source field or line. A local scan can include local checkout paths. SPDX 2.3 summarizes the requirement in the root package comment. To inventory installed runtimes, scan the deployment image. The Go main module is a separate application component with no version unless the checkout provides evidence for one.
 
 ## WordPress plugins
 
