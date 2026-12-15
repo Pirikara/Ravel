@@ -1,0 +1,350 @@
+package nuget
+
+import (
+	"bytes"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	packageurl "github.com/package-url/packageurl-go"
+
+	"github.com/Pirikara/Ravel/internal/collectors/common"
+	"github.com/Pirikara/Ravel/internal/model"
+)
+
+// IsProject identifies supported .NET project files by extension.
+func IsProject(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".csproj", ".fsproj", ".vbproj":
+		return true
+	}
+	return false
+}
+
+type projectXML struct {
+	XMLName    xml.Name `xml:"Project"`
+	Properties []struct {
+		Condition string `xml:"Condition,attr"`
+		Values    []struct {
+			XMLName   xml.Name
+			Condition string `xml:"Condition,attr"`
+			Value     string `xml:",chardata"`
+		} `xml:",any"`
+	} `xml:"PropertyGroup"`
+	Groups []struct {
+		Condition string        `xml:"Condition,attr"`
+		Items     []projectItem `xml:",any"`
+	} `xml:"ItemGroup"`
+	Imports []struct{} `xml:"Import"`
+	Choices []struct{} `xml:"Choose"`
+}
+
+type projectItem struct {
+	XMLName   xml.Name
+	Include   string `xml:"Include,attr"`
+	Condition string `xml:"Condition,attr"`
+	Version   string `xml:"Version,attr"`
+	Override  string `xml:"VersionOverride,attr"`
+	Private   string `xml:"PrivateAssets,attr"`
+	Metadata  []struct {
+		XMLName   xml.Name
+		Condition string `xml:"Condition,attr"`
+		Text      string `xml:",chardata"`
+	} `xml:",any"`
+}
+
+type declaration struct {
+	name, version, override, condition string
+	private, global                    bool
+	evidence                           model.Evidence
+}
+
+type projectInputs struct {
+	props      map[string]string
+	versions   map[string][]declaration
+	references []declaration
+	doc        model.Document
+}
+
+func (p *projectInputs) issue(code, name string) {
+	p.doc.Coverage.Issues = append(p.doc.Coverage.Issues, model.Issue{Code: code, Name: name})
+}
+
+// Find each conventional props file independently. MSBuild does not
+// automatically merge the nearest file with same-named ancestors.
+func nearestProps(dir, root, name string) (string, error) {
+	for {
+		file := filepath.Join(dir, name)
+		_, err := os.Lstat(file)
+		if err == nil {
+			return file, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		if dir == root || filepath.Dir(dir) == dir {
+			return "", nil
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+func (p *projectInputs) read(file string) error {
+	info, err := os.Lstat(file)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxPackagesConfigBytes {
+		return fmt.Errorf("invalid NuGet project input %s", file)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxPackagesConfigBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxPackagesConfigBytes {
+		return fmt.Errorf("oversized NuGet project input %s", file)
+	}
+	var project projectXML
+	if err := xml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &project); err != nil {
+		return fmt.Errorf("invalid project XML %s: %w", file, err)
+	}
+	source := common.NewEvidenceSource(file, "nuget-project", data)
+	if file != p.doc.Source {
+		p.doc.Sources = append(p.doc.Sources, file)
+	}
+	if len(project.Imports)+len(project.Choices) > 0 {
+		p.issue("msbuild_evaluation_unavailable", filepath.Base(file))
+	}
+	for _, group := range project.Properties {
+		for _, field := range group.Values {
+			key := strings.ToLower(field.XMLName.Local)
+			if group.Condition != "" || field.Condition != "" {
+				p.props[key] = "?"
+			} else {
+				p.props[key] = strings.TrimSpace(field.Value)
+			}
+		}
+	}
+	for i, group := range project.Groups {
+		positions := map[string]int{}
+		for _, item := range group.Items {
+			kind := item.XMLName.Local
+			j := positions[kind]
+			positions[kind]++
+			if kind != "PackageVersion" && kind != "PackageReference" && kind != "GlobalPackageReference" {
+				continue
+			}
+			if !configID.MatchString(item.Include) {
+				p.issue("msbuild_evaluation_unavailable", kind)
+				continue
+			}
+			ev := source.At(fmt.Sprintf("/Project/ItemGroup/%d/%s/%d", i, kind, j))
+			ev.Method = "manifest-analysis"
+			d := declaration{name: item.Include, version: item.Version, override: item.Override, global: kind == "GlobalPackageReference", evidence: ev}
+			private := item.Private
+			for _, field := range item.Metadata {
+				var value *string
+				switch field.XMLName.Local {
+				case "Version":
+					value = &d.version
+				case "VersionOverride":
+					value = &d.override
+				case "PrivateAssets":
+					value = &private
+				default:
+					continue
+				}
+				if field.Condition != "" || *value != "" {
+					*value = "?"
+				} else {
+					*value = strings.TrimSpace(field.Text)
+				}
+			}
+			d.private = d.global || strings.EqualFold(private, "all")
+			for _, test := range []string{group.Condition, item.Condition} {
+				if test != "" {
+					d.condition = joinConditions(d.condition, "msbuild="+test)
+				}
+			}
+			if kind == "PackageVersion" {
+				key := strings.ToLower(d.name)
+				p.versions[key] = append(p.versions[key], d)
+			} else {
+				p.references = append(p.references, d)
+			}
+		}
+	}
+	return nil
+}
+
+func joinConditions(a, b string) string {
+	if a == "" || a == b {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + " && " + b
+}
+
+var projectVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){0,3}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+var projectProperty = regexp.MustCompile(`\$\(([A-Za-z_][A-Za-z0-9_.-]*)\)`)
+var projectRange = regexp.MustCompile(`^[0-9a-zA-Z*.+,()\[\] -]{1,128}$`)
+
+// Only interpolate literal version properties. Never invoke MSBuild or
+// resolve environment variables, functions, imports or property chains.
+func (p *projectInputs) requirement(raw string) string {
+	if len(raw) > 512 {
+		return ""
+	}
+	value := projectProperty.ReplaceAllStringFunc(raw, func(token string) string {
+		v := p.props[strings.ToLower(token[2:len(token)-1])]
+		if len(v) > 128 || !projectVersion.MatchString(v) {
+			return "?"
+		}
+		return v
+	})
+	value = strings.TrimSpace(value)
+	if projectRange.MatchString(value) && strings.ContainsAny(value, "0123456789*") {
+		return value
+	}
+	return ""
+}
+
+func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm string) {
+	condition := ref.condition
+	evidence := []model.Evidence{ref.evidence}
+	if managed != nil {
+		evidence = append(evidence, managed.evidence)
+		condition = joinConditions(condition, managed.condition)
+	}
+	if condition != "" {
+		p.issue("conditional_graph", ref.name)
+	}
+	if tfm != "" {
+		condition = joinConditions("tfm="+tfm, condition)
+	}
+	spec := p.requirement(version)
+	// A bare NuGet number is an inclusive lower bound. Only [v] pins a release.
+	exact := ""
+	if strings.HasPrefix(spec, "[") && strings.HasSuffix(spec, "]") {
+		if v := strings.TrimSpace(spec[1 : len(spec)-1]); projectVersion.MatchString(v) {
+			exact = v
+		}
+	}
+	context := "nuget=declared"
+	if spec != "" {
+		context += ";requirement=" + spec
+	}
+	if ref.private {
+		context += ";privateAssets=all"
+	}
+	if ref.global {
+		context += ";global=true"
+	}
+	if exact == "" {
+		p.issue("version_unresolved", ref.name)
+	}
+	p.issue("missing_source", ref.name)
+	id := fmt.Sprintf("nuget-project:%d", len(p.doc.Components))
+	c := model.Component{ID: id, Kind: "package", Name: ref.name, Version: exact, Platform: tfm, Context: context, Evidence: evidence}
+	if exact != "" {
+		c.PURL = packageurl.NewPackageURL("nuget", "", ref.name, exact, nil, "").ToString()
+		c.PURLBasis = "ecosystem_inferred"
+	}
+	p.doc.Components = append(p.doc.Components, c)
+	p.doc.Edges = append(p.doc.Edges, model.Edge{From: "root", To: id, Kind: "direct", Condition: condition, Evidence: ref.evidence})
+}
+
+// CollectProject records static direct declarations, never a restore result.
+// The scan root bounds ancestor discovery for recursive repository scans.
+func CollectProject(file, project, root string) (model.Document, error) {
+	dir := filepath.Dir(file)
+	root = filepath.Clean(root)
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return model.Document{}, fmt.Errorf("project outside scan root")
+	}
+	p := projectInputs{doc: common.NewDocument(file, project, "nuget", nil), props: map[string]string{}, versions: map[string][]declaration{}}
+	for _, name := range []string{"Directory.Build.props", "Directory.Packages.props"} {
+		path, err := nearestProps(dir, root, name)
+		if err != nil {
+			return model.Document{}, err
+		}
+		if path != "" {
+			if err := p.read(path); err != nil {
+				return model.Document{}, err
+			}
+		}
+	}
+	if err := p.read(file); err != nil {
+		return model.Document{}, err
+	}
+	p.issue("transitive_graph_unavailable", filepath.Base(file))
+	p.issue("nuget_restore_unverified", filepath.Base(file))
+	tfm := p.props["targetframework"]
+	if !configTFM.MatchString(tfm) || p.props["targetframeworks"] != "" {
+		tfm = ""
+	}
+	mode := strings.ToLower(p.props["managepackageversionscentrally"])
+	override := strings.ToLower(p.props["centralpackageversionoverrideenabled"])
+	for _, ref := range p.references {
+		switch {
+		case ref.global:
+			p.emit(ref, nil, ref.version, tfm)
+		case mode == "false" || mode == "":
+			p.emit(ref, nil, ref.version, tfm)
+		case mode != "true" || ref.version != "":
+			p.issue("msbuild_evaluation_unavailable", ref.name)
+			p.emit(ref, nil, "", tfm)
+		case ref.override != "":
+			if override != "" && override != "true" {
+				p.issue("nuget_override_unavailable", ref.name)
+				ref.override = ""
+			}
+			p.emit(ref, nil, ref.override, tfm)
+		default:
+			versions := p.versions[strings.ToLower(ref.name)]
+			if len(versions) == 0 {
+				p.issue("unresolved_dependency", ref.name)
+				p.emit(ref, nil, "", tfm)
+				continue
+			}
+			// Repeated unconditional entries or repeated selectors cannot
+			// establish a unique version. Do not choose by document order.
+			if ambiguousVersions(versions) {
+				p.issue("ambiguous_dependency", ref.name)
+				p.emit(ref, nil, "", tfm)
+				continue
+			}
+			for _, v := range versions {
+				p.emit(ref, &v, v.version, tfm)
+			}
+		}
+	}
+	common.Finalize(&p.doc)
+	return p.doc, nil
+}
+
+func ambiguousVersions(versions []declaration) bool {
+	if len(versions) < 2 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, v := range versions {
+		if v.condition == "" || seen[v.condition] {
+			return true
+		}
+		seen[v.condition] = true
+	}
+	return false
+}

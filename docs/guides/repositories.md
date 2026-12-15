@@ -120,3 +120,28 @@ ravel scan ./wordpress --all --recursive --output wordpress.cdx.json
 ```
 
 WordPress plugin headers are also detected in OCI images. The scan records files present in the input; activation and distribution origin remain unverified. See [known limits](../reference/limitations.md) for supported layouts and evidence scope.
+
+## NuGet project declarations
+
+Run `ravel scan . --all --recursive` from the repository root to include the
+nearest `Directory.Build.props` and `Directory.Packages.props` for each project.
+Discovery stops at the scan root. Scanning an individual project file reads props
+only in its own directory. No MSBuild tasks or NuGet restore commands run.
+
+Directory scans prefer `packages.lock.json` and then `project.assets.json`
+(including `obj/project.assets.json`). Without either, `--all` includes each
+project as well as any separate legacy `packages.config` inventory. A single
+directory scan prefers the legacy inventory and otherwise requires an unambiguous
+project. Select a project file directly to inspect its declarations.
+
+A `PackageVersion` entry supplies a constraint only for a matching reference.
+A `GlobalPackageReference` adds a development dependency. Static analysis
+recognizes literal version properties, project opt-out, `VersionOverride` and
+`PrivateAssets="all"`. For example, `[1.2.3]` specifies an exact version, while
+`1.2.3` sets a minimum. For the latter, the component has an unknown version
+and retains `requirement=1.2.3` in its context. Neither form proves installation.
+
+Conditions are recorded without selecting a target environment. Custom imports,
+item transforms, property functions, transitive pinning and project-to-project
+resolution require MSBuild evaluation. Declaration coverage is partial and
+`--strict` exits with status 3. Use the restored inputs for the resolved graph.

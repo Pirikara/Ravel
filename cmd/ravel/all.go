@@ -140,6 +140,12 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			var requirements []string
 			if manager == "bundler" {
 				locks, err = bundlerLockFiles(directory)
+			} else if manager == "nuget" {
+				locks, err = nugetFiles(directory, true)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "ravel:", err)
+					return 1
+				}
 			} else if manager == "requirements" {
 				locks, err = requirementsFiles(directory)
 				requirements = locks
@@ -195,6 +201,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 						lock = valid[0]
 						doc, err = python.CollectRequirementsFiles(valid, project)
 					}
+				} else if manager == "nuget" && nuget.IsProject(lock) {
+					doc, err = nuget.CollectProject(lock, filepath.Base(directory), path)
 				} else {
 					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
 				}
@@ -766,7 +774,7 @@ func workflowFiles(directory string) ([]string, error) {
 }
 
 func recursiveCandidate(name string) bool {
-	if isBundlerLockName(name) {
+	if nuget.IsProject(name) || isBundlerLockName(name) {
 		return true
 	}
 	switch name {
@@ -797,6 +805,9 @@ func collectStatic(manager, lock, project string) (model.Document, error) {
 	case "swiftpm":
 		return swiftpm.Collect(lock, project)
 	case "nuget":
+		if nuget.IsProject(lock) {
+			return nuget.CollectProject(lock, project, filepath.Dir(lock))
+		}
 		if filepath.Base(lock) == "project.assets.json" {
 			return nuget.CollectAssets(lock, project)
 		}
