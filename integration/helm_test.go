@@ -18,6 +18,11 @@ func TestHelmChartDependencies(t *testing.T) {
 		if code != 0 || len(doc.Components) != 3 || len(doc.Edges) != 3 || len(doc.Origins) != 3 {
 			t.Fatalf("%v: %d %s %#v", input, code, msg, doc)
 		}
+		for _, edge := range doc.Edges {
+			if !strings.Contains(edge.Condition, "selection=unresolved") {
+				t.Fatalf("lock asserted an active dependency: %+v", edge)
+			}
+		}
 		purls := map[string]bool{}
 		for _, c := range doc.Components {
 			if c.Name == "pear" && c.Version == "1.2.3" {
@@ -45,7 +50,7 @@ func TestHelmChartDependencies(t *testing.T) {
 				t.Fatalf("alias condition: %+v %q", c, conditions[c.ID])
 			}
 		case "alias=orchard-west":
-			if c.Version != "1.2.3" {
+			if c.Version != "1.2.3" || conditions[c.ID] != "" {
 				t.Fatal(c)
 			}
 		default:
@@ -72,6 +77,23 @@ func TestHelmExportAndInputBoundaries(t *testing.T) {
 		out, err := exec.Command(executable, "scan", file, "--format", format).Output()
 		if err != nil || !json.Valid(out) || !strings.Contains(string(out), "charts.example") || strings.Contains(string(out), "pass123") || strings.Contains(string(out), "secret=") {
 			t.Fatalf("%s: %v %s", format, err, out)
+		}
+		var relationships struct {
+			Dependencies  []struct{ DependsOn []string }
+			Relationships []struct{ RelationshipType string }
+		}
+		if err := json.Unmarshal(out, &relationships); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range relationships.Dependencies {
+			if len(d.DependsOn) != 0 {
+				t.Fatal("CycloneDX asserted activation", d)
+			}
+		}
+		for _, r := range relationships.Relationships {
+			if r.RelationshipType == "DEPENDS_ON" {
+				t.Fatal("SPDX asserted activation", r)
+			}
 		}
 	}
 	for _, s := range []string{"dependencies: [", "description: wrong input", "dependencies: []\n---\ndependencies: []", "dependencies: [{name: pear, version: banana}]"} {

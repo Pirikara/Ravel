@@ -101,6 +101,10 @@ func Collect(file, project string) (model.Document, error) {
 			c.Context = "alias=" + dep.Alias
 		}
 		var conditions []string
+		if lock {
+			// Helm's resolver drops activation conditions and tags from lock records.
+			conditions = append(conditions, "selection=unresolved")
+		}
 		if _, err := semver.StrictNewVersion(strings.TrimPrefix(dep.Version, "v")); err == nil {
 			c.Version = dep.Version
 		} else {
