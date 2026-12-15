@@ -49,7 +49,14 @@ func writeSdist(t *testing.T, dir, name string, entries ...sdistMember) string {
 func TestSdistCLI(t *testing.T) {
 	const stem = "example_core-1.2.0rc1"
 	root := t.TempDir()
-	file := writeSdist(t, root, stem+".tar.gz",
+	dist := filepath.Join(root, "dist")
+	if err := os.Mkdir(dist, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dist, "package-lock.json"), []byte("not a source input"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	file := writeSdist(t, dist, stem+".tar.gz",
 		sdistMember{stem + "/pyproject.toml", "[project]\nname = 'Example.Core'\nversion='1.2.0rc1'\n"},
 		sdistMember{stem + "/tests/PKG-INFO", "Name: Other\nVersion: 2\n"},
 		sdistMember{stem + "/PKG-INFO", sdistInfo})

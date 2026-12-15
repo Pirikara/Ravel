@@ -585,7 +585,7 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 				return nil
 			}
 			switch entry.Name() {
-			case ".git", ".hg", ".svn", "node_modules", ".pnpm-store", ".yarn", ".gradle", "target", "build", "dist", "Pods", ".venv", "venv", "__pycache__", ".cache", "testdata", "fixtures", "tmp", "vendor", "obj":
+			case ".git", ".hg", ".svn", "node_modules", ".pnpm-store", ".yarn", ".gradle", "target", "build", "Pods", ".venv", "venv", "__pycache__", ".cache", "testdata", "fixtures", "tmp", "vendor", "obj":
 				return filepath.SkipDir
 			}
 			return nil
