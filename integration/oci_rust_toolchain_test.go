@@ -57,7 +57,8 @@ func TestOCIRustcToolchainRequiresCorroboratedFinalFiles(t *testing.T) {
 		want         bool
 	}{
 		{"split_layers", []ociTestEntry{launcher, library}, []ociTestEntry{manifest}, true},
-		{"oversized_launcher", []ociTestEntry{manifest, library, {name: bpath, data: append(bytes.Clone(launcher.data), make([]byte, (1<<20)+1-len(launcher.data))...), mode: 0755}}, nil, false},
+		{"gnu_launcher_with_debug_data", []ociTestEntry{manifest, library, {name: bpath, data: append(bytes.Clone(launcher.data), make([]byte, 2300000)...), mode: 0755}}, nil, true},
+		{"oversized_launcher", []ociTestEntry{manifest, library, {name: bpath, data: append(bytes.Clone(launcher.data), make([]byte, (8<<20)+1-len(launcher.data))...), mode: 0755}}, nil, false},
 		{"missing_linked_driver", []ociTestEntry{manifest, launcher}, nil, false},
 		{"driver_removed", []ociTestEntry{manifest, launcher, library}, []ociTestEntry{{name: root + "lib/.wh." + driver}}, false},
 		{"legacy_section_name", []ociTestEntry{manifest, library, {name: bpath, data: alternateNames, mode: 0755}}, nil, false},
@@ -87,13 +88,19 @@ func TestOCIRustcToolchainRequiresCorroboratedFinalFiles(t *testing.T) {
 			if tc.name == "oversized_launcher" && (!hasOCICoverageIssue(doc, "rustc_launcher_scan_limited") || doc.Coverage.GraphState != "partial") {
 				t.Fatalf("missing size-limit coverage: %+v", doc.Coverage)
 			}
+			var launcherDigest string
+			for _, entry := range tc.lower {
+				if entry.name == bpath {
+					launcherDigest = fmt.Sprintf("%x", sha256.Sum256(entry.data))
+				}
+			}
 			found := 0
 			for _, c := range doc.Components {
 				if c.Name != "rustc" {
 					continue
 				}
 				found++
-				if c.Version != "1.91.1" || c.PURL != "pkg:generic/rustc@1.91.1" || len(c.Evidence) != 3 || len(c.Hashes) != 1 || c.Hashes[0].Content != fmt.Sprintf("%x", sha256.Sum256(launcher.data)) {
+				if c.Version != "1.91.1" || c.PURL != "pkg:generic/rustc@1.91.1" || len(c.Evidence) != 3 || len(c.Hashes) != 1 || c.Hashes[0].Content != launcherDigest {
 					t.Fatalf("wrong compiler: %+v", c)
 				}
 				locations := map[string]string{}

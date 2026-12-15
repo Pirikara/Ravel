@@ -17,7 +17,12 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-const rustupManifestPath = "lib/rustlib/multirust-channel-manifest.toml"
+const (
+	rustupManifestPath = "lib/rustlib/multirust-channel-manifest.toml"
+	// Some GNU/Linux rustc launchers carry several MiB of debug metadata.
+	// The aggregate limit on captured image files still applies.
+	maxRustcLauncherBytes = 8 << 20
+)
 
 var rustcRelease = regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+(?:-nightly|-beta(?:\.[0-9]+)?)?) \([0-9a-f]{9,40} [0-9]{4}-[0-9]{2}-[0-9]{2}\)$`)
 var rustcDriver = regexp.MustCompile(`^librustc_driver-[0-9a-f]{16}\.so$`)
@@ -50,7 +55,7 @@ func captureRustcFile(input io.Reader, name string, size int64, executable bool,
 	}
 	n := min(size, 64)
 	if launcher {
-		if size > maxImageSystemFileBytes {
+		if size > maxRustcLauncherBytes {
 			change.systemFiles[name] = imageSystemFile{status: "limited"}
 			return input, nil
 		}

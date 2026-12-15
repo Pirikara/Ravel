@@ -142,3 +142,31 @@ func TestOCIJavaReleaseRuntime(t *testing.T) {
 		})
 	}
 }
+
+func TestOCIStatuslessPackageControlRecords(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		ok     bool
+	}{
+		{"", true}, {"Status:\n", false}, {"Status: install ok\n", false},
+	} {
+		layout := ociTestLayout(t)
+		db := "Package: sliced\nVersion: 2.1\nArchitecture: arm64\n" + tc.status + "\nPackage: removed\nStatus: deinstall ok config-files\nVersion: 1\nArchitecture: arm64\n"
+		ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{{name: "var/lib/dpkg/status", data: []byte(db)}}}}))
+		doc, out, code := ociTestScan(t, layout)
+		if !tc.ok {
+			if code != 1 || !strings.Contains(out, "invalid dpkg Status") {
+				t.Fatal(code, out)
+			}
+			continue
+		}
+		if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "sliced" || doc.Components[0].Evidence[0].Collector != "dpkg-control-record" || !hasOCICoverageIssue(doc, "dpkg_installation_status_unverified") {
+			t.Fatal(code, out, doc)
+		}
+		for _, edge := range doc.Edges {
+			if edge.Kind == "installed" {
+				t.Fatal(edge)
+			}
+		}
+	}
+}

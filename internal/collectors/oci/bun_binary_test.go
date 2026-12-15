@@ -20,3 +20,15 @@ func TestBunVersionAcrossReadWindows(t *testing.T) {
 		t.Fatalf("conflicting Bun evidence was reported: version=%q err=%v", version, err)
 	}
 }
+
+func TestBunBaselineBanner(t *testing.T) {
+	for _, tc := range []struct{ platform, arch, want string }{
+		{"x64 baseline", "x64", "1.2.3"}, {"x64 baseline", "arm64", ""}, {"arm64 baseline", "arm64", ""}, {"x64 other", "x64", ""},
+	} {
+		data := []byte("\x00Bun v1.2.3 (Linux " + tc.platform + ")\x00Bun/1.2.3\x00")
+		got, _, err := bunVersionInROData(bytes.NewReader(data), int64(len(data)), tc.arch)
+		if err != nil || got != tc.want {
+			t.Fatal(tc, got, err)
+		}
+	}
+}

@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	nodeRuntimeBinaryPath = "usr/local/bin/node"
-	nodeRuntimeHeaderPath = "usr/local/include/node/node_version.h"
-	maxNodeRuntimeBytes   = 256 << 20
-	maxNodeHeaderBytes    = 64 << 10
+	nodeRuntimeBinaryPath    = "usr/local/bin/node"
+	distrolessNodeBinaryPath = "nodejs/bin/node"
+	nodeRuntimeHeaderPath    = "usr/local/include/node/node_version.h"
+	maxNodeRuntimeBytes      = 256 << 20
+	maxNodeHeaderBytes       = 64 << 10
 )
 
 var nodeEmbeddedVersion = regexp.MustCompile(`\x00node\.js/v([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\x00`)
@@ -178,7 +179,7 @@ func validNodeVersion(version string) bool {
 	return strings.Count(version, ".") == 2
 }
 
-func nodeRuntimeDocument(binaryState nodeRuntimeBinaryState, headerState *nodeRuntimeHeaderState, project string) (model.Document, error) {
+func nodeRuntimeDocument(name string, binaryState nodeRuntimeBinaryState, headerState *nodeRuntimeHeaderState, project string) (model.Document, error) {
 	if binaryState.status != "" || binaryState.version == "" || !validNodeVersion(binaryState.version) {
 		return model.Document{}, errors.New("invalid Node runtime version")
 	}
@@ -191,9 +192,9 @@ func nodeRuntimeDocument(binaryState nodeRuntimeBinaryState, headerState *nodeRu
 	}
 	doc := common.NewDocument(binaryState.evidence.InputPath, project, "node-runtime", nil)
 	id := "node-runtime:" + common.ID(binaryState.evidence.InputPath+"\x00"+binaryState.version)
-	doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: "node", Version: binaryState.version, Context: "location=/" + nodeRuntimeBinaryPath + ";runtime=nodejs", Hashes: []model.Hash{{Alg: "SHA-256", Content: binaryState.digest}}, Evidence: evidence})
+	doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: "node", Version: binaryState.version, Context: "location=/" + name + ";runtime=nodejs", Hashes: []model.Hash{{Alg: "SHA-256", Content: binaryState.digest}}, Evidence: evidence})
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "installed", Evidence: binaryState.evidence})
-	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_graph_unavailable", Name: nodeRuntimeBinaryPath}, model.Issue{Code: "node_runtime_origin_unavailable", Name: nodeRuntimeBinaryPath})
+	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_graph_unavailable", Name: name}, model.Issue{Code: "node_runtime_origin_unavailable", Name: name})
 	common.Finalize(&doc)
 	return doc, nil
 }
