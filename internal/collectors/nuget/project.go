@@ -93,7 +93,36 @@ func nearestProps(dir, root, name string) (string, error) {
 	}
 }
 
-func (p *projectInputs) read(file string) error {
+// Recognize only the conventional first import of a same-named ancestor.
+// The expression is matched as text. No general MSBuild evaluation occurs.
+func importsParentProps(input []byte, name string) bool {
+	if name != "Directory.Build.props" && name != "Directory.Packages.props" {
+		return false
+	}
+	dec := xml.NewDecoder(bytes.NewReader(input))
+	root := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if !root {
+			root = true
+			continue
+		}
+		if el.Name.Local != "Import" || len(el.Attr) != 1 || el.Attr[0].Name.Local != "Project" {
+			return false
+		}
+		value := strings.ReplaceAll(el.Attr[0].Value, " ", "")
+		return value == "$([MSBuild]::GetPathOfFileAbove('"+name+"','$(MSBuildThisFileDirectory)../'))"
+	}
+}
+
+func (p *projectInputs) read(file, root string, depth int) error {
 	info, err := os.Lstat(file)
 	if err != nil {
 		return err
@@ -114,8 +143,22 @@ func (p *projectInputs) read(file string) error {
 		return fmt.Errorf("oversized NuGet project input %s", file)
 	}
 	var project projectXML
-	if err := xml.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &project); err != nil {
+	input := bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	if err := xml.Unmarshal(input, &project); err != nil {
 		return fmt.Errorf("invalid project XML %s: %w", file, err)
+	}
+	dir, name := filepath.Dir(file), filepath.Base(file)
+	if len(project.Imports) == 1 && dir != root && depth < 8 && importsParentProps(input, name) {
+		parent, err := nearestProps(filepath.Dir(dir), root, name)
+		if err != nil {
+			return err
+		}
+		if parent != "" {
+			if err := p.read(parent, root, depth+1); err != nil {
+				return err
+			}
+			project.Imports = nil
+		}
 	}
 	source := common.NewEvidenceSource(file, "nuget-project", data)
 	if file != p.doc.Source {
@@ -244,6 +287,11 @@ func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm
 	context := "nuget=declared"
 	if spec != "" {
 		context += ";requirement=" + spec
+	} else if version != "" {
+		p.issue("msbuild_evaluation_unavailable", ref.name)
+		if len(version) <= 128 && projectProperty.FindString(version) == version {
+			context += ";requirement-expression=" + version
+		}
 	}
 	if ref.private {
 		context += ";privateAssets=all"
@@ -281,12 +329,12 @@ func CollectProject(file, project, root string) (model.Document, error) {
 			return model.Document{}, err
 		}
 		if path != "" {
-			if err := p.read(path); err != nil {
+			if err := p.read(path, root, 0); err != nil {
 				return model.Document{}, err
 			}
 		}
 	}
-	if err := p.read(file); err != nil {
+	if err := p.read(file, root, 0); err != nil {
 		return model.Document{}, err
 	}
 	p.issue("transitive_graph_unavailable", filepath.Base(file))

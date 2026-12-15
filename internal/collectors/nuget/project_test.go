@@ -121,6 +121,9 @@ func TestProjectLocalDeclarations(t *testing.T) {
 		t.Fatal(err, doc)
 	}
 	for _, c := range doc.Components {
+		if c.Name == "Unknown" && !strings.Contains(c.Context, "requirement-expression=$(Unresolved)") {
+			t.Fatal(c)
+		}
 		if c.Name == "Exact" {
 			if c.Version != "1.2.3" || c.PURLBasis != "ecosystem_inferred" {
 				t.Fatal(c)
@@ -149,5 +152,25 @@ func TestProjectDuplicateManagedVersions(t *testing.T) {
 	doc, err := CollectProject(app, "demo", dir)
 	if err != nil || len(doc.Components) != 1 || doc.Components[0].Version != "" {
 		t.Fatal(err, doc)
+	}
+}
+
+func TestProjectExplicitParentProps(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "src")
+	putProject(t, filepath.Join(root, "Directory.Build.props"), `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>`)
+	putProject(t, filepath.Join(dir, "Directory.Packages.props"), `<Project><ItemGroup><PackageVersion Include="A" Version="[1.0]"/></ItemGroup></Project>`)
+	app := putProject(t, filepath.Join(dir, "App.csproj"), `<Project><ItemGroup><PackageReference Include="A"/></ItemGroup></Project>`)
+	const parent = `<Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))"/>`
+	for _, tc := range []struct{ body, scope, want string }{
+		{parent, root, "1.0"}, {parent, dir, ""}, {"", root, ""},
+		{"<PropertyGroup/>" + parent, root, ""},
+		{strings.Replace(parent, "<Import ", "<Import Condition='false' ", 1), root, ""},
+	} {
+		putProject(t, filepath.Join(dir, "Directory.Build.props"), "<Project>"+tc.body+"</Project>")
+		doc, err := CollectProject(app, "test", tc.scope)
+		if err != nil || len(doc.Components) != 1 || doc.Components[0].Version != tc.want {
+			t.Fatal(tc, err, doc)
+		}
 	}
 }

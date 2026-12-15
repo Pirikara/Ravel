@@ -125,6 +125,8 @@ WordPress plugin headers are also detected in OCI images. The scan records files
 
 Run `ravel scan . --all --recursive` from the repository root to include the
 nearest `Directory.Build.props` and `Directory.Packages.props` for each project.
+A leading, unconditional `GetPathOfFileAbove` import of the same props filename
+starting one directory up is recognized for up to eight parent levels.
 Discovery stops at the scan root. Scanning an individual project file reads props
 only in its own directory. No MSBuild tasks or NuGet restore commands run.
 

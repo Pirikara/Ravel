@@ -24,6 +24,20 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_nuget_declared_pin_normalization_is_narrow(self):
+        pop = population('nuget')
+        pop['lifecycle'] = 'declared'
+        for version, expected in [('[1.0]', 'exact'), ('[1.0,2.0)', 'mismatch'),
+                                  ('[$(Version)]', 'mismatch'), ('1.*', 'mismatch')]:
+            item = {'id': 'x', 'type': 'dotnet', 'name': 'Example', 'version': version}
+            result = compare.adapt_syft(syft(item), pop)
+            self.assertEqual(result['coordinate_state'], expected)
+            if expected == 'exact':
+                self.assertEqual(result['records'][0]['evidence']['reported_version'], version)
+        pop['lifecycle'] = 'resolved-declaration'
+        item['version'] = '[1.0]'
+        self.assertEqual(compare.adapt_syft(syft(item), pop)['coordinate_state'], 'mismatch')
+
     def test_syft_action_and_plugin_catalogers(self):
         for typ, family in [('github-action', 'github-actions'), ('github-action-workflow', 'github-actions'),
                             ('wordpress-plugin', 'wordpress')]:
