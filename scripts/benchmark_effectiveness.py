@@ -118,6 +118,8 @@ def format_stratum(case):
             formats.add('apk-adb' if raw.startswith(b'ADB') else 'apk-installed')
         elif path.suffix in {'.jar', '.war', '.whl', '.egg', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'}:
             formats.add(path.suffix[1:]+'-artifact')
+        elif name.endswith(('.tar.gz', '.tar.bz2')):
+            formats.add('sdist-artifact')
         elif path.suffix == '.egg-info':
             formats.add('python-egg-info')
         elif 'conda-meta' in path.parts and path.suffix == '.json':

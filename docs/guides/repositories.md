@@ -17,7 +17,17 @@ ravel scan path/to/polyglot-project --all --recursive --output combined.cdx.json
 
 `--all` combines static inputs in one directory. `--recursive` also scans subprojects while skipping generated directories and test fixtures such as `.git`, `node_modules`, `vendor`, `tmp`, and `fixtures`. Archives are not automatically discovered. If multiple JavaScript lockfiles coexist, Ravel uses `package.json`'s `packageManager` field; otherwise select a manager explicitly.
 
-Add `--include-archives` to `--all --recursive` to inspect checked-in Debian `.deb`/`.udeb`/`.ddeb`, RPM `.rpm`, JAR/WAR, wheel, zipped Python egg, npm `.tgz`, NuGet `.nupkg`, and Ruby `.gem` files in the selected trees. Use `--include-test-and-vendor` too when test fixtures or vendored archives are relevant. Invalid archives and `.tgz` files without identifiable npm package metadata are reported as skipped coverage issues. Each archive is an observed artifact; its presence does not establish that it is installed or required by the project. Archive discovery stops after 10,000 candidates. Container image tar files are scanned by direct path instead.
+Add `--include-archives` to `--all --recursive` to inspect checked-in Debian `.deb`/`.udeb`/`.ddeb`, RPM `.rpm`, JAR/WAR, wheel, zipped Python egg, Python source distribution, npm `.tgz`, NuGet `.nupkg`, and Ruby `.gem` files in the selected trees. Archive discovery includes `dist/` directories. Lockfiles under `dist/` stay outside normal recursive source discovery. Use `--include-test-and-vendor` too when test fixtures or vendored archives are relevant. Invalid archives and `.tgz` files without identifiable npm package metadata are reported as skipped coverage issues. Each archive is an observed artifact; its presence does not establish that it is installed or required by the project. Archive discovery stops after 10,000 candidates. Container image tar files are scanned by direct path instead.
+
+For a Python source distribution, run `ravel scan example_lib-1.2.tar.gz`.
+Ravel checks the archive filename and single top-level directory against
+`PKG-INFO` under that directory. It reads gzip and legacy bzip2 streams,
+records a compression mismatch when the suffix disagrees, and hashes the
+original archive. It never runs a build backend. Nested metadata and
+`Requires-Dist` entries do not establish additional bundled packages.
+An archive without root distribution metadata is ignored during discovery.
+The limits are 512 MiB each for compressed and expanded data, 10,000 entries
+and 2 MiB for the metadata file.
 
 Recursive scans keep valid inputs when a scan entrypoint beneath `test/` or `tests/` cannot be parsed. A root requirements file that includes a malformed file under a test directory still fails the scan. The report records `collector_skipped_invalid_input` with its path, marks coverage partial, and fails under `--strict`. Selecting the invalid file explicitly still fails.
 
