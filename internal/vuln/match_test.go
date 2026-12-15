@@ -111,7 +111,11 @@ func TestCVEVersionChanges(t *testing.T) {
 }
 
 func TestEvidenceForLocalArchiveAndSystemPackage(t *testing.T) {
-	for _, collector := range []string{"npm-archive", "python-wheel"} {
+	egg := model.Component{Name: "Example_Lib", PURL: "pkg:generic/pypi/Example_Lib@1.0", Evidence: []model.Evidence{{Collector: "python-egg"}}}
+	if key := componentKey(egg); key != (coordinate{"pypi", "example-lib"}) {
+		t.Fatal(key)
+	}
+	for _, collector := range []string{"npm-archive", "python-wheel", "python-egg"} {
 		origins := []model.Origin{{Kind: "local", Evidence: model.Evidence{Method: "artifact-inspection", Collector: collector}}}
 		if got := identityIssue(model.Component{}, origins); got != "" {
 			t.Fatalf("%s archive: %s", collector, got)

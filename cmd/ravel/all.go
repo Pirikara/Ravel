@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,6 +76,12 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 	var inputs []model.Document
 	var skipped []model.Issue
 	var observed []string
+	rememberRequirements := func(err error) {
+		var failed *python.RequirementsError
+		if errors.As(err, &failed) {
+			observed = append(observed, failed.Inputs...)
+		}
+	}
 	var wordpressFiles []string
 	runtimeDeclarations := runtimeversion.Result{}
 	project := filepath.Base(filepath.Clean(path))
@@ -137,6 +144,12 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				locks, err = requirementsFiles(directory)
 				requirements = locks
 				if len(locks) > 1 {
+					for _, input := range locks[1:] {
+						if samePath(output, input) || report != "" && samePath(report, input) {
+							fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite an input")
+							return 2
+						}
+					}
 					locks = locks[:1]
 				}
 			} else if manager == "gemspec" {
@@ -171,14 +184,24 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				var doc model.Document
 				var err error
 				if manager == "requirements" && len(requirements) > 1 {
-					doc, err = python.CollectRequirementsFiles(requirements, filepath.Base(filepath.Clean(directory)))
+					project := filepath.Base(filepath.Clean(directory))
+					doc, err = python.CollectRequirementsFiles(requirements, project)
+					if err != nil && recursive && inTestVendorTree(path, lock, includeTestVendor) {
+						rememberRequirements(err)
+						valid := validTestRequirements(requirements, project, &skipped, rememberRequirements)
+						if len(valid) == 0 {
+							continue
+						}
+						lock = valid[0]
+						doc, err = python.CollectRequirementsFiles(valid, project)
+					}
 				} else {
 					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
 				}
 				if err != nil {
-					if includeTestVendor && inTestVendorTree(path, lock) {
-						fmt.Fprintf(os.Stderr, "ravel: skipped %s: %v\n", lock, err)
-						skipped = append(skipped, model.Issue{Code: "collector_skipped_invalid_input", Name: manager, Scope: lock})
+					if recursive && inTestVendorTree(path, lock, includeTestVendor) {
+						rememberRequirements(err)
+						skipped = append(skipped, invalidTestInput(manager, lock, err))
 						continue
 					}
 					fmt.Fprintf(os.Stderr, "ravel: %s: %v\n", manager, err)
@@ -288,6 +311,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				doc, collectErr = javaarchive.Collect(archive.path, project)
 			case "ruby-gem":
 				doc, collectErr = bundler.CollectArchive(archive.path, project)
+			case "python-egg":
+				doc, collectErr = python.CollectEgg(archive.path, project)
 			case "python-wheel":
 				doc, collectErr = python.CollectWheel(archive.path, project)
 			case "npm-archive":
@@ -300,7 +325,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				skipped = append(skipped, model.Issue{Code: "collector_skipped_invalid_input", Name: archive.manager, Scope: archive.path})
 				continue
 			}
-			if archive.manager == "npm-archive" && (len(doc.Components) != 1 || doc.Components[0].Kind != "package") {
+			if (archive.manager == "npm-archive" || archive.manager == "python-egg") && (len(doc.Components) != 1 || doc.Components[0].Kind != "package") {
 				skipped = append(skipped, model.Issue{Code: "collector_skipped_unidentified_archive", Name: archive.manager, Scope: archive.path})
 				continue
 			}
@@ -563,6 +588,8 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 			manager = "java-archive"
 		case strings.HasSuffix(lower, ".gem"):
 			manager = "ruby-gem"
+		case strings.HasSuffix(lower, ".egg"):
+			manager = "python-egg"
 		case strings.HasSuffix(lower, ".whl"):
 			manager = "python-wheel"
 		case strings.HasSuffix(lower, ".nupkg"):
@@ -589,13 +616,37 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 	return candidates, err
 }
 
-func inTestVendorTree(root, path string) bool {
+func invalidTestInput(manager, input string, err error) model.Issue {
+	var fileErr *os.PathError
+	if manager == "requirements" && errors.As(err, &fileErr) {
+		input = fileErr.Path
+	}
+	fmt.Fprintf(os.Stderr, "ravel: skipped %s: %v\n", input, err)
+	return model.Issue{Code: "collector_skipped_invalid_input", Name: manager, Scope: input}
+}
+
+// Only retry individually after a failed batch in a test or vendor tree.
+// Recollect valid entrypoints together so shared includes stay deduplicated.
+func validTestRequirements(files []string, project string, skipped *[]model.Issue, remember func(error)) []string {
+	var valid []string
+	for _, file := range files {
+		if _, err := python.CollectRequirements(file, project); err != nil {
+			remember(err)
+			*skipped = append(*skipped, invalidTestInput("requirements", file, err))
+			continue
+		}
+		valid = append(valid, file)
+	}
+	return valid
+}
+
+func inTestVendorTree(root, path string, includeTestVendor bool) bool {
 	relative, err := filepath.Rel(root, path)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return false
 	}
 	for _, part := range strings.Split(relative, string(filepath.Separator)) {
-		if isTestVendorDirectory(part) {
+		if part == "test" || part == "tests" || includeTestVendor && isTestVendorDirectory(part) {
 			return true
 		}
 	}

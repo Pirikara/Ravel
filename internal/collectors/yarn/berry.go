@@ -89,11 +89,29 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 	} else if len(queue) > 1 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_dependency", Name: "Yarn project root"})
 	}
+	var resolutions map[string]string
 	if len(queue) == 1 && queue[0].root {
 		manifestPath := filepath.Join(filepath.Dir(file), "package.json")
 		if manifestData, err := os.ReadFile(manifestPath); err == nil {
-			var m struct{ Name, Version string }
+			var m struct {
+				Name, Version string
+				Resolutions   map[string]json.RawMessage
+			}
 			if json.Unmarshal(manifestData, &m) == nil && m.Name == queue[0].name {
+				resolutions = make(map[string]string)
+				for key, raw := range m.Resolutions {
+					var value string
+					// Without evaluating selector order a parent-specific rule
+					// could take precedence over a bare name. Only use the
+					// fallback for a manifest consisting of simple rules.
+					if !classicName.MatchString(key) {
+						resolutions = nil
+						break
+					}
+					if json.Unmarshal(raw, &value) == nil && value != "" {
+						resolutions[key] = value
+					}
+				}
 				e := common.Evidence(manifestPath, "yarn-manifest", "", manifestData)
 				doc.Root = &model.ProjectIdentity{Name: m.Name, Version: m.Version, Evidence: e, Licenses: licensing.JSONFields(manifestData, e)}
 				common.CollectNodeDevelopment(&doc, "root", manifestData, e)
@@ -141,7 +159,12 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 				continue
 			}
 			descriptor := berryDescriptor(depName, rangeText)
-			target := descriptors[descriptor]
+			target, listed := descriptors[descriptor]
+			// A plain root override may replace the requested descriptor in the
+			// lock. Never guess by package name or override an ambiguous record.
+			if replacement, ok := resolutions[depName]; !listed && ok && strings.HasPrefix(descriptor, depName+"@npm:") {
+				target = descriptors[berryDescriptor(depName, replacement)]
+			}
 			// Relative patch descriptors are bound to the requesting package by Yarn.
 			// Only accept the literal bound key present in this lockfile.
 			if target.ref == "" && strings.HasPrefix(rangeText, "patch:") && !strings.Contains(rangeText, "locator=") {

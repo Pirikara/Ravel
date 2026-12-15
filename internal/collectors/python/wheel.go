@@ -27,6 +27,16 @@ type wheelHeader struct {
 // CollectWheel observes one wheel archive. Its metadata declares a package,
 // but neither the archive nor its filename proves which index served it.
 func CollectWheel(file, project string) (model.Document, error) {
+	return collectDistributionArchive(file, project, "python-wheel")
+}
+
+// CollectEgg reads the distribution metadata of a zipped Python egg.
+func CollectEgg(file, project string) (model.Document, error) {
+	return collectDistributionArchive(file, project, "python-egg")
+}
+
+func collectDistributionArchive(file, project, manager string) (model.Document, error) {
+	egg := manager == "python-egg"
 	input, err := os.Open(file)
 	if err != nil {
 		return model.Document{}, err
@@ -37,14 +47,14 @@ func CollectWheel(file, project string) (model.Document, error) {
 		return model.Document{}, err
 	}
 	if info.IsDir() || info.Size() < 0 || info.Size() > maxWheelBytes {
-		return model.Document{}, fmt.Errorf("wheel is not a file or exceeds %d bytes", maxWheelBytes)
+		return model.Document{}, fmt.Errorf("Python archive is not a file or exceeds %d bytes", maxWheelBytes)
 	}
 	archive, err := zip.NewReader(input, info.Size())
 	if err != nil {
-		return model.Document{}, fmt.Errorf("invalid wheel archive: %w", err)
+		return model.Document{}, fmt.Errorf("invalid Python archive: %w", err)
 	}
 	if len(archive.File) > maxWheelEntries {
-		return model.Document{}, fmt.Errorf("wheel archive contains too many entries")
+		return model.Document{}, fmt.Errorf("Python archive contains too many entries")
 	}
 	if _, err := input.Seek(0, io.SeekStart); err != nil {
 		return model.Document{}, err
@@ -54,21 +64,25 @@ func CollectWheel(file, project string) (model.Document, error) {
 		return model.Document{}, err
 	}
 	digest := hex.EncodeToString(hasher.Sum(nil))
-	doc := common.NewDocument(file, project, "python-wheel", nil)
+	doc := common.NewDocument(file, project, manager, nil)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "artifact_graph_partial"})
-	ev := model.Evidence{Collector: "python-wheel", InputPath: file, InputDigest: "sha256:" + digest, Method: "artifact-inspection"}
-	component := model.Component{ID: "python-wheel:" + common.ID(digest), Kind: "file", Name: filepath.Base(file), Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{ev}}
+	ev := model.Evidence{Collector: manager, InputPath: file, InputDigest: "sha256:" + digest, Method: "artifact-inspection"}
+	component := model.Component{ID: manager + ":" + common.ID(digest), Kind: "file", Name: filepath.Base(file), Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{ev}}
 	var metadata *zip.File
 	var folder string
 	entryCount := map[string]int{}
 	for _, entry := range archive.File {
 		entryCount[entry.Name]++
-		if entry.FileInfo().IsDir() || !strings.HasSuffix(entry.Name, ".dist-info/METADATA") || strings.Count(entry.Name, "/") != 1 || path.Clean(entry.Name) != entry.Name {
+		if egg {
+			if entry.Name != "EGG-INFO/PKG-INFO" || !entry.Mode().IsRegular() {
+				continue
+			}
+		} else if entry.FileInfo().IsDir() || !strings.HasSuffix(entry.Name, ".dist-info/METADATA") || strings.Count(entry.Name, "/") != 1 || path.Clean(entry.Name) != entry.Name {
 			continue
 		}
 		if metadata == nil {
 			metadata = entry
-			folder = strings.TrimSuffix(entry.Name, "/METADATA")
+			folder = path.Dir(entry.Name)
 		} else {
 			metadata = nil
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_archive_metadata"})
@@ -79,11 +93,11 @@ func CollectWheel(file, project string) (model.Document, error) {
 		if len(doc.Coverage.Issues) == 1 {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_archive_metadata"})
 		}
-	} else if entryCount[folder+"/METADATA"] != 1 || entryCount[folder+"/WHEEL"] != 1 || entryCount[folder+"/RECORD"] != 1 {
+	} else if entryCount[metadata.Name] != 1 || !egg && (entryCount[folder+"/WHEEL"] != 1 || entryCount[folder+"/RECORD"] != 1) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 	} else {
 		if metadata.UncompressedSize64 > maxWheelMetadata {
-			return model.Document{}, fmt.Errorf("wheel METADATA exceeds %d bytes", maxWheelMetadata)
+			return model.Document{}, fmt.Errorf("Python archive metadata exceeds %d bytes", maxWheelMetadata)
 		}
 		reader, err := metadata.Open()
 		if err != nil {
@@ -92,18 +106,28 @@ func CollectWheel(file, project string) (model.Document, error) {
 		data, err := io.ReadAll(io.LimitReader(reader, maxWheelMetadata+1))
 		_ = reader.Close()
 		if err != nil || len(data) > maxWheelMetadata {
-			return model.Document{}, fmt.Errorf("wheel METADATA could not be read within limit")
+			return model.Document{}, fmt.Errorf("Python archive metadata could not be read within limit")
 		}
 		headers, ok := parseWheelHeaders(data)
 		name, version := singleWheelHeader(headers, "name"), singleWheelHeader(headers, "version")
 		stem := strings.TrimSuffix(folder, ".dist-info")
 		fileName := strings.ToLower(filepath.Base(file))
-		if !ok || name == "" || version == "" || strings.ToLower(stem) != wheelNameToken(name)+"-"+wheelVersionToken(version) || !strings.HasPrefix(fileName, strings.ToLower(stem)+"-") {
+		if egg {
+			ok = ok && singleWheelHeader(headers, "metadata-version") != "" && !strings.ContainsAny(name+version, " /\\\r\n\t")
+		} else {
+			ok = ok && strings.ToLower(stem) == wheelNameToken(name)+"-"+wheelVersionToken(version) && strings.HasPrefix(fileName, strings.ToLower(stem)+"-")
+		}
+		if !ok || name == "" || version == "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
 			component.Kind, component.Name, component.Version = "package", name, version
 			licenseEvidence := ev
-			licenseEvidence.Pointer = "/" + folder + "/METADATA"
+			licenseEvidence.Pointer = "/" + metadata.Name
+			if egg {
+				component.PURL = purl(name, version)
+				component.PURLBasis = "ecosystem_inferred"
+				component.Evidence[0].Pointer = licenseEvidence.Pointer
+			}
 			component.Licenses = metadataLicenses(headers, licenseEvidence)
 			for _, h := range headers {
 				if h.name == "requires-dist" {

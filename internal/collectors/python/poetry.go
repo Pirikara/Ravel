@@ -14,25 +14,30 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
+type poetryFile struct {
+	Hash string `toml:"hash"`
+}
+
 type poetryLock struct {
 	Package  []poetryPackage `toml:"package"`
 	Metadata struct {
-		LockVersion    string `toml:"lock-version"`
-		PythonVersions string `toml:"python-versions"`
+		LockVersion    string                  `toml:"lock-version"`
+		Files          map[string][]poetryFile `toml:"files"`
+		PythonVersions string                  `toml:"python-versions"`
 	} `toml:"metadata"`
 }
 
 type poetryPackage struct {
+	Category     string         `toml:"category"`
+	Marker       string         `toml:"marker"`
 	Name         string         `toml:"name"`
 	Version      string         `toml:"version"`
 	Optional     bool           `toml:"optional"`
 	Groups       []string       `toml:"groups"`
 	Markers      any            `toml:"markers"`
 	Dependencies map[string]any `toml:"dependencies"`
-	Files        []struct {
-		Hash string `toml:"hash"`
-	} `toml:"files"`
-	Source struct {
+	Files        []poetryFile   `toml:"files"`
+	Source       struct {
 		Type              string `toml:"type"`
 		URL               string `toml:"url"`
 		Reference         string `toml:"reference"`
@@ -48,9 +53,10 @@ type poetryManifest struct {
 	} `toml:"project"`
 	Tool struct {
 		Poetry struct {
-			Dependencies map[string]any      `toml:"dependencies"`
-			Extras       map[string][]string `toml:"extras"`
-			Group        map[string]struct {
+			DevDependencies map[string]any      `toml:"dev-dependencies"`
+			Dependencies    map[string]any      `toml:"dependencies"`
+			Extras          map[string][]string `toml:"extras"`
+			Group           map[string]struct {
 				Dependencies map[string]any `toml:"dependencies"`
 			} `toml:"group"`
 		} `toml:"poetry"`
@@ -74,12 +80,17 @@ func CollectPoetry(file, project string) (model.Document, error) {
 	if err := toml.Unmarshal(data, &lock); err != nil {
 		return model.Document{}, fmt.Errorf("invalid poetry.lock: %w", err)
 	}
-	if lock.Metadata.LockVersion != "1.1" && lock.Metadata.LockVersion != "2.0" && lock.Metadata.LockVersion != "2.1" {
+	if lock.Metadata.LockVersion != "1.0" && lock.Metadata.LockVersion != "1.1" && lock.Metadata.LockVersion != "2.0" && lock.Metadata.LockVersion != "2.1" {
 		return model.Document{}, fmt.Errorf("unsupported poetry.lock version %q", lock.Metadata.LockVersion)
 	}
 	doc := common.NewDocument(file, project, "poetry", data)
 	if value := lock.Metadata.PythonVersions; value != "" {
 		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "poetry-lock", "/metadata/python-versions", data))
+	}
+	// V1 stores files by distribution name, across all versions.
+	counts := make(map[string]int)
+	for _, pkg := range lock.Package {
+		counts[normalized(pkg.Name)]++
 	}
 	byName := map[string][]poetryNode{}
 	for i, pkg := range lock.Package {
@@ -97,10 +108,21 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			component.PURL = purl(pkg.Name, pkg.Version)
 			component.PURLBasis = "ecosystem_inferred"
 		}
+		if pkg.Files == nil && strings.HasPrefix(lock.Metadata.LockVersion, "1.") && pkg.Source.Type == "" && counts[normalized(pkg.Name)] == 1 {
+			pkg.Files = lock.Metadata.Files[pkg.Name]
+		}
 		if len(pkg.Files) == 1 {
 			component.Hashes = common.HexSHA256(strings.TrimPrefix(pkg.Files[0].Hash, "sha256:"))
 		}
 		doc.Components = append(doc.Components, component)
+		if strings.HasPrefix(lock.Metadata.LockVersion, "1.") {
+			if len(pkg.Groups) == 0 && pkg.Category != "" {
+				pkg.Groups = []string{pkg.Category}
+			}
+			if pkg.Markers == nil && pkg.Marker != "" {
+				pkg.Markers = pkg.Marker
+			}
+		}
 		condition := poetryPackageCondition(pkg)
 		if condition != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: pkg.Name})
@@ -182,21 +204,22 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		}
 		roots := []rootDependency{}
 		seenRoots := map[string]int{}
-		addRoot := func(name, condition string, spec any) int {
+		addRoot := func(name, condition string, spec any, pointer string) {
 			key := normalized(name) + "|" + condition + "|" + poetryVersionText(spec)
-			if index, exists := seenRoots[key]; exists {
-				// Equivalent PyPI spellings can occur in the same group.
-				// Select their evidence consistently across map iterations.
-				if name < roots[index].name {
-					roots[index].name = name
-					roots[index].pointer = "/dependencies/" + name
-				}
-				return index
+			if pointer == "" {
+				pointer = "/dependencies/" + name
 			}
-			index := len(roots)
-			seenRoots[key] = index
-			roots = append(roots, rootDependency{name: name, condition: condition, pointer: "/dependencies/" + name, spec: spec})
-			return index
+			candidate := rootDependency{name: name, condition: condition, pointer: pointer, spec: spec}
+			if index, exists := seenRoots[key]; exists {
+				// Keep the spelling, specifier and evidence from one declaration.
+				prev := roots[index]
+				if name < prev.name || name == prev.name && pointer < prev.pointer {
+					roots[index] = candidate
+				}
+				return
+			}
+			seenRoots[key] = len(roots)
+			roots = append(roots, candidate)
 		}
 		addRequirement := func(req, scope, pointer string) {
 			match := requirementName.FindStringSubmatch(req)
@@ -211,10 +234,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 					spec = "==" + parsed.exactVersion
 				}
 			}
-			index := addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec)
-			if pointer != "" {
-				roots[index].pointer = pointer
-			}
+			addRoot(match[1], strings.Join(nonempty(scope, marker), " && "), spec, pointer)
 		}
 		for _, req := range manifest.Project.Dependencies {
 			addRequirement(req, "", "")
@@ -247,17 +267,22 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				optional, _ := fields["optional"].(bool)
 				if extras := extrasByDependency[normalized(name)]; optional && len(extras) > 0 {
 					for _, extra := range extras {
-						addRoot(name, strings.Join(nonempty("extra="+extra, poetryDependencyCondition(variant)), " && "), variant)
+						addRoot(name, strings.Join(nonempty("extra="+extra, poetryDependencyCondition(variant)), " && "), variant, "")
 					}
 					continue
 				}
-				addRoot(name, poetryDependencyCondition(variant), variant)
+				addRoot(name, poetryDependencyCondition(variant), variant, "")
+			}
+		}
+		for name, spec := range manifest.Tool.Poetry.DevDependencies {
+			for _, variant := range poetryVariants(spec) {
+				addRoot(name, strings.Join(nonempty("group=dev", poetryDependencyCondition(variant)), " && "), variant, "/tool/poetry/dev-dependencies/"+name)
 			}
 		}
 		for group, entry := range manifest.Tool.Poetry.Group {
 			for name, spec := range entry.Dependencies {
 				for _, variant := range poetryVariants(spec) {
-					addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(variant)), " && "), variant)
+					addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(variant)), " && "), variant, "")
 				}
 			}
 		}
@@ -279,7 +304,10 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			if to.ref == "" {
 				continue
 			}
-			condition := strings.Join(nonempty(root.condition, to.condition), " && ")
+			condition := to.condition
+			if root.condition != to.condition && !strings.HasPrefix(to.condition, root.condition+" && ") {
+				condition = strings.Join(nonempty(root.condition, to.condition), " && ")
+			}
 			key := to.ref + "\x00" + condition
 			if seenEdges[key] {
 				continue

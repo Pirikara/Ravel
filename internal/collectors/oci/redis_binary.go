@@ -21,7 +21,10 @@ const (
 const redisVersionExpression = `[1-9][0-9]{0,2}\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})`
 
 var (
-	redisInfoVersionPattern  = regexp.MustCompile(`\x00(` + redisVersionExpression + `)\x00\x00# Server\r\nredis_version:%s\r\n`)
+	// Depending on the linker, the release string immediately precedes
+	// either the INFO template or the startup logo. Both layouts require
+	// the server and INFO markers and an independent matching build ID.
+	redisReleasePattern      = regexp.MustCompile(`\x00(` + redisVersionExpression + `)\x00{1,8}(?:# Server\r\nredis_version:%s\r\n| {16}_\._[^\x00]{0,224}Redis Open Source[^\x00]{0,96}%s \(%s/%d\) %s bit\n)`)
 	redisBuildVersionPattern = regexp.MustCompile(`\x00(` + redisVersionExpression + `)buildkitsandbox-[0-9]{1,32}\x00`)
 )
 
@@ -70,16 +73,17 @@ func inspectRedisBinary(data []byte, source, project, filename string) (document
 }
 
 func redisVersionInROData(data []byte) (string, int, bool) {
-	if !bytes.Contains(data, []byte("\x00Redis server %s\n\x00")) {
+	if !bytes.Contains(data, []byte("\x00Redis server %s\n\x00")) ||
+		!bytes.Contains(data, []byte("\x00# Server\r\nredis_version:%s\r\n")) {
 		return "", -1, false
 	}
-	infoMatches := redisInfoVersionPattern.FindAllSubmatchIndex(data, 9)
+	releaseMatches := redisReleasePattern.FindAllSubmatchIndex(data, 9)
 	buildMatches := redisBuildVersionPattern.FindAllSubmatchIndex(data, 9)
-	if len(infoMatches) == 0 || len(infoMatches) > 8 || len(buildMatches) == 0 || len(buildMatches) > 8 {
+	if len(releaseMatches) == 0 || len(releaseMatches) > 8 || len(buildMatches) == 0 || len(buildMatches) > 8 {
 		return "", -1, false
 	}
 	version, offset := "", -1
-	for _, match := range infoMatches {
+	for _, match := range releaseMatches {
 		candidate := string(data[match[2]:match[3]])
 		if version != "" && version != candidate {
 			return "", -1, false

@@ -342,3 +342,130 @@ func TestScanAllSelectsDeclaredJSManager(t *testing.T) {
 		t.Fatalf("ambiguous JavaScript lockfiles accepted: %v %s", err, out)
 	}
 }
+
+func TestRecursiveInvalidTestLock(t *testing.T) {
+	root := t.TempDir()
+	bad := filepath.Join(root, "tests", "nested", "yarn.lock")
+	if err := os.MkdirAll(filepath.Dir(bad), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("# placeholder only\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "requirements.txt"), []byte("example==1.2.3\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range [][]string{nil, {"--include-test-and-vendor"}} {
+		args := append([]string{"scan", root, "--all", "--recursive", "--format", "ravel-json"}, opts...)
+		out, err := exec.Command(executable, args...).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc model.Document
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, i := range doc.Coverage.Issues {
+			if i.Code == "collector_skipped_invalid_input" && i.Name == "yarn" && strings.HasSuffix(i.Scope, "tests/nested/yarn.lock") {
+				found = true
+			}
+		}
+		if !found || len(doc.Components) != 1 || doc.Components[0].Name != "example" || doc.Coverage.GraphState != "partial" {
+			t.Fatal(doc.Coverage)
+		}
+		cmd := exec.Command(executable, append(args, "--strict")...)
+		if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 3 {
+			t.Fatalf("strict: %v", err)
+		}
+	}
+	if err := exec.Command(executable, "scan", bad).Run(); err == nil {
+		t.Fatal("explicitly selected invalid lock accepted")
+	}
+	if err := os.Rename(bad, filepath.Join(root, "yarn.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(executable, "scan", root, "--all", "--recursive").Run(); err == nil {
+		t.Fatal("invalid root lock accepted")
+	}
+}
+
+func TestRecursiveTestRequirementsKeepValidEntrypoints(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tests")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"requirements-a.txt": "example==1.2.3\n-r shared.in\n",
+		"requirements-b.txt": "\xff",
+		"requirements-c.txt": "-r shared.in\n",
+		"shared.in":          "common==1.1.1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"scan", root, "--all", "--recursive", "--format", "ravel-json"}
+	out, err := exec.Command(executable, args...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc model.Document
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "requirements-b.txt")
+	var skipped []string
+	for _, issue := range doc.Coverage.Issues {
+		if issue.Code == "collector_skipped_invalid_input" {
+			skipped = append(skipped, issue.Scope)
+		}
+	}
+	if len(doc.Components) != 2 || len(skipped) != 1 || skipped[0] != bad {
+		t.Fatal(doc.Components, skipped)
+	}
+	cmd := exec.Command(executable, append(args, "--strict")...)
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 3 {
+		t.Fatalf("strict: %v", err)
+	}
+	if err := exec.Command(executable, append(args, "--output", bad)...).Run(); err == nil {
+		t.Fatal("accepted output over invalid requirements input")
+	}
+}
+
+func TestSkippedRequirementsProtectIncludedFiles(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "tests")
+		if err := os.Mkdir(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"requirements.txt":         "base==1.0\n",
+			"tests/requirements-b.txt": "-r shared.in\n-r invalid.in\n",
+			"tests/shared.in":          "helper==1.0\n",
+			"tests/invalid.in":         "\xff",
+		}
+		if batch {
+			files["tests/requirements-a.txt"] = "valid==1.0\n"
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, flag := range []string{"--output", "--report"} {
+			for _, name := range []string{"tests/invalid.in", "tests/shared.in"} {
+				file := filepath.Join(root, name)
+				cmd := exec.Command(executable, "scan", root, "--all", "--recursive", flag, file)
+				if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 2 {
+					t.Fatalf("batch %t %s %s: %v", batch, flag, name, err)
+				}
+				if data, err := os.ReadFile(file); err != nil || string(data) != files[name] {
+					t.Fatal(file, err)
+				}
+			}
+		}
+	}
+}

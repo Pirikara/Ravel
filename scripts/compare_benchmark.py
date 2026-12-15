@@ -702,7 +702,7 @@ def profile(case):
     suffixes = {Path(ref['path']).suffix.lower() for ref in descriptor['target']['files']}
     return {'rootfs': descriptor['target'].get('layout') == 'rootfs',
             'artifact': any(p['lifecycle'] == 'artifact' for p in pops),
-            'syft_nested': bool(suffixes & {'.whl', '.nupkg', '.tgz', '.gem'}), 'rpm_archive': '.rpm' in suffixes}
+            'syft_nested': bool(suffixes & {'.whl', '.egg', '.nupkg', '.tgz', '.gem'}), 'rpm_archive': '.rpm' in suffixes}
 
 
 def scan_arguments(tool, image, mount, options):

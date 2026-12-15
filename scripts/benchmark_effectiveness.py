@@ -116,7 +116,7 @@ def format_stratum(case):
         elif name == 'installed':
             raw = corpus.checked_file(case['home'], ref).read_bytes()
             formats.add('apk-adb' if raw.startswith(b'ADB') else 'apk-installed')
-        elif path.suffix in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'}:
+        elif path.suffix in {'.jar', '.war', '.whl', '.egg', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'}:
             formats.add(path.suffix[1:]+'-artifact')
         elif path.suffix == '.egg-info':
             formats.add('python-egg-info')

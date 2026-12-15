@@ -166,7 +166,7 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 		{"nuget-assets-v4", "nuget", 2, 2, "partial", "partial", []string{"Example.Core"}, "", ""},
 		{"pnpm-basic", "pnpm", 2, 2, "complete_for_scope", "complete_for_scope", []string{"alpha", "beta"}, "", "secret"},
 		{"pnpm-v6-generated-8", "pnpm", 2, 2, "complete_for_scope", "partial", []string{"is-odd", "is-number"}, "", ""},
-		{"pnpm-v6-workspace-8", "pnpm", 1, 1, "partial", "partial", []string{"is-number"}, "", ""},
+		{"pnpm-v6-workspace-8", "pnpm", 2, 2, "partial", "partial", []string{"alpha", "is-number"}, "", ""},
 		{"pnpm-v6-peer", "pnpm", 6, 8, "complete_for_scope", "complete_for_scope", []string{"wrapper-a", "wrapper-b", "widget", "react"}, "", ""},
 		{"pnpm-generated-10", "pnpm", 1, 1, "complete_for_scope", "partial", []string{"is-number"}, "", ""},
 		{"pnpm-enrich", "pnpm", 1, 1, "complete_for_scope", "complete_for_scope", []string{"is-number"}, "", ""},
@@ -1281,11 +1281,12 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 			}
 		}
 	case "pnpm-v6-workspace-8":
-		if !connected("root", find("is-number", "7.0.0")) {
-			t.Fatal("pnpm v6 workspace importer dependency missing")
+		alpha, number := find("alpha", "1.0.0"), find("is-number", "7.0.0")
+		if !connected("root", alpha) || !connected(alpha, number) || connected("root", number) {
+			t.Fatal("expected only root -> alpha -> is-number for the linked pnpm v6 importer")
 		}
-		if !slices.ContainsFunc(doc.Coverage.Issues, func(issue model.Issue) bool { return issue.Code == "unresolved_dependency" }) {
-			t.Fatal("pnpm v6 workspace link was not reported as unresolved")
+		if slices.ContainsFunc(doc.Coverage.Issues, func(issue model.Issue) bool { return issue.Code == "unresolved_dependency" }) {
+			t.Fatal("pnpm v6 workspace link has a matching importer and manifest")
 		}
 	case "pnpm-v6-peer":
 		var widgets []string

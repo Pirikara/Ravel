@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -51,6 +52,16 @@ func collectRequirements(file, project, root string) (model.Document, error) {
 	return collectRequirementInputs([]string{file}, project, root)
 }
 
+// RequirementsError retains input paths for output collision checks even
+// when a recursive scan discards the incomplete dependency graph.
+type RequirementsError struct {
+	Inputs []string
+	Err    error
+}
+
+func (e *RequirementsError) Error() string { return e.Err.Error() }
+func (e *RequirementsError) Unwrap() error { return e.Err }
+
 func collectRequirementInputs(files []string, project, root string) (model.Document, error) {
 	if len(files) == 0 {
 		return model.Document{}, fmt.Errorf("no requirements entrypoints")
@@ -71,7 +82,12 @@ func collectRequirementInputs(files []string, project, root string) (model.Docum
 			doc.Sources = append(doc.Sources, input)
 		}
 		if err := collectRequirementsFile(&doc, input, 0, seen, root); err != nil {
-			return model.Document{}, err
+			paths := make([]string, 0, len(seen))
+			for path := range seen {
+				paths = append(paths, path)
+			}
+			slices.Sort(paths)
+			return model.Document{}, &RequirementsError{Inputs: paths, Err: err}
 		}
 	}
 	if len(files) > 1 {
@@ -121,7 +137,7 @@ func collectRequirementsFile(doc *model.Document, file string, depth int, seen m
 		return fmt.Errorf("requirements file exceeds %d bytes", maxRequirementsBytes)
 	}
 	if !utf8.Valid(data) {
-		return fmt.Errorf("requirements file is not UTF-8")
+		return &os.PathError{Op: "parse", Path: file, Err: fmt.Errorf("requirements file is not UTF-8")}
 	}
 	if depth > 0 {
 		doc.Sources = append(doc.Sources, file)
