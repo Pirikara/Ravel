@@ -75,11 +75,15 @@ func TestShardsLegacyAndPartial(t *testing.T) {
 	}
 	legacy := false
 	for _, pkg := range v1.Components {
-		if pkg.Name == "legacy" && pkg.Version == "abcdef1234567890abcdef1234567890abcdef12" {
-			legacy = true
+		if pkg.Name == "legacy" && pkg.Version == "" {
+			for _, origin := range v1.Origins {
+				if origin.Occurrence == pkg.ID && origin.Kind == "vcs" && origin.Revision == "abcdef1234567890abcdef1234567890abcdef12" {
+					legacy = true
+				}
+			}
 		}
 	}
-	if !legacy {
+	if !legacy || !dotnetIssue(v1, "version_unresolved") {
 		t.Fatal("legacy commit-only lock identity missing")
 	}
 	partial := scanShards(t, filepath.Join(base, "shards-partial"))

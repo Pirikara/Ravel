@@ -31,6 +31,27 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_npm_local_dependency_is_not_an_unreferenced_workspace(self):
+        c = case_for([{'id': 'leaf', 'name': 'leaf', 'version': '1.0'}],
+                     family='npm', lifecycle='resolved-declaration')
+        apps = [dict(package(i, i, family='', collector='npm-lock'), kind='application')
+                for i in ['leaf', 'workspace']]
+        edges = [{'from': 'root', 'to': 'leaf', 'kind': 'direct'}]
+        self.assertEqual(score(apps, c, edges=edges)['status'], 'passed')
+        self.assertEqual(score(apps, c)['status'], 'mismatch')
+
+    def test_digest_must_be_on_the_artifact_with_the_right_algorithm(self):
+        c = case_for([{'id': 'p', 'name': 'parcel', 'version': '1.0', 'artifact_sha256': 'a'*64}],
+                     ['artifact_sha256'], family='gem', lifecycle='artifact')
+        parcel = package('p', 'parcel', family='gem', collector='ruby-gem')
+        good = {'alg': 'SHA-256', 'content': 'a'*64}
+        installed = dict(package('i', 'parcel', family='gem', collector='ruby-installed-gemspec'), hashes=[good])
+        for hashes in [[], [dict(good, alg='SHA-512')], [dict(good, content='b'*64)],
+                       [good, dict(good, content='b'*64)]]:
+            self.assertEqual(score([dict(parcel, hashes=hashes), installed], c)['status'], 'mismatch')
+        self.assertEqual(score([dict(parcel, hashes=[good])], c)['status'], 'passed')
+
+
     def test_go_replacements_keep_module_identity_and_declaration_status_separate(self):
         c=case_for([{'id':'p','name':'example.invalid/core','version':'v1.0.0'}],['go_replacements'],family='golang',lifecycle='declared')
         c['expected']['populations'][0]['replacements']=[{'package':'p','kind':'module','target':'example.invalid/fork','version':'v1.5.0'}]

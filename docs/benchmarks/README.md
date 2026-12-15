@@ -18,7 +18,7 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`8a79c2921e0820deb9371541f902cb6d0232ec96`: **651 authored cases and 16 observed images**, with 651 package populations.
+`ec750089b3f6828578c9448b5ba6916a71ce17ec`: **663 authored cases and 16 observed images**, with 665 package populations.
 The repository cases score 130 runtime declarations. The image cases check ten
 executable version records and six exact tool inventories, including absent
 compilers or SDKs. For Java and .NET distributions the CycloneDX adapter reads
@@ -124,7 +124,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/8a79c2921e0820deb9371541f902cb6d0232ec96/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/ec750089b3f6828578c9448b5ba6916a71ce17ec/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -134,6 +134,15 @@ remain outside dependency populations. Artifact populations separately cover
 JAR/WAR, Wheel, NuGet, DEB and RPM file identities; CocoaPods, Rebar,
 Cabal/Stack and isolated RPM SQLite records have dedicated contracts. JAR/WAR
 package inventory is scored without asserting a runtime dependency graph.
+
+The npm tarball and Ruby gem contracts check SHA-256 on the component identified
+by the embedded metadata. Declared but unbundled requirements are excluded.
+This digest check applies to the Ravel-only suite. The multi-tool comparison
+does not score hashes. Local npm lock applications count as dependencies when
+referenced by a dependency edge. Workspace membership alone is insufficient.
+Separate contracts check Git revisions in Shards, Python and Conda entries in
+Pixi and conda-lock, Maven resolver trees, sbt locks, WordPress plugin headers
+and GitHub Actions references.
 
 Fifteen bounded interaction models contain 514 complete assignments:
 48 npm, 36 uv, 72 Maven, 48 NuGet, 72 Go, 48 Cargo, 48 pnpm,
@@ -170,7 +179,7 @@ Bundler declared roots; Gemfile groups are not inferred from Gemfile.lock.
 
 The adapter in [scripts/benchmark_corpus.py](../../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/8a79c2921e0820deb9371541f902cb6d0232ec96/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/ec750089b3f6828578c9448b5ba6916a71ce17ec/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a

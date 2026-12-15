@@ -34,7 +34,8 @@ CASES = (
     'nuget-artifact-identity-contract', 'deb-artifact-epoch-contract',
     'rpm-artifact-epoch-contract', 'rpm-sqlite-capability-contract',
 )
-SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate': 'cargo',
+SYFT_TYPES = {'github-action': 'github-actions', 'github-action-workflow': 'github-actions',
+              'wordpress-plugin': 'wordpress', 'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate': 'cargo',
               'go-module': 'golang', 'php-composer': 'composer', 'swift': 'swift',
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
@@ -398,6 +399,7 @@ def adapt_ravel(doc, case, project_roots=()):
                 'unsupported Ravel schema')
     pop = case['expected']['populations'][0]
     records = []
+    local_dependencies = corpus.npm_dependency_applications(doc)
     project_ids={e.get('to') for e in doc['edges'] if e.get('kind') in {'project','module'}}
     for item in doc['components']:
         artifact = any(e.get('collector') in corpus.ARTIFACTS for e in item.get('evidence', []))
@@ -413,6 +415,8 @@ def adapt_ravel(doc, case, project_roots=()):
         elif kind == 'application' and not artifact and any(
                 e.get('method') in {'manifest-analysis', 'source-analysis','manifest-declaration'} for e in item.get('evidence', [])):
             role = 'project'
+        if item.get('id') in local_dependencies:
+            role = 'package'
         family = corpus.family_of(item)
         name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))
         records.append(record(item.get('id'), family, name, version, role,

@@ -80,14 +80,18 @@ func CollectLock(filename, project string) (model.Document, error) {
 	for _, name := range names {
 		entry := lock.Shards[name]
 		version := entry.Version
-		if version == "" && lock.Version == "1.0" && revisionPattern.MatchString(entry.Commit) {
-			version = strings.ToLower(entry.Commit)
-		}
-		if !shardName.MatchString(name) || !validText(version, 128) {
+		// A v1 commit-only pin identifies a revision, without a release version.
+		commitOnly := version == "" && lock.Version == "1.0" && revisionPattern.MatchString(entry.Commit)
+		if !shardName.MatchString(name) || (!commitOnly && !validText(version, 128)) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "shards_package_invalid", Name: name})
 			continue
 		}
-		id := "shards:" + common.ID(filename+"\x00"+name+"\x00"+version)
+		identity := version
+		if commitOnly {
+			identity = strings.ToLower(entry.Commit)
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "version_unresolved", Name: name})
+		}
+		id := "shards:" + common.ID(filename+"\x00"+name+"\x00"+identity)
 		evidence := common.Evidence(filename, "shards-lock", "/shards/"+name, data)
 		doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: name, Version: version, Evidence: []model.Evidence{evidence}})
 		ids[name] = id

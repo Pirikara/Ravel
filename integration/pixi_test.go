@@ -287,3 +287,27 @@ func TestPixiDiscoveryAndExports(t *testing.T) {
 		}
 	}
 }
+
+func TestPixiPrivateWheelKeepsPythonIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pixi.lock")
+	lock := `version: 7
+environments:
+  default:
+    packages:
+      linux-64:
+        - pypi: https://mirror.example.invalid/bench_wheel-3.0.0-py3-none-any.whl
+packages:
+  - pypi: https://mirror.example.invalid/bench_wheel-3.0.0-py3-none-any.whl
+    name: Bench_Wheel
+    version: 3.0.0
+    sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+`
+	if err := os.WriteFile(path, []byte(lock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc := scanPixi(t, path)
+	if len(doc.Components) != 1 || !strings.HasPrefix(doc.Components[0].PURL, "pkg:pypi/bench-wheel@3.0.0?") ||
+		!purlSource(doc.Components[0].PURL, "pypi", "download_url", "") {
+		t.Fatalf("private wheel identity: %#v", doc.Components)
+	}
+}
