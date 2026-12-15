@@ -34,7 +34,7 @@ memory/swap limit. The scan step has a 25-minute limit and the whole job a
 40-minute limit; increasing a per-scan timeout does not extend those limits.
 
 Syft uses all built-in package catalogers, with bounded nested archive handling
-for Wheel and NuGet. Available development-dependency options are enabled;
+for Wheel, NuGet, npm tarballs and Ruby gems. Available development-dependency options are enabled;
 Trivy's flag applies to npm, yarn and Gradle, not every ecosystem. Trivy uses
 CycloneDX output, rootfs mode for package artifacts, and its experimental RPM
 archive analyzer. Exact commands, image IDs, tool versions, DB and input hashes
@@ -61,6 +61,13 @@ the input path that its library nodes omit. An equal-coordinate package from
 another input remains package inventory. Merely being a single graph child
 does not establish project identity.
 
+For npm v2+ locks the same input-path rule uses the explicit root entry in
+`packages[""]`. A matching dependency name in the lock blocks this inference.
+For an isolated Gemfile.lock, all three adapters split a Ruby platform suffix
+only when the exact name and version-with-suffix appear in a spec and the
+platform is explicitly listed. The original version remains in the record's
+evidence. The benchmark validates these releases with Bundler's lock reader.
+
 Source-specific interpretation is explicit and reviewable. Maven and Hex names
 use PURL identity; RPM/DEB epochs and releases are retained. Syft's Rebar and
 gemspec `UNKNOWN` sentinels map to unknown versions only with the corresponding
@@ -72,6 +79,18 @@ nodes, and its reserved Go `stdlib` identity is treated as runtime. An RPM
 `rpm-sigmd5` digest source can classify a package even when OS identification
 and its PURL are absent. Unclassifiable records or missing names remain visible
 as `scope_unresolved`; they are never repaired using the expected ecosystem.
+
+Syft's Swift and Pipenv `UNKNOWN` values require a matching reader and metadata
+type, an unversioned PURL and a unique unversioned reference at every reported
+path in the hashed inputs. Swift pins must also agree on revision. The raw
+version stays in the evidence. A literal `UNKNOWN` version remains distinct.
+
+Each completed scan also exercises the scorer on copies. Reversing record and
+edge order must preserve each population's scores and differences. For an exact
+nonempty inventory, changing one expected release to a version absent from the
+answer must cause a mismatch. Applicable checks appear in `scoring_checks`.
+A failed control is an adapter error. Neither control changes the saved inputs,
+native output, or original results.
 
 Syft Java-POM `UNKNOWN` is normalized only when its native metadata omits a
 version and every recorded input path proves an omitted direct version with
@@ -145,7 +164,10 @@ Python/Maven scopes separately.
 
 Relation states and population counts are separate from the primary coordinate
 case totals. Missing native graph fields are unsupported, and dangling or
-ambiguous package endpoints are unresolved, never a successful empty graph.
+ambiguous package endpoints are unresolved. An empty set of edges, root targets
+or origins can only pass a negative assertion when all expected coordinates
+are present. When a coordinate is missing, the coordinate result still shows
+the omission and the empty assertion is marked `scope_unresolved`.
 Input-record graphs, edge conditions, runtime activation, and physical
 placement remain unscored in this comparison. A coordinate match can therefore
 coexist with missing or extra relation assertions. Each difference is retained
@@ -155,10 +177,13 @@ in JSON and the Japanese report; existing raw producer output remains available.
 
 NuGet relation projection recognizes Syft's native `Project` entry type as a
 project role, and its `Direct` type supplies a potential outer-root target even
-without a separate root artifact. Trivy's `packages.lock.json` language-result
-scope is the root endpoint of its emitted package links; it is not package
-inventory or an individual referenced-project identity. This rule does not
-reinterpret flat `packages.config` entries as known direct references.
+without a separate root artifact. Trivy's CycloneDX links from a file
+scope can also represent containment, including packages with no known parent
+([Trivy v0.77.0 encoder](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/sbom/io/encode.go#L555-L578)).
+The comparison retains file-to-package links in `scope_links`. When a link
+has no corresponding explicit project edge, the direct-target metric is
+`scope_unresolved`, including for NuGet. Package-to-package edges remain
+independently scoreable.
 
 Origin population totals are separate from coordinate and relation totals.
 The adapter compares sets of coordinate/kind/URL/revision/subdirectory tuples,

@@ -145,6 +145,44 @@ def maven_unknown_versions(case):
     return unknown
 
 
+def versionless_lock_entries(case):
+    """Prove a missing release for a unique named pin, independently of expected answers."""
+    target = case.get('descriptor', {}).get('target', {})
+    if not case.get('home') or target.get('layout') != 'project':
+        return set()
+    proof = set()
+    for ref in target.get('files', []):
+        path = Path(ref['path'])
+        if path.name not in {'Package.resolved', 'Pipfile.lock'}:
+            continue
+        lock = corpus.read_json(corpus.checked_file(case['home'], ref))
+        relative = path.relative_to(target['directory']).as_posix()
+        candidates = {}
+        if path.name == 'Package.resolved':
+            family = 'swift'
+            for pin in lock.get('object', lock).get('pins', []):
+                name = pin.get('identity') or pin.get('package')
+                state = pin.get('state', {})
+                if name:
+                    key, _ = corpus.normalize(name, None, family)
+                    candidates.setdefault(key, []).append((state.get('version') is None, state.get('revision')))
+        else:
+            family = 'pypi'
+            for group, items in lock.items():
+                if group == '_meta' or not isinstance(items, dict):
+                    continue
+                for name, item in items.items():
+                    is_reference = isinstance(item, dict) and any(item.get(k) for k in ('git', 'file', 'path'))
+                    key, _ = corpus.normalize(name, None, family)
+                    candidates.setdefault(key, []).append((is_reference and item.get('version') is None, None))
+        for name, values in candidates.items():
+            if name and len(values) == 1:
+                omitted, revision = values[0]
+                if omitted and (family != 'swift' or revision):
+                    proof.add((relative, family, name, revision))
+    return proof
+
+
 def cargo_project_roots(case):
     """Prove local project coordinates from hashed lock + literal member manifests."""
     target=case.get('descriptor',{}).get('target',{})
@@ -220,7 +258,57 @@ def classify_trivy_virtual_workspaces(records,graph,project_roots,virtual_paths,
                 notes.append('Anonymous Cargo workspace node classified as scope from hashed input and native member links')
 
 
-def compare_coordinates(records, pop, notes=(), project_roots=()):
+def bundler_releases(case):
+    """Only split a platform suffix proven by the sole input lock and exact spec."""
+    files = case.get('descriptor', {}).get('target', {}).get('files', [])
+    if len(files) != 1 or Path(files[0]['path']).name != 'Gemfile.lock' or not case.get('home'):
+        return {}
+    lock = corpus.checked_file(case['home'], files[0]).read_text()
+    section = None
+    platforms, specs = set(), set()
+    for line in lock.splitlines():
+        if line and not line.startswith(' '):
+            section = line
+        elif section == 'PLATFORMS' and re.fullmatch(r'  (?:java|[A-Za-z0-9_]+-[A-Za-z0-9_.-]+)', line):
+            platforms.add(line.strip())
+        elif section in {'GEM', 'GIT', 'PATH'}:
+            match = re.fullmatch(r'    ([\w.-]+) \(([^ ()]+)\)', line)
+            if match:
+                specs.add(match.groups())
+    releases = {}
+    for name, version in specs:
+        candidates = {version.removesuffix('-'+platform) for platform in platforms
+                      if version.endswith('-'+platform)}
+        if len(candidates) == 1:
+            release = candidates.pop()
+            if re.fullmatch(r'\d+(?:\.[A-Za-z0-9]+)*', release):
+                releases[name, version] = release
+    return releases
+
+
+def npm_lock_roots(case):
+    """Proof for a root also emitted as a package by a lockfile reader."""
+    target = case.get('descriptor', {}).get('target', {})
+    roots = set()
+    for ref in target.get('files', []):
+        path = Path(ref['path'])
+        if path.name not in {'package-lock.json', 'npm-shrinkwrap.json'} or not case.get('home'):
+            continue
+        lock = corpus.read_json(corpus.checked_file(case['home'], ref))
+        packages = lock.get('packages', {})
+        root = packages.get('', {})
+        name, version = root.get('name'), root.get('version')
+        if not name or not version:
+            continue
+        # A real dependency with this name must remain visible, including aliases.
+        if any(loc and (item.get('name') == name or loc.endswith('node_modules/'+name))
+               for loc, item in packages.items()):
+            continue
+        roots.add((path.relative_to(target['directory']).as_posix(), name, version))
+    return roots
+
+
+def compare_coordinates(records, pop, notes=(), project_roots=(), releases=None):
     """All producers use this projection; expected names never select records.
 
     Package lifecycle is retained as source evidence but is not filtered here.
@@ -228,7 +316,13 @@ def compare_coordinates(records, pop, notes=(), project_roots=()):
     """
     records, notes = copy.deepcopy(records), list(notes)
     for r in list(records):
-        if r['ecosystem'] not in {'pypi','cargo'} or r['role'] != 'package':
+        if releases and r['ecosystem'] == 'gem' and r['role'] == 'package':
+            release = releases.get((r['name'], r['version']))
+            if release:
+                r['evidence']['reported_version'] = r['version']
+                notes.append(f"Gemfile.lock platform suffix: {r['name']} {r['version']} -> {release}")
+                r['version'] = release
+        if r['ecosystem'] not in {'pypi', 'cargo', 'npm'} or r['role'] != 'package':
             continue
         paths = {p.lstrip('/') for p in r['evidence'].get('input_paths', [])}
         name, version = corpus.normalize(r['name'], r['version'], r['ecosystem'])
@@ -236,11 +330,13 @@ def compare_coordinates(records, pop, notes=(), project_roots=()):
         if matches:
             root = r if matches == paths else copy.deepcopy(r)
             root['role'] = 'project'
-            basis='uv editable/virtual dot root' if r['ecosystem']=='pypi' else 'Cargo source-less lock record and project manifest'
+            basis = {'pypi': 'uv editable/virtual dot root',
+                     'cargo': 'Cargo source-less lock record and project manifest',
+                     'npm': 'npm lock root'}[r['ecosystem']]
             root['evidence']['role_basis'] = 'explicit '+basis+' in hashed input'
             if root is not r:
                 records.append(root)
-            notes.append('Explicit '+('uv' if r['ecosystem']=='pypi' else 'Cargo')+' project root classified from input path and coordinate: '+name)
+            notes.append('Explicit '+basis+' classified from input path and coordinate: '+name)
     wanted_role = 'project' if pop['lifecycle'] == 'declared-project' else 'package'
     selected = [r for r in records if r['role'] == wanted_role and r['ecosystem'] == pop['ecosystem'] and r['name']]
     unknown = [r for r in records if r['role'] == wanted_role and (r['ecosystem'] is None or not r['name'])]
@@ -257,7 +353,7 @@ def compare_coordinates(records, pop, notes=(), project_roots=()):
             'projection': 'project identity' if wanted_role == 'project' else 'whole-fixture package coordinates; lifecycle unscored'}
 
 
-def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
+def adapt_syft(doc, pop, project_roots=(), unknown_versions=(), releases=None, versionless=()):
     corpus.need(isinstance(doc, dict) and isinstance(doc.get('artifacts'), list)
                 and doc.get('schema', {}).get('version') == '16.1.13', 'unsupported Syft JSON schema')
     records, notes = [], []
@@ -277,6 +373,16 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
         name, version = identity(family, item['name'], version, item.get('purl', ''),
                                  meta.get('epoch'), meta.get('release'))
         paths={loc['path'].lstrip('/') for loc in item.get('locations',[]) if loc.get('path')}
+        reader = (family, item.get('foundBy'), item.get('metadataType'))
+        revision = meta.get('revision') if family == 'swift' else None
+        locator = (item.get('purl') or '').split('?', 1)[0].split('#', 1)[0]
+        if (version == 'UNKNOWN' and paths and reader in {
+                ('swift', 'swift-package-manager-cataloger', 'swift-package-manager-lock-entry'),
+                ('pypi', 'python-package-cataloger', 'python-pipfile-lock-entry')}
+                and locator.startswith('pkg:'+family+'/') and '@' not in locator
+                and all((path, family, name, revision) in versionless for path in paths)):
+            version = None
+            notes.append('Syft UNKNOWN sentinel: unversioned PURL and verified lock entry: '+name)
         if (version=='UNKNOWN' and item.get('foundBy')=='java-pom-cataloger'
                 and isinstance(meta.get('pomProperties'),dict) and not meta['pomProperties'].get('version')
                 and paths and all((path,name) in unknown_versions for path in paths)):
@@ -296,6 +402,8 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
             role='project'
         records.append(record(item.get('id'), family, name, version, role,
                               {k: item.get(k) for k in ['type', 'foundBy', 'locations', 'metadataType']}))
+        if version is None and item.get('version') == 'UNKNOWN':
+            records[-1]['evidence']['reported_version'] = 'UNKNOWN'
         records[-1]['evidence']['input_paths'] = [loc['path'] for loc in item.get('locations', []) if loc.get('path')]
     projects = {(r['ecosystem'], r['name'], r['version'], str(Path(loc['path']).parent))
                 for r in records if r['role'] == 'project'
@@ -306,10 +414,10 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=()):
                 and any((r['ecosystem'], r['name'], r['version'], str(Path(loc['path']).parent)) in projects
                         for loc in item.get('locations', []))):
             r['role'] = 'project'
-    return compare_coordinates(records, pop, notes, project_roots)
+    return compare_coordinates(records, pop, notes, project_roots, releases)
 
 
-def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=()):
+def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=(), releases=None):
     corpus.need(isinstance(doc, dict) and doc.get('bomFormat') == 'CycloneDX'
                 and doc.get('specVersion') == '1.7', 'unsupported Trivy CycloneDX schema')
     corpus.need(isinstance(doc.get('components', []), list), 'invalid CycloneDX components')
@@ -353,7 +461,7 @@ def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=()):
     # uv CycloneDX does not distinguish local roots from external libraries.
     # Preserve each result path so the common input-based rule can do so.
     for scope in [r for r in records if r['role'] == 'scope' and any(
-            p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'uv','cargo'}
+            p.get('name') == 'aquasecurity:trivy:Type' and p.get('value') in {'uv', 'cargo', 'npm'}
             for p in r['evidence'].get('properties', []))]:
         seen, pending = set(), [scope['id']]
         while pending:
@@ -390,10 +498,10 @@ def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=()):
             r['role'] = 'project'
         if r['ecosystem'] == 'golang' and r['name'] == 'stdlib':
             r['role'] = 'runtime'
-    return compare_coordinates(records, pop, notes, project_roots)
+    return compare_coordinates(records, pop, notes, project_roots, releases)
 
 
-def adapt_ravel(doc, case, project_roots=()):
+def adapt_ravel(doc, case, project_roots=(), releases=None):
     corpus.need(isinstance(doc, dict) and doc.get('schemaVersion') == '0.1'
                 and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list),
                 'unsupported Ravel schema')
@@ -428,7 +536,7 @@ def adapt_ravel(doc, case, project_roots=()):
         # The native root carries a manager rather than a PURL; collector evidence identifies its ecosystem.
         family = corpus.family_of({'evidence': [root.get('evidence', {})]})
         records.append(record('@document-root', family, root['name'], root.get('version'), 'project', root.get('evidence')))
-    result = compare_coordinates(records, pop, project_roots=project_roots)
+    result = compare_coordinates(records, pop, project_roots=project_roots, releases=releases)
     # This is an audit only. It cannot replace the common primary projection.
     scoped = copy.deepcopy(case)
     scoped['expected'].pop('runtime_requirements', None)
@@ -472,13 +580,9 @@ def compare_relations(tool, doc, records, pop):
                   and str((a.get('metadata') or {}).get('type','')).lower()=='direct']
     else:
         graph = [(e.get('ref'),target) for e in doc[field] for target in e.get('dependsOn',[])]
-        # A NuGet lock result scope is the project-file endpoint of its root
-        # links. This does not identify the individual referenced project.
-        for r in records:
-            if r['role']=='scope' and Path(r.get('name','')).name=='packages.lock.json' and any(
-                    p.get('name')=='aquasecurity:trivy:Type' and p.get('value')=='nuget'
-                    for p in r['evidence'].get('properties',[])):
-                by_id[r['id']]={**r,'role':'project'}
+        # Trivy serializes both file containment and dependency links in
+        # dependsOn. A language-result scope alone cannot prove directness.
+    scope_links = set()
     actual, targets, unresolved = set(), set(), []
     family=pop['ecosystem']
     def package(r):return r and r['role']=='package' and r['ecosystem']==family and r.get('name')
@@ -487,6 +591,8 @@ def compare_relations(tool, doc, records, pop):
         a,b=by_id.get(source),by_id.get(target)
         if source in ambiguous or target in ambiguous or (not a and package(b)) or (not b and package(a)):
             unresolved.append({'from':source,'to':target});continue
+        if a and a['role'] == 'scope' and package(b):
+            scope_links.add(coord(b))
         if package(a) and package(b):actual.add((coord(a),coord(b)))
         if a and a['role']=='project' and package(b):targets.add(coord(b))
     gold={p['id']:corpus.normalize(p['name'],p['version'],family) for p in pop['packages']}
@@ -501,23 +607,37 @@ def compare_relations(tool, doc, records, pop):
             'expected':len(want),'matched':len(want & got),'missing':corpus.sorted_values(want-got),
             'extra':corpus.sorted_values(got-want),'unresolved_edges':unresolved,
             'unscored':['named_root_scopes','condition_equivalence','runtime_activation','occurrence_graph']}
+        if metric == 'root_targets' and scope_links:
+            result[metric]['scope_links'] = corpus.sorted_values(scope_links)
+            if scope_links - targets:
+                result[metric].update(state='scope_unresolved',
+                                      reason='file containment does not establish direct dependencies')
     return result
 
 
 def adapt_output(tool, doc, case):
     """Score every population independently; preserve one-population output compatibility."""
     populations = []
-    project_roots = uv_project_roots(case) | cargo_project_roots(case)
+    project_roots = uv_project_roots(case) | cargo_project_roots(case) | npm_lock_roots(case)
+    releases = bundler_releases(case)
     virtual_workspaces=cargo_virtual_workspace_paths(case)
     unknown_versions=maven_unknown_versions(case)
+    versionless = versionless_lock_entries(case) if tool == 'syft' else set()
     node_roots=node_project_roots(case)
     for pop in case['expected']['populations']:
         scoped = {**case, 'expected': {**case['expected'], 'populations': [pop]}}
-        coordinates = (adapt_ravel(doc, scoped, project_roots) if tool == 'ravel' else
-                       adapt_syft(doc, pop, project_roots,unknown_versions) if tool == 'syft' else adapt_trivy(doc, pop, project_roots,virtual_workspaces,node_roots))
+        coordinates = (adapt_ravel(doc, scoped, project_roots, releases) if tool == 'ravel' else
+                       adapt_syft(doc, pop, project_roots, unknown_versions, releases, versionless) if tool == 'syft' else adapt_trivy(doc, pop, project_roots, virtual_workspaces, node_roots, releases))
+        relations = compare_relations(tool, doc, coordinates['records'], pop)
+        origins = compare_origins(tool, doc, coordinates['records'], pop)
+        # An absent component cannot demonstrate that it has no edges or origins.
+        if coordinates['missing']:
+            for detail in [*relations.values(), *origins.values()]:
+                if detail['state'] == 'exact' and detail.get('expected') == 0:
+                    detail.update(state='scope_unresolved',
+                                  reason='empty assertion with missing package coordinates')
         populations.append({'id': pop['id'], 'ecosystem': pop['ecosystem'], 'lifecycle': pop['lifecycle'],
-                            'coordinates': coordinates,'relations':compare_relations(tool,doc,coordinates['records'],pop),
-                            'origins':compare_origins(tool,doc,coordinates['records'],pop)})
+                            'coordinates': coordinates, 'relations': relations, 'origins': origins})
     if len(populations) == 1:
         return populations[0]['coordinates'], populations
     details = [p['coordinates'] for p in populations]
@@ -535,6 +655,40 @@ def adapt_output(tool, doc, case):
     if tool == 'ravel':
         summary['native_lifecycle_audit'] = {'differs': any(c['native_lifecycle_audit']['differs'] for c in details)}
     return summary, populations
+
+
+def audit_projection(tool, doc, case, coordinates, populations):
+    """Run scorer controls on copies, keeping the observed scores and files intact."""
+    def signature(scopes):
+        return [(p['id'], [(m.get('coordinate_state', m.get('state')), m.get('matched'),
+                            m.get('missing'), m.get('extra'))
+                           for m in [p['coordinates'], *p['relations'].values(), *p['origins'].values()]])
+                for p in scopes]
+
+    reordered = copy.deepcopy(doc)
+    for key in ('components', 'edges', 'artifacts', 'artifactRelationships', 'dependencies'):
+        if isinstance(reordered.get(key), list):
+            reordered[key].reverse()
+    for edge in reordered.get('dependencies', []):
+        if isinstance(edge.get('dependsOn'), list):
+            edge['dependsOn'].reverse()
+    checks = []
+    if reordered != doc:
+        _, replay = adapt_output(tool, reordered, case)
+        corpus.need(signature(replay) == signature(populations), 'order-dependent benchmark score')
+        checks.append('order_invariance')
+    if coordinates['coordinate_state'] == 'exact' and coordinates['expected']:
+        altered = copy.deepcopy(case)
+        packages = [item for pop in altered['expected']['populations'] for item in pop['packages']]
+        versions = {item['version'] for item in packages}
+        probe = '9012345.999.1234'
+        while probe in versions:
+            probe += '.1'
+        packages[0]['version'] = probe
+        result, _ = adapt_output(tool, doc, altered)
+        corpus.need(result['coordinate_state'] == 'mismatch', 'incorrect reference version went undetected')
+        checks.append('wrong_version')
+    return checks
 
 
 def profile(case):
@@ -635,6 +789,8 @@ def run_case(case, images, cache, output, timeout, checkpoint=lambda: None, row=
                 try:
                     doc = corpus.read_json(output/(tool+'.json'))
                     record['coordinates'], record['populations'] = adapt_output(tool, doc, case)
+                    record['scoring_checks'] = audit_projection(
+                        tool, doc, case, record['coordinates'], record['populations'])
                 except (corpus.CorpusError, KeyError, TypeError, ValueError) as error:
                     record.update(execution_state='adapter_error', error=str(error))
             row['tools'][tool] = record
@@ -711,6 +867,7 @@ def write_reports(output, metadata, rows, error=None):
         for metric,counts in metrics.items():
             lines.append(f"| {tool} | {metric} | {counts['exact']} | {counts['mismatch']} | {counts['scope_unresolved']} | {counts['unsupported']} |")
     lines += ['', '関係指標は座標単位です。root_targets は名前付きスコープを評価しません。関係フィールドがない出力は未対応であり、空のグラフとして合格させません。',
+              '一部の座標が欠けた場合、関係や取得元の空集合同士の一致は分類不能とします。ファイルの包含だけでは直接依存を確定しません。',
               'マイクロ平均はケース別の異なる座標を合算します。同じ座標が別ケースにあれば別の観測として数えます。',
               '3ツールとも同じ中間レコードと集合比較を使用します。期待名による出力の選別は行いません。',
               'ライフサイクルでは絞り込まず、fixture全体のパッケージ座標を比較します。project母集団のみ宣言されたプロジェクト識別子を比較します。',
