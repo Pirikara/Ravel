@@ -29,6 +29,38 @@ An archive without root distribution metadata is ignored during discovery.
 The limits are 512 MiB each for compressed and expanded data, 10,000 entries
 and 2 MiB for the metadata file.
 
+### What an archive contains
+
+In Ravel JSON, a `contains` edge identifies a physical child. In CycloneDX
+the child appears under its parent's `components`. SPDX uses `CONTAINS`.
+The child can have a separate dependency edge when other evidence supports
+it. For example, a JAR in `WEB-INF/lib-provided` is always present in the
+WAR, but its runtime relationship is conditional.
+
+| Input | Evidence for a child |
+| --- | --- |
+| Python source distribution, wheel or zipped egg | Matching `.dist-info/METADATA` under `vendor/` or `_vendor/` plus a sibling `RECORD` listing an actual Python module or extension. This checks presence, without authenticating the file. |
+| npm tarball | A package manifest and payload in `package/node_modules/`. Nested packages retain their immediate parent. |
+| NuGet or RubyGems | An identifiable nested `.nupkg` or a `.gem` inside `data.tar.gz`. Inspection stops at one embedded archive level. |
+| JAR or WAR | JAR files under `BOOT-INF/lib/`, `WEB-INF/lib/` and `WEB-INF/lib-provided/`. |
+
+Inspect a component's `archiveReferences` to see what its metadata records.
+Each entry includes a member path, ecosystem and name. A `declared` entry
+can carry a version requirement and scope. A `locked` entry records a version.
+Neither establishes that the package is present or was used in a build.
+These records are available as JSON values in CycloneDX
+`ravel:archiveReference` properties and in SPDX package comments.
+
+Ravel reads Python `Requires-Dist`, root Cargo manifests and v3/v4 lockfiles
+in Python archives, npm dependency sections and root v2/v3 shrinkwrap or
+package locks, NuGet dependency groups, gem dependency names and types,
+and direct dependencies in matching embedded Maven POMs. This is a static
+view and does not evaluate markers, build profiles or platform selection.
+For Python, npm, NuGet and gem payloads the additional member buffer is
+limited to 2 MiB per member and 16 MiB total. At most 64 nested NuGet or gem
+archives are considered. Check coverage issues such as `archive_inventory_partial`
+for incomplete evidence or limits.
+
 Recursive scans keep valid inputs when a scan entrypoint beneath `test/` or `tests/` cannot be parsed. A root requirements file that includes a malformed file under a test directory still fails the scan. The report records `collector_skipped_invalid_input` with its path, marks coverage partial, and fails under `--strict`. Selecting the invalid file explicitly still fails.
 
 For repository comparisons that include checked-in fixtures, temporary test projects, or vendored source trees, add `--include-test-and-vendor` to `--all --recursive`. It descends into `tmp`, `fixtures`, `testdata`, and `vendor`; installed package stores such as `node_modules` remain excluded. Invalid lockfiles found in these extra trees are listed as `collector_skipped_invalid_input` coverage issues, and `--strict` fails. The default scan keeps its smaller source scope. Bundler variants such as `Gemfile.next.lock` are distinct inputs with `--all`; point at one file for a single variant.

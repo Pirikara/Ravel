@@ -18,7 +18,8 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`41c6cdeb6f9e8f962e447da6685615e5797c98d9`: **674 authored cases and 16 observed images**, with 676 package populations.
+`11420d73d49063c956e348a24a5fb9bc9f3937a7`: **682 authored cases and 16 observed images**, with 684 package populations.
+Eight archive cases score immediate containment and member-level declarations or lock records separately. These metrics are part of the Ravel contract run. The cross-tool comparison keeps its existing coordinate and dependency projections.
 The repository cases score 130 runtime declarations. The image cases check ten
 executable version records and six exact tool inventories, including absent
 compilers or SDKs. For Java and .NET distributions the CycloneDX adapter reads
@@ -124,7 +125,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/41c6cdeb6f9e8f962e447da6685615e5797c98d9/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/11420d73d49063c956e348a24a5fb9bc9f3937a7/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -179,7 +180,7 @@ Bundler declared roots; Gemfile groups are not inferred from Gemfile.lock.
 
 The adapter in [scripts/benchmark_corpus.py](../../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/41c6cdeb6f9e8f962e447da6685615e5797c98d9/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/11420d73d49063c956e348a24a5fb9bc9f3937a7/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a

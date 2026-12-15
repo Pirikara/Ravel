@@ -48,6 +48,20 @@ func CollectArchive(file, project string) (model.Document, error) {
 	if _, err := input.Seek(0, io.SeekStart); err != nil {
 		return model.Document{}, err
 	}
+	var files common.ArchiveFiles
+	budget := int64(maxGemUnpackedBytes)
+	doc, err := inspectGem(input, file, project, digest, &files, &budget)
+	if err != nil {
+		return model.Document{}, err
+	}
+	files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
+		return inspectGem(bytes.NewReader(data), file, project, fmt.Sprintf("%x", sha256.Sum256(data)), nil, &budget)
+	})
+	common.Finalize(&doc)
+	return doc, nil
+}
+
+func inspectGem(input io.Reader, file, project, digest string, files *common.ArchiveFiles, budget *int64) (model.Document, error) {
 	limited := &io.LimitedReader{R: input, N: maxGemBytes + 1}
 	archive := tar.NewReader(limited)
 	var metadata []byte
@@ -72,7 +86,7 @@ func CollectArchive(file, project string) (model.Document, error) {
 			dataCount++
 			if entry.Typeflag != tar.TypeReg && entry.Typeflag != tar.TypeRegA {
 				invalidData = true
-			} else if err := validateGemData(archive); err != nil {
+			} else if err := validateGemData(archive, files, budget); err != nil {
 				return model.Document{}, fmt.Errorf("invalid gem contents: %w", err)
 			}
 			continue
@@ -119,7 +133,7 @@ func CollectArchive(file, project string) (model.Document, error) {
 	case dataCount == 0 || invalidData:
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 	default:
-		name, version, platform, source, homepage, hasDependencies, ok := parseGemMetadata(metadata)
+		name, version, platform, source, homepage, hasDependencies, ok := parseGemMetadata(metadata, &component, metadataPath)
 		if !ok {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
@@ -154,26 +168,33 @@ func CollectArchive(file, project string) (model.Document, error) {
 	}
 	doc.Components = append(doc.Components, component)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
-	common.Finalize(&doc)
 	return doc, nil
 }
 
-func validateGemData(input io.Reader) error {
+func validateGemData(input io.Reader, files *common.ArchiveFiles, budget *int64) error {
 	compressed, err := gzip.NewReader(input)
 	if err != nil {
 		return err
 	}
 	defer compressed.Close()
-	limited := &io.LimitedReader{R: compressed, N: maxGemUnpackedBytes + 1}
+	limited := &io.LimitedReader{R: compressed, N: *budget + 1}
+	defer func() { *budget = max(0, limited.N-1) }()
 	archive := tar.NewReader(limited)
 	count := 0
 	for {
-		_, err := archive.Next()
+		h, err := archive.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
+		}
+		if files != nil && h.Typeflag == tar.TypeReg && strings.HasSuffix(h.Name, ".gem") {
+			if len(files.Data) >= 64 {
+				files.Partial = true
+			} else {
+				files.Read("data.tar.gz!/"+h.Name, h.Size, archive)
+			}
 		}
 		count++
 		if count > maxGemEntries || limited.N <= 0 {
@@ -189,7 +210,7 @@ func validateGemData(input io.Reader) error {
 	return nil
 }
 
-func parseGemMetadata(data []byte) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
+func parseGemMetadata(data []byte, owner *model.Component, member string) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
 	var document yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&document); err != nil || len(document.Content) != 1 {
@@ -227,6 +248,13 @@ func parseGemMetadata(data []byte) (name, version, platform, source, homepage st
 			return "", "", "", "", "", false, false
 		}
 		hasDependencies = len(dependencies.Content) > 0
+		for _, dep := range dependencies.Content {
+			name := gemScalar(gemField(dep, "name"))
+			scope := strings.TrimPrefix(gemScalar(gemField(dep, "type")), ":")
+			if name != "" {
+				common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "gem", Name: name, Scope: scope})
+			}
+		}
 	}
 	if values := gemField(spec, "metadata"); values != nil {
 		if values.Kind != yaml.MappingNode {

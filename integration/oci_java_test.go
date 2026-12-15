@@ -36,7 +36,7 @@ func TestOCIJavaArchivesFinalLayerAndEvidence(t *testing.T) {
 	})
 	ociTestIndex(t, layout, image)
 	doc, output, code := ociTestScan(t, layout)
-	if code != 0 || doc.Coverage.Packages != 5 || doc.Coverage.Edges != 5 || doc.Coverage.Manager != "oci" {
+	if code != 0 || doc.Coverage.Packages != 5 || doc.Coverage.Edges != 7 || doc.Coverage.Manager != "oci" {
 		t.Fatalf("OCI Java inventory incorrect: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 	}
 	ids := map[string]bool{}

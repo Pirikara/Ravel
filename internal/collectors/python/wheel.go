@@ -128,6 +128,11 @@ func collectDistributionArchive(file, project, manager string) (model.Document, 
 	}
 	doc.Components = append(doc.Components, component)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
+	if component.Kind == "package" {
+		var inventory archiveInventory
+		inventory.zip(archive)
+		inventory.apply(&doc, "")
+	}
 	common.Finalize(&doc)
 	return doc, nil
 }
@@ -142,12 +147,7 @@ func identifyDistribution(doc *model.Document, component *model.Component, heade
 		component.Evidence[0].Pointer = licenseEvidence.Pointer
 	}
 	component.Licenses = metadataLicenses(headers, licenseEvidence)
-	for _, h := range headers {
-		if h.name == "requires-dist" {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "declared_dependencies_unresolved"})
-			break
-		}
-	}
+	recordRequirements(doc, component, headers, member)
 	metadataDevelopment(doc, component.ID, headers, licenseEvidence)
 }
 

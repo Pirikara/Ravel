@@ -99,7 +99,7 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 	setCoordinatePURL(&outer, outerCoord)
 	doc.Components = append(doc.Components, outer)
 	if outerCoord != nil {
-		addDevelopment(&doc, archive, *outerCoord, outerRef, file, wholeHash, "")
+		addPOMMetadata(&doc, archive, *outerCoord, &doc.Components[0], file, wholeHash, "")
 	}
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: outerRef, Kind: "direct", Evidence: outerEvidence})
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: outerName})
@@ -160,8 +160,10 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 		setCoordinatePURL(&component, coord)
 		doc.Components = append(doc.Components, component)
 		if coord != nil {
-			addDevelopment(&doc, nested, *coord, ref, file, wholeHash, name+"/")
+			addPOMMetadata(&doc, nested, *coord, &doc.Components[len(doc.Components)-1], file, wholeHash, name+"/")
 		}
+		// Classpath visibility can be conditional even though the JAR is always present.
+		doc.Edges = append(doc.Edges, model.Edge{From: outerRef, To: ref, Kind: "contains", Evidence: ev})
 		doc.Edges = append(doc.Edges, model.Edge{From: outerRef, To: ref, Kind: "depends_on", Condition: condition, Evidence: ev})
 		if condition != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: componentName})
@@ -193,6 +195,12 @@ func nestedJARCondition(name string) (string, bool) {
 }
 
 type embeddedPOM struct {
+	Dependencies []struct {
+		Group    string `xml:"groupId"`
+		Artifact string `xml:"artifactId"`
+		Version  string `xml:"version"`
+		Scope    string `xml:"scope"`
+	} `xml:"dependencies>dependency"`
 	XMLName    xml.Name `xml:"project"`
 	GroupID    string   `xml:"groupId"`
 	ArtifactID string   `xml:"artifactId"`
@@ -203,7 +211,7 @@ type embeddedPOM struct {
 	} `xml:"scm"`
 }
 
-func addDevelopment(doc *model.Document, archive *zip.Reader, coord coordinate, ref, file, digest, prefix string) {
+func addPOMMetadata(doc *model.Document, archive *zip.Reader, coord coordinate, owner *model.Component, file, digest, prefix string) {
 	want := "META-INF/maven/" + coord.group + "/" + coord.artifact + "/pom.xml"
 	count := 0
 	for _, entry := range archive.File {
@@ -233,6 +241,14 @@ func addDevelopment(doc *model.Document, archive *zip.Reader, coord coordinate, 
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "development_metadata_invalid", Name: coord.artifact})
 			return
 		}
+		for _, dep := range pom.Dependencies {
+			if dep.Group != "" && dep.Artifact != "" {
+				if !common.ArchiveRef(owner, model.ArchiveReference{Path: prefix + want, Kind: "declared", Ecosystem: "maven", Name: dep.Group + ":" + dep.Artifact, Requirement: dep.Version, Scope: dep.Scope}) {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_inventory_partial"})
+					break
+				}
+			}
+		}
 		raw := strings.TrimSpace(pom.SCM.URL)
 		if raw == "" && strings.HasPrefix(pom.SCM.Connection, "scm:git:") {
 			raw = strings.TrimPrefix(pom.SCM.Connection, "scm:git:")
@@ -245,7 +261,7 @@ func addDevelopment(doc *model.Document, archive *zip.Reader, coord coordinate, 
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsafe_or_invalid_development_source", Name: coord.artifact})
 			return
 		}
-		doc.Development = append(doc.Development, model.Development{Occurrence: ref, SafeURL: clean, Status: "declared", Evidence: artifactEvidence(file, digest, "/"+prefix+want, "java-archive")})
+		doc.Development = append(doc.Development, model.Development{Occurrence: owner.ID, SafeURL: clean, Status: "declared", Evidence: artifactEvidence(file, digest, "/"+prefix+want, "java-archive")})
 		return
 	}
 }

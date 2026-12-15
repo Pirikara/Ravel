@@ -68,7 +68,8 @@ func CollectSdist(file, project string) (model.Document, error) {
 	default:
 		return model.Document{}, ErrNotSdist
 	}
-	member, data, err := readSdistMetadata(stream)
+	var inventory archiveInventory
+	member, data, err := readSdistMetadata(stream, &inventory)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -100,6 +101,7 @@ func CollectSdist(file, project string) (model.Document, error) {
 	identifyDistribution(&doc, &c, headers, name, version, member, true)
 	doc.Components = append(doc.Components, c)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: c.ID, Kind: "local", Status: "confirmed", Evidence: ev})
+	inventory.apply(&doc, root+"/")
 	common.Finalize(&doc)
 	return doc, nil
 }
@@ -109,7 +111,7 @@ func matchesSdist(stem, name, version string) bool {
 	return ok && distributionName.MatchString(base) && normalized(base) == normalized(name)
 }
 
-func readSdistMetadata(stream io.Reader) (string, []byte, error) {
+func readSdistMetadata(stream io.Reader, inventory *archiveInventory) (string, []byte, error) {
 	limited := &io.LimitedReader{R: stream, N: maxWheelBytes + 1}
 	reader := tar.NewReader(limited)
 	var root, member string
@@ -134,6 +136,9 @@ func readSdistMetadata(stream io.Reader) (string, []byte, error) {
 			return "", nil, ErrNotSdist
 		}
 		root = dir
+		if h.Typeflag == tar.TypeReg && inventory.selectMember(p, rel) {
+			inventory.Read(p, h.Size, reader)
+		}
 		if rel != "PKG-INFO" {
 			continue
 		}

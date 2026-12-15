@@ -229,12 +229,15 @@ func SPDX23(doc model.Document) ([]byte, error) {
 			}
 			item.Checksums = append(item.Checksums, spdxChecksum{Algorithm: algorithm, Value: strings.ToLower(h.Content)})
 		}
-		for _, annotation := range lockAnnotations[c.ID] {
-			if item.Comment != "" {
-				item.Comment += "; "
+		var comments strings.Builder
+		comments.WriteString(item.Comment)
+		for _, annotation := range append(lockAnnotations[c.ID], archiveAnnotations(c)...) {
+			if comments.Len() > 0 {
+				comments.WriteString("; ")
 			}
-			item.Comment += annotation.Name + "=" + annotation.Value
+			comments.WriteString(annotation.Name + "=" + annotation.Value)
 		}
+		item.Comment = comments.String()
 		out.Packages = append(out.Packages, item)
 	}
 	seen := map[spdxRelationship]bool{}
@@ -261,6 +264,9 @@ func SPDX23(doc model.Document) ([]byte, error) {
 		a, b := out.Relationships[i], out.Relationships[j]
 		if a.From != b.From {
 			return a.From < b.From
+		}
+		if a.To == b.To {
+			return a.Type < b.Type
 		}
 		return a.To < b.To
 	})

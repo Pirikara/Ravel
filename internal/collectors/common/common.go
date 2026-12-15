@@ -178,6 +178,7 @@ func HexSHA256(raw string) []model.Hash {
 
 func Finalize(doc *model.Document) {
 	for i := range doc.Components {
+		sortArchiveRefs(doc.Components[i].ArchiveReferences)
 		doc.Components[i].Licenses = licensing.Normalize(doc.Components[i].Licenses)
 	}
 	if doc.Root != nil {

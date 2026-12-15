@@ -23,6 +23,7 @@ const maxNpmPackageJSON = 2 << 20
 const maxNpmTarEntries = 10000
 
 type archiveManifest struct {
+	DevDependencies      map[string]string `json:"devDependencies"`
 	Name                 string            `json:"name"`
 	Version              string            `json:"version"`
 	Repository           json.RawMessage   `json:"repository"`
@@ -64,6 +65,8 @@ func CollectArchive(file, project string) (model.Document, error) {
 	var manifest []byte
 	manifestCount := 0
 	bundled := false
+	var files common.ArchiveFiles
+	payload := map[string]string{}
 	entryCount := 0
 	for {
 		entry, err := archive.Next()
@@ -79,6 +82,17 @@ func CollectArchive(file, project string) (model.Document, error) {
 		}
 		if strings.HasPrefix(entry.Name, "package/node_modules/") {
 			bundled = true
+		}
+		if entry.Typeflag == tar.TypeReg {
+			dir := bundleDir(entry.Name)
+			switch {
+			case entry.Name == "package/npm-shrinkwrap.json" || entry.Name == "package/package-lock.json" || dir != "" && entry.Name == dir+"/package.json":
+				files.Read(entry.Name, entry.Size, archive)
+			case dir != "" && entry.Size > 0:
+				if prev := payload[dir]; prev == "" || entry.Name < prev {
+					payload[dir] = entry.Name
+				}
+			}
 		}
 		if entry.Name != "package/package.json" {
 			continue
@@ -101,9 +115,6 @@ func CollectArchive(file, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "npm-archive", nil)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "artifact_graph_partial"})
-	if bundled {
-		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "bundled_dependencies_unscanned"})
-	}
 	ev := model.Evidence{Collector: "npm-archive", InputPath: file, InputDigest: "sha256:" + digest, Method: "artifact-inspection"}
 	component := model.Component{ID: "npm-archive:" + common.ID(digest), Kind: "file", Name: filepath.Base(file), Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{ev}}
 	switch {
@@ -120,6 +131,9 @@ func CollectArchive(file, project string) (model.Document, error) {
 			licenseEvidence := ev
 			licenseEvidence.Pointer = "/package/package.json"
 			component.Licenses = licensing.JSONFields(manifest, licenseEvidence)
+			if !declaredPackages(&component, "package/package.json", pkg) {
+				files.Partial = true
+			}
 			if len(pkg.Dependencies)+len(pkg.OptionalDependencies)+len(pkg.PeerDependencies) > 0 {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "declared_dependencies_unresolved"})
 			}
@@ -133,6 +147,7 @@ func CollectArchive(file, project string) (model.Document, error) {
 	}
 	doc.Components = append(doc.Components, component)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
+	addBundles(&doc, files, payload, bundled)
 	common.Finalize(&doc)
 	return doc, nil
 }

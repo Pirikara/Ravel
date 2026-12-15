@@ -338,7 +338,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				skipped = append(skipped, model.Issue{Code: "collector_skipped_invalid_input", Name: archive.manager, Scope: archive.path})
 				continue
 			}
-			if (archive.manager == "npm-archive" || archive.manager == "python-egg") && (len(doc.Components) != 1 || doc.Components[0].Kind != "package") {
+			// Both collectors emit bundled children only after identifying the outer package.
+			if (archive.manager == "npm-archive" || archive.manager == "python-egg") && (len(doc.Components) == 0 || doc.Components[0].Kind != "package") {
 				skipped = append(skipped, model.Issue{Code: "collector_skipped_unidentified_archive", Name: archive.manager, Scope: archive.path})
 				continue
 			}

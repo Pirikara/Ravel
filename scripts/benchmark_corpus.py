@@ -19,8 +19,8 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = '41c6cdeb6f9e8f962e447da6685615e5797c98d9'
-METRICS = {'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
+CORPUS_COMMIT = '11420d73d49063c956e348a24a5fb9bc9f3937a7'
+METRICS = {'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
            'configuration_memberships'}
@@ -241,6 +241,19 @@ def load_corpus(root):
                     need(edge['scope']!='go' or edge.get('name')=='direct', 'invalid Go root scope')
                     need(edge['scope']!='maven' or edge.get('name') in {'compile','runtime','test','provided','system'}, 'invalid Maven scope')
                     need(isinstance(edge.get('name'),str) and (not edge['name'] if edge['scope']=='base' else bool(edge['name'])), 'invalid root scope')
+            for field in ('containment_edges', 'archive_references'):
+                if field not in pop['metrics']:
+                    continue
+                need(pop['closed_world'] and pop['lifecycle'] == 'artifact' and isinstance(pop.get(field), list),
+                     'invalid archive metric scope')
+                for entry in pop[field]:
+                    if field == 'containment_edges':
+                        need(entry['from'] in ids and entry['to'] in ids and entry['from'] != entry['to'],
+                             'invalid containment endpoints')
+                    else:
+                        need(entry['owner'] in ids and entry['kind'] in {'declared','locked'}
+                             and (entry['kind']=='locked') == ('version' in entry)
+                             and entry['path'] and entry['name'] and entry['ecosystem'], 'invalid archive reference')
             if 'go_replacements' in pop['metrics']:
                 need(pop['ecosystem']=='golang' and pop['closed_world'] and isinstance(pop.get('replacements'),list), 'undefined Go replacements')
                 for replacement in pop['replacements']:
@@ -706,6 +719,23 @@ def score_document(doc, case, scan_root='/input'):
             metrics['coordinate_precision'] = {'matched': len(gold & actual), 'emitted': len(actual),
                 'value': len(gold & actual)/len(actual) if actual else None, 'extra': sorted_values(extra)}
             passed &= bool(actual) and not extra
+        if 'containment_edges' in pop['metrics']:
+            want = {(gold_by_id[e['from']], gold_by_id[e['to']]) for e in pop['containment_edges']}
+            got = {(pairs[e['from']], pairs[e['to']]) for e in doc['edges']
+                   if e.get('kind') == 'contains' and not e.get('condition')
+                   and e.get('from') in pairs and e.get('to') in pairs}
+            metrics['containment_edges'] = {'expected': len(want), 'matched': len(want & got),
+                'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
+        if 'archive_references' in pop['metrics']:
+            def reference(owner, record):
+                return (owner, record['path'], record['ecosystem'], record['kind'], record['name'],
+                        record.get('version',''), record.get('requirement',''), record.get('scope',''))
+            want = {reference(gold_by_id[r['owner']], r) for r in pop['archive_references']}
+            got = {reference(pairs[c['id']], r) for c in selected for r in c.get('archiveReferences', [])}
+            metrics['archive_references'] = {'expected': len(want), 'matched': len(want & got),
+                'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
         if 'dependency_edges' in pop['metrics']:
             want = {(gold_by_id[e['from']], gold_by_id[e['to']]) for e in pop.get('dependencies', [])}
             got = {(pairs[e['from']], pairs[e['to']]) for e in doc['edges']

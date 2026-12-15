@@ -56,8 +56,8 @@ func TestJavaArchiveCLI(t *testing.T) {
 		{"java-jar-connection", "connection.jar", 1, 1},
 		{"java-pom-invalid", "bad-pom.jar", 1, 1},
 		{"java-pom-unsafe", "unsafe-pom.jar", 1, 1},
-		{"java-boot", "boot.jar", 3, 3},
-		{"java-war", "app.war", 3, 3},
+		{"java-boot", "boot.jar", 3, 5},
+		{"java-war", "app.war", 3, 5},
 		{"java-ambiguous", "shaded.jar", 1, 1},
 		{"java-duplicate-lib", "duplicate.jar", 1, 1},
 		{"java-duplicate-pom", "duplicate.jar", 1, 1},
@@ -112,12 +112,18 @@ func TestJavaArchiveCLI(t *testing.T) {
 					}
 					if tc.fixture == "java-war" {
 						var sbom struct {
-							Relationships []any `json:"relationships"`
+							Relationships []struct {
+								Type string `json:"relationshipType"`
+							} `json:"relationships"`
 						}
 						if err := json.Unmarshal(data, &sbom); err != nil {
 							t.Fatal(err)
 						}
-						if len(sbom.Relationships) != 2 {
+						counts := map[string]int{}
+						for _, r := range sbom.Relationships {
+							counts[r.Type]++
+						}
+						if counts["CONTAINS"] != 2 || counts["DEPENDS_ON"] != 2 || len(sbom.Relationships) != 4 {
 							t.Fatalf("provided WAR JAR became unconditional in SPDX: %d links", len(sbom.Relationships))
 						}
 					}
