@@ -91,13 +91,14 @@ class CommonProjectionTests(unittest.TestCase):
                         pin = {'package': 'Sample', 'state': {'revision': 'abc', **version}}
                         lock = {'object': {'pins': [pin] * (2 if scenario == 'ambiguous' else 1)}}
                     else:
-                        lock = {'default': {'Sample': {'git': 'https://example.invalid/sample', **version}}}
+                        lock = {'default': {'Sample_Pkg': {'git': 'https://example.invalid/sample', **version}}}
                         if scenario == 'ambiguous':
-                            lock['develop'] = {'Sample': {'version': '==1.0'}}
-                    case = self.fixture(filename, json.dumps(lock), family, 'Sample', None)
-                    doc = syft({'id': 'p', 'name': 'Sample', 'version': 'UNKNOWN',
+                            lock['develop'] = {'sample.pkg': {'version': '==1.0'}}
+                    name = 'Sample' if family == 'swift' else 'sample-pkg'
+                    case = self.fixture(filename, json.dumps(lock), family, name, None)
+                    doc = syft({'id': 'p', 'name': name, 'version': 'UNKNOWN',
                                 'foundBy': 'other' if scenario == 'wrong-reader' else reader,
-                                'purl': 'pkg:'+family+'/Sample'+('@1' if scenario == 'versioned-purl' else ''),
+                                'purl': 'pkg:'+family+'/'+name+('@1' if scenario == 'versioned-purl' else ''),
                                 'locations': [{'path': '/other' if scenario == 'wrong-file' else '/'+filename}],
                                 'metadataType': typ, 'metadata': {'revision': 'abc'}})
                     c, _ = compare.adapt_output('syft', doc, case)
@@ -120,3 +121,11 @@ class CommonProjectionTests(unittest.TestCase):
             with self.assertRaisesRegex(compare.corpus.CorpusError, 'order-dependent'):
                 compare.audit_projection('syft', doc, case, c, ps)
         self.assertEqual([a['id'] for a in doc['artifacts']], ['a', 'b'])
+
+    def test_java_platform_and_unlisted_suffix(self):
+        text = 'GEM\n  specs:\n    sample (1.0-java)\n\nPLATFORMS\n  '
+        doc = syft({'id': 'p', 'type': 'gem', 'name': 'sample', 'version': '1.0-java'})
+        for listed, want in [('java', 'exact'), ('ruby', 'mismatch')]:
+            case = self.fixture('Gemfile.lock', text+listed+'\n', 'gem', 'sample', '1.0')
+            coordinates, _ = compare.adapt_output('syft', doc, case)
+            self.assertEqual(coordinates['coordinate_state'], want)

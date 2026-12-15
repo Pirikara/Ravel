@@ -163,7 +163,9 @@ def versionless_lock_entries(case):
             for pin in lock.get('object', lock).get('pins', []):
                 name = pin.get('identity') or pin.get('package')
                 state = pin.get('state', {})
-                candidates.setdefault(name, []).append((state.get('version') is None, state.get('revision')))
+                if name:
+                    key, _ = corpus.normalize(name, None, family)
+                    candidates.setdefault(key, []).append((state.get('version') is None, state.get('revision')))
         else:
             family = 'pypi'
             for group, items in lock.items():
@@ -171,7 +173,8 @@ def versionless_lock_entries(case):
                     continue
                 for name, item in items.items():
                     is_reference = isinstance(item, dict) and any(item.get(k) for k in ('git', 'file', 'path'))
-                    candidates.setdefault(name, []).append((is_reference and item.get('version') is None, None))
+                    key, _ = corpus.normalize(name, None, family)
+                    candidates.setdefault(key, []).append((is_reference and item.get('version') is None, None))
         for name, values in candidates.items():
             if name and len(values) == 1:
                 omitted, revision = values[0]
@@ -266,7 +269,7 @@ def bundler_releases(case):
     for line in lock.splitlines():
         if line and not line.startswith(' '):
             section = line
-        elif section == 'PLATFORMS' and re.fullmatch(r'  [A-Za-z0-9_]+-[A-Za-z0-9_.-]+', line):
+        elif section == 'PLATFORMS' and re.fullmatch(r'  (?:java|[A-Za-z0-9_]+-[A-Za-z0-9_.-]+)', line):
             platforms.add(line.strip())
         elif section in {'GEM', 'GIT', 'PATH'}:
             match = re.fullmatch(r'    ([\w.-]+) \(([^ ()]+)\)', line)
@@ -377,7 +380,7 @@ def adapt_syft(doc, pop, project_roots=(), unknown_versions=(), releases=None, v
                 ('swift', 'swift-package-manager-cataloger', 'swift-package-manager-lock-entry'),
                 ('pypi', 'python-package-cataloger', 'python-pipfile-lock-entry')}
                 and locator.startswith('pkg:'+family+'/') and '@' not in locator
-                and all((path, family, item['name'], revision) in versionless for path in paths)):
+                and all((path, family, name, revision) in versionless for path in paths)):
             version = None
             notes.append('Syft UNKNOWN sentinel: unversioned PURL and verified lock entry: '+name)
         if (version=='UNKNOWN' and item.get('foundBy')=='java-pom-cataloger'
