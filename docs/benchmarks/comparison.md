@@ -80,6 +80,18 @@ nodes, and its reserved Go `stdlib` identity is treated as runtime. An RPM
 and its PURL are absent. Unclassifiable records or missing names remain visible
 as `scope_unresolved`; they are never repaired using the expected ecosystem.
 
+Syft's Swift and Pipenv `UNKNOWN` values require a matching reader and metadata
+type, an unversioned PURL and a unique unversioned reference at every reported
+path in the hashed inputs. Swift pins must also agree on revision. The raw
+version stays in the evidence. A literal `UNKNOWN` version remains distinct.
+
+Each completed scan also exercises the scorer on copies. Reversing record and
+edge order must preserve each population's scores and differences. For an exact
+nonempty inventory, changing one expected release to a version absent from the
+answer must cause a mismatch. Applicable checks appear in `scoring_checks`.
+A failed control is an adapter error. Neither control changes the saved inputs,
+native output, or original results.
+
 Syft Java-POM `UNKNOWN` is normalized only when its native metadata omits a
 version and every recorded input path proves an omitted direct version with
 no matching local management entry. Those POM bytes are hash-checked. Literal

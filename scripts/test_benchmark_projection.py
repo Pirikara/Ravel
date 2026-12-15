@@ -79,3 +79,44 @@ class CommonProjectionTests(unittest.TestCase):
         _, pops = compare.adapt_output('ravel', docs['ravel'], case)
         self.assertEqual({v['state'] for v in pops[0]['relations'].values()}, {'exact'})
         self.assertEqual(pops[0]['origins']['declared_origins']['state'], 'exact')
+
+    def test_unknown_sentinel_requires_native_and_unique_input_evidence(self):
+        for family, filename, reader, typ in [
+                ('swift', 'Package.resolved', 'swift-package-manager-cataloger', 'swift-package-manager-lock-entry'),
+                ('pypi', 'Pipfile.lock', 'python-package-cataloger', 'python-pipfile-lock-entry')]:
+            for scenario in ['omitted', 'literal', 'ambiguous', 'wrong-file', 'versioned-purl', 'wrong-reader']:
+                with self.subTest(family=family, scenario=scenario):
+                    version = {'version': 'UNKNOWN'} if scenario == 'literal' else {}
+                    if family == 'swift':
+                        pin = {'package': 'Sample', 'state': {'revision': 'abc', **version}}
+                        lock = {'object': {'pins': [pin] * (2 if scenario == 'ambiguous' else 1)}}
+                    else:
+                        lock = {'default': {'Sample': {'git': 'https://example.invalid/sample', **version}}}
+                        if scenario == 'ambiguous':
+                            lock['develop'] = {'Sample': {'version': '==1.0'}}
+                    case = self.fixture(filename, json.dumps(lock), family, 'Sample', None)
+                    doc = syft({'id': 'p', 'name': 'Sample', 'version': 'UNKNOWN',
+                                'foundBy': 'other' if scenario == 'wrong-reader' else reader,
+                                'purl': 'pkg:'+family+'/Sample'+('@1' if scenario == 'versioned-purl' else ''),
+                                'locations': [{'path': '/other' if scenario == 'wrong-file' else '/'+filename}],
+                                'metadataType': typ, 'metadata': {'revision': 'abc'}})
+                    c, _ = compare.adapt_output('syft', doc, case)
+                    self.assertEqual(c['coordinate_state'], 'exact' if scenario == 'omitted' else 'mismatch')
+                    if scenario == 'omitted':
+                        self.assertEqual(c['records'][0]['evidence']['reported_version'], 'UNKNOWN')
+
+    def test_controls_reject_constant_or_order_dependent_scoring(self):
+        from unittest.mock import patch
+        case = self.fixture('Gemfile.lock', '', 'gem', 'sample', '1')
+        doc = syft({'id': 'a', 'name': 'sample', 'version': '1', 'type': 'gem'})
+        c, ps = compare.adapt_output('syft', doc, case)
+        self.assertEqual(compare.audit_projection('syft', doc, case, c, ps), ['wrong_version'])
+        self.assertEqual(case['expected']['populations'][0]['packages'][0]['version'], '1')
+        with patch.object(compare, 'adapt_output', return_value=(c, ps)):
+            with self.assertRaisesRegex(compare.corpus.CorpusError, 'incorrect reference version'):
+                compare.audit_projection('syft', doc, case, c, ps)
+        doc['artifacts'].append(dict(doc['artifacts'][0], id='b'))
+        with patch.object(compare, 'adapt_output', return_value=(c, [])):
+            with self.assertRaisesRegex(compare.corpus.CorpusError, 'order-dependent'):
+                compare.audit_projection('syft', doc, case, c, ps)
+        self.assertEqual([a['id'] for a in doc['artifacts']], ['a', 'b'])
