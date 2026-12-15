@@ -19,19 +19,19 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = '8a79c2921e0820deb9371541f902cb6d0232ec96'
-METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
+CORPUS_COMMIT = 'ec750089b3f6828578c9448b5ba6916a71ce17ec'
+METRICS = {'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
            'configuration_memberships'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
-            'rpm', 'cocoapods', 'hackage', 'helm'}
+            'rpm', 'cocoapods', 'hackage', 'helm', 'shards', 'github-actions', 'wordpress'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
-             'r-installed-description', 'rpmdb'}
-ARTIFACTS = {'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'nuget-archive'}
+             'r-installed-description', 'rpmdb', 'wordpress-plugin-header'}
+ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'nuget-archive'}
 MAX_JSON = 32 * 1024**2
 
 
@@ -149,7 +149,7 @@ def load_corpus(root):
             for ref in target.get('files', []):
                 f = checked_file(home, ref)
                 need(f.is_relative_to(directory) and f not in declared, 'invalid fixture inventory')
-                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm'} or f.name == 'rpmdb.sqlite'
+                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'} or f.name == 'rpmdb.sqlite'
                 binary_input |= binary
                 need(f.stat().st_size <= (65536 if binary else 8192), 'fixture file exceeds its text/binary size limit')
                 size += f.stat().st_size
@@ -210,6 +210,12 @@ def load_corpus(root):
             for p in pop['packages']:
                 need(isinstance(p.get('name'), str) and p['name'] and isinstance(p.get('id'), str), 'invalid package record')
                 need('version' in p and (isinstance(p.get('version'), str) and p['version'] or p.get('version') is None and p.get('version_status') == 'unknown'), 'undefined expected version')
+                need(('artifact_sha256' in pop['metrics']) == ('artifact_sha256' in p), 'inconsistent artifact digest metric')
+                if 'artifact_sha256' in pop['metrics']:
+                    files = target.get('files', [])
+                    need(pop['lifecycle'] == 'artifact' and len(pop['packages']) == len(files) == 1
+                         and files[0]['path'] in pop['evidence']
+                         and p['artifact_sha256'] == files[0]['sha256'], 'artifact digest mismatch')
                 coord = (p['name'], p['version'])
                 need(p['id'] not in ids and coord not in coords, 'duplicate expected identity')
                 ids.add(p['id']); coords.add(coord)
@@ -329,7 +335,9 @@ def family_of(component):
             ('pypi', ('python-', 'pip-', 'pipenv-', 'poetry-', 'pdm-', 'uv-', 'pylock')),
             ('golang', ('go-', 'gomod', 'gosum')), ('cargo', ('cargo-',)),
             ('composer', ('composer-',)), ('gem', ('ruby-', 'bundler-', 'gemspec')),
-            ('nuget', ('nuget-',)), ('swift', ('swift-', 'swiftpm-')), ('maven', ('maven-', 'gradle-', 'java-archive')),
+            ('nuget', ('nuget-',)), ('swift', ('swift-', 'swiftpm-')), ('maven', ('maven-', 'sbt-', 'gradle-', 'java-archive')),
+            ('shards', ('shards-lock',)), ('github-actions', ('github-actions-workflow',)),
+            ('wordpress', ('wordpress-plugin-header',)),
             ('helm', ('helm-chart',)), ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
             ('conda', ('conda-',)),
             ('conan', ('conan-',)), ('pub', ('pub-',)),
@@ -603,10 +611,20 @@ def root_dependencies_metric(doc, pairs, pop, gold):
     return result, want == got and not unknown
 
 
+def npm_dependency_applications(doc):
+    """Local lock entries can be both projects and explicit dependency targets."""
+    targets = {e['to'] for e in doc['edges'] if e.get('kind') in
+               {'direct', 'direct_dev', 'optional', 'depends_on', 'requires'}}
+    return {c['id'] for c in doc['components'] if c.get('kind') == 'application'
+            and c['id'] in targets and any(e.get('collector') == 'npm-lock'
+                                          for e in c.get('evidence', []))}
+
+
 def score_document(doc, case, scan_root='/input'):
     need(isinstance(doc, dict) and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list), 'not a native Ravel document')
     need(doc.get('schemaVersion') == '0.1', 'unsupported native Ravel schema version')
     results = []
+    local_dependencies = npm_dependency_applications(doc)
     for pop in case['expected']['populations']:
         unsupported = sorted(set(pop.get('metrics', []))-METRICS)
         if pop.get('ecosystem') not in FAMILIES:
@@ -630,6 +648,7 @@ def score_document(doc, case, scan_root='/input'):
         # A manifest dependency can lack a distribution version and be emitted
         # as a module. Runtime/application records remain outside this population.
         packages = [p for p in doc['components'] if p.get('kind') in {'package', 'module'}
+                    or p['id'] in local_dependencies
                     or pop['lifecycle'] == 'artifact' and p.get('kind') in {'application', 'file'}
                     and any(e.get('collector') in ARTIFACTS for e in p.get('evidence', []))]
         selected = [p for p in packages if in_population(p, pop, case['evidence'])]
@@ -678,6 +697,13 @@ def score_document(doc, case, scan_root='/input'):
                    for o in doc.get('origins', []) if o.get('occurrence') in pairs
                    and o.get('status') == status and o.get('kind') in {'declared_registry','download_url','vcs'}}
             metrics[metric] = {'expected': len(want), 'matched': len(want & got),
+                'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
+        if 'artifact_sha256' in pop['metrics']:
+            want = {(gold_by_id[p['id']], p['artifact_sha256']) for p in pop['packages']}
+            got = {(pairs[p['id']], h.get('content', '').lower()) for p in selected
+                   for h in p.get('hashes', []) if h.get('alg') == 'SHA-256'}
+            metrics['artifact_sha256'] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
             passed &= got == want
         if 'forbidden_packages' in pop['metrics']:

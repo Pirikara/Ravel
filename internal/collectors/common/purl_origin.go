@@ -111,7 +111,7 @@ func baseOriginPURL(manager string, c model.Component) packageurl.PackageURL {
 		if strings.Contains(c.Context, "manager=conda_source") {
 			return packageurl.PackageURL{}
 		}
-		if strings.Contains(c.Context, "manager=pip") {
+		if strings.Contains(c.Context, "manager=pip") || strings.Contains(c.Context, "manager=pypi") {
 			typ = "pypi"
 			name = originPythonSeparators.ReplaceAllString(strings.ToLower(name), "-")
 		} else {

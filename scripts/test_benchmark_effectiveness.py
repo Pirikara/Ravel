@@ -11,6 +11,27 @@ import benchmark_faults as faults
 
 
 class EffectivenessTests(unittest.TestCase):
+    def test_package_strata_follow_the_inputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for path, contents, expected in [
+                ('shard.lock', 'version: 1.0', 'shards-v1'),
+                ('shard.lock', 'version: 2.0', 'shards-v2'),
+                ('pixi.lock', 'version: 7', 'pixi-v7'),
+                ('submission.tgz', '', 'tgz-artifact'), ('submission.gem', '', 'gem-artifact'),
+                ('.github/workflows/build.yaml', '', 'github-actions'),
+                ('wp-content/plugins/sample.php', '', 'wordpress-plugin'),
+                ('build.sbt.lock', '', 'sbt-lock'), ('dependency-tree.json', '', 'maven-tree'),
+                ('conda-lock.yml', '', 'conda-lock'), ('Chart.lock', '', 'helm-lock'),
+            ]:
+                file = root/path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(contents)
+                ref = {'path': path, 'sha256': corpus.digest(file)}
+                case = {'home': root, 'descriptor': {'target': {'files': [ref]}}}
+                self.assertEqual(analysis.format_stratum(case), expected)
+
+
     def test_runtime_only_contracts_and_observed_images_have_separate_counts(self):
         def fixture(case_id, category, populations, **expectations):
             return {'descriptor': {'id': case_id, 'category': category},

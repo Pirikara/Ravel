@@ -34,7 +34,8 @@ CASES = (
     'nuget-artifact-identity-contract', 'deb-artifact-epoch-contract',
     'rpm-artifact-epoch-contract', 'rpm-sqlite-capability-contract',
 )
-SYFT_TYPES = {'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate': 'cargo',
+SYFT_TYPES = {'github-action': 'github-actions', 'github-action-workflow': 'github-actions',
+              'wordpress-plugin': 'wordpress', 'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate': 'cargo',
               'go-module': 'golang', 'php-composer': 'composer', 'swift': 'swift',
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
@@ -398,6 +399,7 @@ def adapt_ravel(doc, case, project_roots=()):
                 'unsupported Ravel schema')
     pop = case['expected']['populations'][0]
     records = []
+    local_dependencies = corpus.npm_dependency_applications(doc)
     project_ids={e.get('to') for e in doc['edges'] if e.get('kind') in {'project','module'}}
     for item in doc['components']:
         artifact = any(e.get('collector') in corpus.ARTIFACTS for e in item.get('evidence', []))
@@ -413,6 +415,8 @@ def adapt_ravel(doc, case, project_roots=()):
         elif kind == 'application' and not artifact and any(
                 e.get('method') in {'manifest-analysis', 'source-analysis','manifest-declaration'} for e in item.get('evidence', [])):
             role = 'project'
+        if pop['lifecycle'] != 'declared-project' and item.get('id') in local_dependencies:
+            role = 'package'
         family = corpus.family_of(item)
         name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))
         records.append(record(item.get('id'), family, name, version, role,
@@ -544,7 +548,7 @@ def profile(case):
     suffixes = {Path(ref['path']).suffix.lower() for ref in descriptor['target']['files']}
     return {'rootfs': descriptor['target'].get('layout') == 'rootfs',
             'artifact': any(p['lifecycle'] == 'artifact' for p in pops),
-            'syft_nested': bool(suffixes & {'.whl', '.nupkg'}), 'rpm_archive': '.rpm' in suffixes}
+            'syft_nested': bool(suffixes & {'.whl', '.nupkg', '.tgz', '.gem'}), 'rpm_archive': '.rpm' in suffixes}
 
 
 def scan_arguments(tool, image, mount, options):
@@ -727,7 +731,7 @@ def write_reports(output, metadata, rows, error=None):
     lines += ['', 'exact=座標一致、mismatch=欠落／余分あり、scope_unresolved=分類できない出力あり。',
               'scope_unresolvedの差分リストは分類済みレコードだけの暫定値で、検出漏れ・誤検出の確定数ではありません。',
               '分母はケース内の異なる名前・版です。未実行や実行エラーは座標0件と区別します。',
-              '全cataloger／開発依存、Wheel/NuGetの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
+              '全cataloger／開発依存、Wheel/NuGet/npm tarball/RubyGemsの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
               'Conan 2は全候補の棚卸し、JuliaはManifest単体、成果物は含有パッケージの棚卸しです。',
               'これらの契約との不一致を、ツール全体の言語未対応や実プロジェクトの誤検出率とは扱いません。']
     if error:

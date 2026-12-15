@@ -24,6 +24,44 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_syft_action_and_plugin_catalogers(self):
+        for typ, family in [('github-action', 'github-actions'), ('github-action-workflow', 'github-actions'),
+                            ('wordpress-plugin', 'wordpress')]:
+            item = {'id': 'x', 'type': typ, 'name': 'example', 'version': '1.0'}
+            if family == 'github-actions':
+                item['purl'] = 'pkg:github/example/actions@1.0#build'
+            self.assertEqual(compare.adapt_syft(syft(item), population(family))['coordinate_state'], 'exact')
+            item['type'] = 'unrelated'
+            self.assertEqual(compare.adapt_syft(syft(item), population(family))['coordinate_state'], 'scope_unresolved')
+
+    def test_ravel_npm_local_dependency_is_not_just_a_scope(self):
+        pop = population('npm')
+        pop['lifecycle'] = 'resolved-declaration'
+        app = dict(package('local', 'example', family='', collector='npm-lock'), kind='application')
+        doc = {'schemaVersion': '0.1', 'components': [app], 'edges': [{'from': 'root', 'to': 'local', 'kind': 'direct'}]}
+        case = {'evidence': {}, 'expected': {'populations': [pop]}}
+        self.assertEqual(compare.adapt_ravel(doc, case)['coordinate_state'], 'exact')
+        doc['edges'][0]['kind'] = 'optional'
+        app['evidence'].append({'method': 'source-analysis', 'collector': 'npm-local-manifest'})
+        self.assertEqual(compare.adapt_ravel(doc, case)['coordinate_state'], 'exact')
+        doc['edges'] = []
+        self.assertEqual(compare.adapt_ravel(doc, case)['coordinate_state'], 'mismatch')
+
+    def test_npm_declared_project_keeps_referenced_projects(self):
+        pop = population('npm')
+        pop['lifecycle'] = 'declared-project'
+        pop['packages'].append({'id': 'root', 'name': 'root', 'version': '2.0'})
+        app = dict(package('local', 'example', family='', collector='npm-lock'), kind='application')
+        app['evidence'].append({'method': 'source-analysis', 'collector': 'npm-local-manifest'})
+        doc = {'schemaVersion': '0.1', 'components': [app],
+               'root': {'name': 'root', 'version': '2.0',
+                        'evidence': {'collector': 'npm-lock', 'method': 'manifest-declaration'}},
+               'edges': [{'from': 'root', 'to': 'local', 'kind': 'direct'}]}
+        case = {'evidence': {}, 'expected': {'populations': [pop]}}
+        result = compare.adapt_ravel(doc, case)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertFalse(result['native_lifecycle_audit']['differs'])
+
     def test_anonymous_cargo_workspace_scope_requires_input_and_complete_graph_proof(self):
         roots={('Cargo.lock','member-a','0.1.0'),('Cargo.lock','member-b','0.1.0')};pop=population('cargo')
         scope={'bom-ref':'scope','type':'application','name':'Cargo.lock','properties':[
@@ -351,7 +389,9 @@ class ExecutionTests(unittest.TestCase):
             case['descriptor']['target']['files'][0]['path'] = 'input/example.whl'
             case['expected']['populations'][0]['lifecycle'] = 'artifact'
             options = compare.profile(case)
-            self.assertTrue(options['syft_nested'])
+            for suffix in ['.whl', '.nupkg', '.tgz', '.gem']:
+                case['descriptor']['target']['files'][0]['path'] = 'input/example'+suffix
+                self.assertTrue(compare.profile(case)['syft_nested'])
             self.assertIn('SYFT_PACKAGE_NESTED_ARCHIVE_MAX_MEMORY_BYTES=33554432',
                           compare.scan_arguments('syft', 'image', '/input', options))
             args = compare.scan_arguments('trivy', 'image', '/input', options)
