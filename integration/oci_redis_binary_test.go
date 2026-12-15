@@ -85,3 +85,44 @@ func TestOCIRedisBinaryFinalLayerAndPath(t *testing.T) {
 		})
 	}
 }
+
+func TestOCIRedisVersionBesideStartupBanner(t *testing.T) {
+	const server = "\x00Redis server %s\n\x00"
+	const info = "\x00# Server\r\nredis_version:%s\r\nredis_git_sha1:%s\r\n\x00"
+	const banner = "\x00\x00                _._   \n     Redis Open Source     \n   %s (%s/%d) %s bit\n\x00"
+	const build = "\x008.10.3buildkitsandbox-12345678\x00"
+	const release = "\x008.10.3"
+	for _, tc := range []struct {
+		name, data string
+		want       bool
+	}{
+		{"separate_info", release + banner + build + server + info, true},
+		{"no_info", release + banner + build + server, false},
+		{"no_server", release + banner + build + info, false},
+		{"no_build", release + banner + server + info, false},
+		{"unrelated_version", release + "\x00unrelated" + banner + build + server + info, false},
+		{"wrong_banner", release + strings.Replace(banner, "Redis Open Source", "unrelated", 1) + build + server + info, false},
+		{"conflicting_banner", "\x008.10.2" + banner + build + server + info, false},
+		{"conflicting_info", release + banner + build + server + "\x008.10.2\x00" + info, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			entry := ociTestEntry{name: "usr/local/bin/redis-server", data: runtimeELFFixture([]byte(tc.data)), mode: 0o755}
+			image := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{entry}}})
+			ociTestIndex(t, layout, image)
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 {
+				t.Fatalf("OCI scan failed: %s", output)
+			}
+			if !tc.want {
+				if len(doc.Components) != 0 || !hasOCICoverageIssue(doc, "redis_runtime_invalid") {
+					t.Fatalf("expected invalid identity: %#v", doc)
+				}
+				return
+			}
+			if len(doc.Components) != 1 || doc.Components[0].Name != "redis" || doc.Components[0].Version != "8.10.3" {
+				t.Fatalf("missing Redis release from startup banner: %#v", doc.Components)
+			}
+		})
+	}
+}
