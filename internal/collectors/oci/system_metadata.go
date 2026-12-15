@@ -27,7 +27,7 @@ func isDPKGStatusFragment(name string) bool {
 }
 
 func isImageSystemFile(name string) bool {
-	return isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isComposerPHARPath(name) || isRustupManifestPath(name)
+	return isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isDotnetSDKFile(name, ".version") || isComposerPHARPath(name) || isRustupManifestPath(name)
 }
 
 func isComposerPHARPath(name string) bool {
@@ -116,7 +116,7 @@ func collectImageSystemMetadata(doc *model.Document, files map[string]imageSyste
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_runtime_metadata_unverified", Name: name})
 			continue
 		}
-		installed, err := javaRuntimeDocument(state.data, marker.data, "oci:"+state.layer+"!/"+name, "oci:"+marker.layer+"!/"+path.Join(path.Dir(name), "bin/java"), name, doc.Project, architecture)
+		installed, err := javaRuntimeDocument(state.data, marker.data, "oci:"+state.layer+"!/"+name, "oci:"+marker.layer+"!/"+path.Join(path.Dir(name), "bin/java"), name, doc.Project, architecture, files[path.Join(path.Dir(name), "bin/javac")])
 		if err != nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_runtime_metadata_invalid", Name: name})
 			continue

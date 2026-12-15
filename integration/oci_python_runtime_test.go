@@ -92,3 +92,28 @@ func TestOCIPythonRuntimeLibraryUnderSameLayerSymlinkRejected(t *testing.T) {
 		t.Fatalf("Python runtime beneath symlink accepted: code=%d output=%s", code, output)
 	}
 }
+
+func TestOCIPythonSystemLibraryLocations(t *testing.T) {
+	for _, directory := range []string{"usr/lib", "usr/lib64", "usr/local/lib64", "opt/application/cache"} {
+		t.Run(directory, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
+				{name: directory + "/libpython3.13.so.1.0", data: ociTestPythonRuntimeELF("3.13.18")},
+			}}})
+			ociTestIndex(t, layout, image)
+			doc, out, code := ociTestScan(t, layout)
+			if code != 0 {
+				t.Fatal(out)
+			}
+			found := false
+			for _, c := range doc.Components {
+				if c.Name == "python" && c.Version == "3.13.18" {
+					found = true
+				}
+			}
+			if found != strings.HasPrefix(directory, "usr/") {
+				t.Fatalf("runtime detection under %s: %v", directory, found)
+			}
+		})
+	}
+}
