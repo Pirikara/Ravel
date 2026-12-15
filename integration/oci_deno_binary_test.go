@@ -64,7 +64,10 @@ func TestOCIDenoBinaryFinalLayerAndPath(t *testing.T) {
 		{name: "parent_whiteout", binaryPath: "bin/deno", upper: []ociTestEntry{{name: ".wh.bin"}}},
 		{name: "script_replacement", binaryPath: "bin/deno", upper: []ociTestEntry{{name: "bin/deno", data: []byte("#!/bin/sh\nexit 0\n"), mode: 0o755}}},
 		{name: "symlink_replacement", binaryPath: "bin/deno", upper: []ociTestEntry{{name: "bin/deno", typeflag: tar.TypeSymlink, linkname: "/bin/false"}}},
-		{name: "different_path", binaryPath: "usr/bin/deno"},
+		{name: "usrmerged", binaryPath: "usr/bin/deno", want: true},
+		{name: "local", binaryPath: "usr/local/bin/deno", want: true},
+		{name: "usrmerged_whiteout", binaryPath: "usr/bin/deno", upper: []ociTestEntry{{name: "usr/bin/.wh.deno"}}},
+		{name: "unrelated_path", binaryPath: "share/samples/deno"},
 		{name: "retained", binaryPath: "bin/deno", want: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -76,9 +79,35 @@ func TestOCIDenoBinaryFinalLayerAndPath(t *testing.T) {
 			image := ociTestImage(t, layout, "linux", "arm64", layers)
 			ociTestIndex(t, layout, image)
 			doc, output, code := ociTestScan(t, layout)
-			if code != 0 || (len(doc.Components) == 1) != test.want {
+			if code != 0 || (len(doc.Components) == 1) != test.want || test.want && (!strings.Contains(";"+doc.Components[0].Context+";", ";location=/"+test.binaryPath+";") || !strings.HasSuffix(doc.Components[0].Evidence[0].InputPath, "!/"+test.binaryPath)) {
 				t.Fatalf("Deno final path handling incorrect: code=%d output=%s doc=%#v", code, output, doc)
 			}
 		})
+	}
+}
+
+func TestOCIDenoLocationsRemainIndependent(t *testing.T) {
+	layout := ociTestLayout(t)
+	old := runtimeELFFixture([]byte(denoSignature("2.2.2", "2.2.2", "b2e5efd")))
+	newer := runtimeELFFixture([]byte(denoSignature("2.9.8", "2.9.8", "fe7ed01")))
+	layers := []ociTestLayer{
+		{entries: []ociTestEntry{{name: "usr/bin/deno", data: old, mode: 0755},
+			{name: "usr/local/bin/deno", data: newer, mode: 0755}}},
+		{entries: []ociTestEntry{{name: "usr/bin/.wh..wh..opq"}}},
+	}
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "arm64", layers))
+	doc, out, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Version != "2.9.8" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" {
+		t.Fatalf("lost an independent installation or retained a hidden one: %s %+v", out, doc)
+	}
+}
+
+func TestOCIDenoNamePreservesEmbeddedBuildInformation(t *testing.T) {
+	data := rustAuditTestELF(t, `{"format":1,"packages":[{"name":"example-tool","version":"1.2.3","source":"local","root":true}]}`)
+	layout := ociTestLayout(t)
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{{name: "usr/bin/deno", data: data, mode: 0755}}}}))
+	doc, out, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "example-tool" || !hasOCICoverageIssue(doc, "deno_runtime_invalid") {
+		t.Fatalf("unexpected build inventory: %s %+v", out, doc)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -315,7 +316,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	rustBinaries := map[string]rustAuditableState{}
 	rustScanLimited := false
 	var bunBinary *bunBinaryState
-	var denoBinary *denoBinaryState
+	denoBinaries := map[string]denoBinaryState{}
 	var httpdBinary *httpdBinaryState
 	var haproxyBinary *haproxyBinaryState
 	var memcachedBinary *memcachedBinaryState
@@ -357,7 +358,15 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				}
 			}
 		}
-		for _, name := range []string{nodeRuntimeBinaryPath, nodeRuntimeHeaderPath, bunBinaryPath, denoBinaryPath, httpdBinaryPath, haproxyBinaryPath, memcachedBinaryPath, micromambaBinaryPath, phpCLIBinaryPath, phpFPMBinaryPath, postgresBinaryPath, redisBinaryPath} {
+		for _, name := range []string{nodeRuntimeBinaryPath, nodeRuntimeHeaderPath, bunBinaryPath, httpdBinaryPath, haproxyBinaryPath, memcachedBinaryPath, micromambaBinaryPath, phpCLIBinaryPath, phpFPMBinaryPath, postgresBinaryPath, redisBinaryPath} {
+			for current := name; ; current = path.Dir(current) {
+				relevantPaths[current] = true
+				if current == "." {
+					break
+				}
+			}
+		}
+		for name := range denoBinaries {
 			for current := name; ; current = path.Dir(current) {
 				relevantPaths[current] = true
 				if current == "." {
@@ -540,8 +549,10 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			if removed == "." || removed == bunBinaryPath || strings.HasPrefix(bunBinaryPath, removed+"/") {
 				bunBinary = nil
 			}
-			if removed == "." || removed == denoBinaryPath || strings.HasPrefix(denoBinaryPath, removed+"/") {
-				denoBinary = nil
+			for name := range denoBinaries {
+				if ancestorOfTarget(removed, name) {
+					delete(denoBinaries, name)
+				}
 			}
 			if removed == "." || removed == httpdBinaryPath || strings.HasPrefix(httpdBinaryPath, removed+"/") {
 				httpdBinary = nil
@@ -817,9 +828,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		if change.bunBinary != nil {
 			bunBinary = change.bunBinary
 		}
-		if change.denoBinary != nil {
-			denoBinary = change.denoBinary
-		}
+		maps.Copy(denoBinaries, change.denoBinaries)
 		if change.httpdBinary != nil {
 			httpdBinary = change.httpdBinary
 		}
@@ -1042,7 +1051,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	if projectLimited {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
 	}
-	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && nodeRuntimeBinary == nil && nodeRuntimeHeader == nil && bunBinary == nil && denoBinary == nil && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
+	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && nodeRuntimeBinary == nil && nodeRuntimeHeader == nil && bunBinary == nil && len(denoBinaries) == 0 && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
 		doc.Coverage.GraphState = "unknown"
 		doc.Coverage.OriginState = "unknown"
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"}, model.Issue{Code: "image_package_metadata_not_found"})
@@ -1560,7 +1569,11 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			doc.Coverage.Issues = append(doc.Coverage.Issues, installed.Coverage.Issues...)
 		}
 	}
-	if denoBinary != nil {
+	for _, denoBinaryPath := range denoInstallPaths {
+		denoBinary, ok := denoBinaries[denoBinaryPath]
+		if !ok {
+			continue
+		}
 		if denoBinary.status != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "deno_runtime_" + denoBinary.status, Name: denoBinaryPath})
 		} else {
@@ -1924,7 +1937,7 @@ type layerChange struct {
 	rustBinaries             map[string]rustAuditableState
 	rustLimited              bool
 	bunBinary                *bunBinaryState
-	denoBinary               *denoBinaryState
+	denoBinaries             map[string]denoBinaryState
 	httpdBinary              *httpdBinaryState
 	haproxyBinary            *haproxyBinaryState
 	memcachedBinary          *memcachedBinaryState
@@ -1975,6 +1988,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	stream := io.TeeReader(limited, diffHash)
 	reader := tar.NewReader(stream)
 	change := layerChange{files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgNodeLists: map[string]dpkgNodeFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, goBinaries: map[string]goBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
+	change.denoBinaries = map[string]denoBinaryState{}
 	change.projectFiles = map[string]imageProjectFile{}
 	change.systemFiles = map[string]imageSystemFile{}
 	systemBytes := 0
@@ -2705,27 +2719,6 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			change.whiteouts = append(change.whiteouts, name)
 			continue
 		}
-		if name == denoBinaryPath && (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) {
-			if change.denoBinary != nil {
-				return layerChange{}, "", errors.New("duplicate OCI Deno executable entry")
-			}
-			if header.Size > maxDenoBinaryBytes {
-				change.denoBinary = &denoBinaryState{status: "oversized"}
-			} else {
-				input := "oci:" + item.Digest + "!/" + name
-				binaryDoc, err := inspectDenoBinary(reader, header.Size, input, project, architecture)
-				if errors.Is(err, errDenoBinaryIO) {
-					return layerChange{}, "", err
-				}
-				if err != nil {
-					change.denoBinary = &denoBinaryState{status: "invalid"}
-				} else {
-					change.denoBinary = &denoBinaryState{document: binaryDoc}
-				}
-			}
-			change.whiteouts = append(change.whiteouts, name)
-			continue
-		}
 		if name == httpdBinaryPath && (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) {
 			if change.httpdBinary != nil {
 				return layerChange{}, "", errors.New("duplicate OCI httpd executable entry")
@@ -2902,33 +2895,72 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			change.whiteouts = append(change.whiteouts, name)
 			continue
 		}
+		var denoArch string
+		if isDenoInstallPath(name) {
+			change.whiteouts = append(change.whiteouts, name)
+			if _, exists := change.denoBinaries[name]; exists {
+				return layerChange{}, "", errors.New("duplicate OCI Deno executable entry")
+			}
+			if (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) && header.Mode&0111 != 0 {
+				status := "invalid"
+				if header.Size > maxDenoBinaryBytes {
+					status = "oversized"
+				} else {
+					denoArch = architecture
+				}
+				change.denoBinaries[name] = denoBinaryState{status: status}
+			}
+		}
 		if (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) && header.Size >= 4 && !seenDatabase[name] {
+			var payload io.Reader = reader
+			if isRustcDriverPath(name) && header.Size >= 64 {
+				var prefix [64]byte
+				if _, err := io.ReadFull(reader, prefix[:]); err != nil {
+					return layerChange{}, "", err
+				}
+				payload = io.MultiReader(bytes.NewReader(prefix[:]), reader)
+				if _, duplicate := change.systemFiles[name]; duplicate {
+					return layerChange{}, "", fmt.Errorf("duplicate OCI compiler driver: %s", name)
+				}
+				if len(change.systemFiles) < maxImageSystemFiles && systemBytes+len(prefix) <= maxImageSystemTotal {
+					change.systemFiles[name] = imageSystemFile{data: prefix[:]}
+					systemBytes += len(prefix)
+				} else {
+					change.systemLimited = true
+				}
+			}
 			var magic [4]byte
-			if _, err := io.ReadFull(reader, magic[:]); err != nil {
+			if _, err := io.ReadFull(payload, magic[:]); err != nil {
 				return layerChange{}, "", err
 			}
 			if isELFMagic(magic[:]) {
-				goFiles++
+				if denoArch == "" {
+					goFiles++
+				}
 				switch {
 				case header.Size > maxGoBinaryDiskBytes:
 					change.rustLimited = true
-					hasMagic, err := hasGoBuildInfoMagic(reader, header.Size-4)
+					hasMagic, err := hasGoBuildInfoMagic(payload, header.Size-4)
 					if err != nil {
 						return layerChange{}, "", err
 					}
 					if hasMagic {
 						change.goBinaries[name] = goBinaryState{status: "oversized"}
 					}
-				case goFiles > maxGoBinaryFiles || int64(goBytes)+header.Size > maxGoBinaryLayerBytes:
+				case denoArch == "" && (goFiles > maxGoBinaryFiles || int64(goBytes)+header.Size > maxGoBinaryLayerBytes):
 					change.goLimited = true
 					change.rustLimited = true
 				case header.Size > maxGoBinaryBytes:
 					input := "oci:" + item.Digest + "!/" + name
-					inspected, err := inspectLargeELFBinaries(magic[:], reader, header.Size, input, project, name)
+					inspected, err := inspectLargeELFBinaries(magic[:], payload, header.Size, input, project, name, denoArch)
 					if err != nil {
 						return layerChange{}, "", err
 					}
-					goBytes += int(header.Size)
+					if denoArch != "" {
+						change.denoBinaries[name] = inspected.deno
+					} else {
+						goBytes += int(header.Size)
+					}
 					if inspected.goError != nil {
 						status := "invalid"
 						if errors.Is(inspected.goError, errGoBinaryModuleLimit) {
@@ -2948,13 +2980,33 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						change.rustBinaries[name] = rustAuditableState{document: inspected.rustDocument}
 					}
 				default:
-					remaining, err := io.ReadAll(io.LimitReader(reader, maxGoBinaryBytes+1))
+					remaining, err := io.ReadAll(io.LimitReader(payload, maxGoBinaryBytes+1))
 					if err != nil || len(remaining)+4 != int(header.Size) {
 						return layerChange{}, "", errors.New("invalid OCI executable entry")
 					}
 					data := append(magic[:], remaining...)
-					goBytes += len(data)
+					if denoArch == "" {
+						goBytes += len(data)
+					}
+					if isRustcLauncherPath(name) && header.Mode&0111 != 0 && len(data) <= maxImageSystemFileBytes {
+						if _, exists := change.systemFiles[name]; exists {
+							return layerChange{}, "", fmt.Errorf("duplicate OCI compiler launcher: %s", name)
+						}
+						if len(change.systemFiles) < maxImageSystemFiles && systemBytes+len(data) <= maxImageSystemTotal {
+							change.systemFiles[name] = imageSystemFile{data: data}
+							systemBytes += len(data)
+						} else {
+							change.systemLimited = true
+						}
+					}
 					input := "oci:" + item.Digest + "!/" + name
+					if denoArch != "" {
+						state, err := inspectDenoReader(bytes.NewReader(data), header.Size, fmt.Sprintf("%x", sha256.Sum256(data)), input, project, denoArch, name)
+						if err != nil {
+							return layerChange{}, "", err
+						}
+						change.denoBinaries[name] = state
+					}
 					binaryDoc, recognized, err := inspectGoBinary(data, input, project, name)
 					if err != nil {
 						status := "invalid"
@@ -2978,7 +3030,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 				}
 			}
 		}
-		if relevantLanguagePaths[name] && header.Typeflag != tar.TypeDir {
+		if relevantLanguagePaths[name] && (header.Typeflag != tar.TypeDir || isRustcLauncherPath(name) || isRustcDriverPath(name)) {
 			change.whiteouts = append(change.whiteouts, name)
 		}
 	}
@@ -3094,8 +3146,8 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			}
 		}
 	}
-	if change.denoBinary != nil {
-		for ancestor := path.Dir(denoBinaryPath); ancestor != "."; ancestor = path.Dir(ancestor) {
+	for name := range change.denoBinaries {
+		for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
 			if nonDirectoryPaths[ancestor] {
 				return layerChange{}, "", fmt.Errorf("OCI layer contains Deno executable beneath a non-directory entry: %s", ancestor)
 			}

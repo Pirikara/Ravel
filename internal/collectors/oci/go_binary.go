@@ -143,6 +143,7 @@ func inspectGoBinary(data []byte, source, project, binaryPath string) (document 
 }
 
 type largeELFInspection struct {
+	deno           denoBinaryState
 	goDocument     model.Document
 	goRecognized   bool
 	goError        error
@@ -151,9 +152,8 @@ type largeELFInspection struct {
 	rustError      error
 }
 
-// inspectLargeELFBinaries spools one bounded ELF and reads both supported
-// build-information formats without retaining the executable in memory.
-func inspectLargeELFBinaries(prefix []byte, reader io.Reader, size int64, source, project, binaryPath string) (largeELFInspection, error) {
+// inspectLargeELFBinaries shares a single bounded spool across ELF collectors.
+func inspectLargeELFBinaries(prefix []byte, reader io.Reader, size int64, source, project, binaryPath, denoArch string) (largeELFInspection, error) {
 	if !isELFMagic(prefix) || size <= maxGoBinaryBytes || size > maxGoBinaryDiskBytes {
 		return largeELFInspection{}, errors.New("invalid large ELF input")
 	}
@@ -176,6 +176,12 @@ func inspectLargeELFBinaries(prefix []byte, reader io.Reader, size int64, source
 	}
 	digest := hex.EncodeToString(hasher.Sum(nil))
 	result := largeELFInspection{}
+	if denoArch != "" {
+		result.deno, err = inspectDenoReader(file, size, digest, source, project, denoArch, binaryPath)
+		if err != nil {
+			return result, err
+		}
+	}
 	if found {
 		if err := guardELFMetadataReader(file, size); err != nil {
 			result.goError = err
@@ -222,6 +228,16 @@ func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryP
 	if module.Check(info.Main.Path, info.Main.Version) == nil {
 		outerVersion = info.Main.Version
 	}
+	goVersion := strings.Fields(info.GoVersion)
+	version := ""
+	if len(goVersion) > 0 {
+		version = strings.SplitN(goVersion[0], "-X:", 2)[0]
+	}
+	outerEvidence := evidence
+	if info.Path == "cmd/go" && info.Main.Path == "" && (path.Base(binaryPath) == "go" || path.Base(binaryPath) == "go.exe") && len(info.GoVersion) <= 64 && goversion.IsValid(info.GoVersion) {
+		outerVersion = strings.TrimPrefix(info.GoVersion, "go")
+		outerEvidence.Pointer = "buildinfo/goVersion"
+	}
 	context := "location=/" + binaryPath
 	mainPURL := ""
 	if info.Main.Path != "" && len(info.Main.Path) <= 255 && module.CheckPath(info.Main.Path) == nil {
@@ -236,13 +252,8 @@ func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryP
 	if mainPURL != "" {
 		mainPURLBasis = "ecosystem_inferred"
 	}
-	doc.Components = append(doc.Components, model.Component{ID: outerID, Kind: "application", Name: path.Base(binaryPath), Version: outerVersion, Context: context, PURL: mainPURL, PURLBasis: mainPURLBasis, Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{evidence}})
+	doc.Components = append(doc.Components, model.Component{ID: outerID, Kind: "application", Name: path.Base(binaryPath), Version: outerVersion, Context: context, PURL: mainPURL, PURLBasis: mainPURLBasis, Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{outerEvidence}})
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: outerID, Kind: "installed", Evidence: evidence})
-	goVersion := strings.Fields(info.GoVersion)
-	version := ""
-	if len(goVersion) > 0 {
-		version = strings.SplitN(goVersion[0], "-X:", 2)[0]
-	}
 	if len(version) <= 64 && goversion.IsValid(version) {
 		stdlibID := "go-binary:" + common.ID(source+"\x00stdlib\x00"+version)
 		stdlibEvidence := evidence

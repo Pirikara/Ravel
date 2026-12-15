@@ -106,18 +106,69 @@ def score_cyclonedx(doc, case, scan_root='/input'):
             'metrics': {'cyclonedx_runtime_requirements': result['metrics']['runtime_requirements']}}
 
 
+def matches_observed_version(name, version, method, output):
+    if not isinstance(method, dict) or PurePosixPath(method.get('entrypoint', '')).name != name:
+        return False
+    lines = output.splitlines()
+    if len(lines) != 1:
+        return False
+    if name == 'go' and method.get('arguments') == ['env', 'GOVERSION']:
+        return lines[0] == 'go' + version
+    if name == 'rustc' and method.get('arguments') == ['--version']:
+        return re.fullmatch(r'rustc ' + re.escape(version) + r' \([a-f0-9]{9,40} \d{4}-\d{2}-\d{2}\)', lines[0]) is not None
+    return lines[0] == version
+
+
 def score_installed(doc, observations):
     """Only image runtime evidence can satisfy an observed interpreter version."""
-    collectors = {'node-runtime-elf': 'node', 'python-runtime-elf': 'python', 'ruby-runtime-elf': 'ruby'}
+    required = {
+        'node': {'node-runtime-elf'}, 'python': {'python-runtime-elf'}, 'ruby': {'ruby-runtime-elf'},
+        'deno': {'deno-runtime-elf'}, 'go': {'go-buildinfo'}, 'rustc': {'rustc-launcher-elf', 'rustup-channel-manifest'},
+    }
     found = set()
     for component in doc['components']:
+        name = component.get('name')
+        if name not in required or not component.get('version'):
+            continue
+        collectors = set()
         for ev in component.get('evidence', []):
-            name = collectors.get(ev.get('collector'))
-            if (name and component.get('name') == name and component.get('version')
-                    and re.fullmatch(r'oci:sha256:[a-f0-9]{64}!/.+', ev.get('inputPath', ''))
+            if not (re.fullmatch(r'oci:sha256:[a-f0-9]{64}!/.+', ev.get('inputPath', ''))
                     and re.fullmatch(r'sha256:[a-f0-9]{64}', ev.get('inputDigest', ''))):
-                found.add((name, component['version']))
+                continue
+            if name == 'go' and ev.get('pointer') != 'buildinfo/goVersion':
+                continue
+            collectors.add(ev.get('collector'))
+        if required[name] <= collectors:
+            found.add((name, component['version']))
     want = {(row['name'], row['version']) for row in observations}
     missing = sorted(want - found)
     return {'id': '@installed-runtimes', 'status': 'mismatch' if missing else 'passed',
             'metrics': {'installed_runtimes': {'expected': len(want), 'matched': len(want & found), 'missing': missing}}}
+
+
+def score_installed_cyclonedx(doc, observations):
+    """Check the physical implementation and version using portable CycloneDX fields."""
+    if doc.get('bomFormat') != 'CycloneDX':
+        raise ValueError('expected CycloneDX document')
+    paths = {
+        'deno': r'/(?:.*/)?bin/deno', 'go': r'/(?:.*/)?bin/go', 'rustc': r'/(?:.*/)?bin/rustc',
+        'node': r'/(?:.*/)?bin/node',
+        'python': r'/(?:.*/)?(?:bin/python(?:3(?:\.\d+)?)?|libpython[0-9.]+[a-z]*\.so(?:\.[0-9.]+)?)',
+        'ruby': r'/(?:.*/)?(?:bin/ruby|libruby\.so(?:\.[0-9.]+)?)',
+    }
+    found = set()
+    stack = list(doc.get('components', []))
+    while stack:
+        component = stack.pop()
+        stack.extend(component.get('components', []))
+        name = component.get('name')
+        if name not in paths or not any(h.get('alg') == 'SHA-256' and re.fullmatch(r'[0-9a-f]{64}', h.get('content', ''))
+                                        for h in component.get('hashes', [])):
+            continue
+        for occurrence in component.get('evidence', {}).get('occurrences', []):
+            if re.fullmatch(paths[name], occurrence['location']):
+                found.add((name, component.get('version')))
+    want = {(row['name'], row['version']) for row in observations}
+    return {'id': '@cyclonedx-installed-runtimes', 'status': 'passed' if want <= found else 'mismatch',
+            'metrics': {'cyclonedx_installed_runtimes': {'expected': len(want), 'matched': len(want & found),
+                                                         'missing': sorted(want - found)}}}

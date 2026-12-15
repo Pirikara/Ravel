@@ -18,7 +18,7 @@ import uuid
 
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'f4b705cdf3430aa00cfe1708c06babe4f64fdb16'
+CORPUS_COMMIT = 'c98e8945e7584cd90ddf76fc981f004a5ffc4d8a'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -177,12 +177,12 @@ def load_corpus(root):
             for record in observations:
                 source = record['evidence']
                 method = evidence.get(source, {}).get('method')
-                need(isinstance(method, dict) and Path(method['entrypoint']).name == record['name']
-                     and safe_path(home, source).read_text().splitlines() == [record['version']],
+                need(isinstance(method, dict) and benchmark_runtimes.matches_observed_version(
+                    record['name'], record['version'], method, safe_path(home, source).read_text()),
                      'invalid installed runtime observation')
         pop_ids = set()
         for pop in expected['populations']:
-            need(pop.get('id') not in {'@repository-runtimes', '@installed-runtimes', '@cyclonedx-runtimes'} and pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
+            need(pop.get('id') not in {'@repository-runtimes', '@installed-runtimes', '@cyclonedx-runtimes', '@cyclonedx-installed-runtimes'} and pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
             pop_ids.add(pop['id'])
             need(pop.get('identity_fields') == ['name','version'] and pop.get('comparison') == 'distinct-coordinates', 'unsupported identity contract')
             need(pop.get('evidence') and set(pop['evidence']) <= evidence.keys(), 'unregistered population evidence')
@@ -829,7 +829,7 @@ def run_case(case, image, home, timeout, image_policy):
             row['ravel_version'] = doc.get('metadata', {}).get('tool', {}).get('version')
             row['output_components'] = len(doc['components'])
             row['coverage'] = doc.get('coverage')
-            if 'runtime_requirements' in case['expected']:
+            if 'runtime_requirements' in case['expected'] or 'installed_runtimes' in case['expected']:
                 export_args = argv.copy()
                 export_args[export_args.index('--format') + 1] = 'cyclonedx-json'
                 exported = command(export_args, home/'cyclonedx.json', home/'cyclonedx.log', timeout, container=cname)
@@ -837,7 +837,11 @@ def run_case(case, image, home, timeout, image_policy):
                 if exported['exit']:
                     row['status'] = 'timeout' if exported['exit'] == 124 else 'scan_error'
                     return row
-                row['populations'].append(benchmark_runtimes.score_cyclonedx(read_json(home/'cyclonedx.json'), case))
+                cdx = read_json(home/'cyclonedx.json')
+                if 'runtime_requirements' in case['expected']:
+                    row['populations'].append(benchmark_runtimes.score_cyclonedx(cdx, case))
+                if 'installed_runtimes' in case['expected']:
+                    row['populations'].append(benchmark_runtimes.score_installed_cyclonedx(cdx, case['expected']['installed_runtimes']))
             states = {p['status'] for p in row['populations']}
             row['status'] = 'passed' if states == {'passed'} else 'unsupported' if 'unsupported' in states else 'mismatch'
         except (CorpusError, KeyError, TypeError, ValueError) as error:
@@ -870,12 +874,13 @@ def write_reports(output, metadata, rows, setup_error=None):
             expected = sum(m['expected'] for m in scores)
             exact = sum(not (m['missing'] or m['extra'] or m['unclassified_records']) for m in scores)
             lines.append(f'{label} のランタイム宣言は {exact}/{len(scores)} ケースで完全一致、正解レコードは {matched}/{expected} 件一致。')
-    installed = [p['metrics']['installed_runtimes'] for row in rows for p in row.get('populations', [])
-                 if 'installed_runtimes' in p.get('metrics', {})]
-    if installed:
-        matched = sum(m['matched'] for m in installed)
-        expected = sum(m['expected'] for m in installed)
-        lines.append(f'実イメージ内で独立に観測したランタイムは {matched}/{expected} 件一致。')
+    for metric, label in [('installed_runtimes', 'Ravel JSON'), ('cyclonedx_installed_runtimes', 'CycloneDX')]:
+        installed = [p['metrics'][metric] for row in rows for p in row.get('populations', [])
+                     if metric in p.get('metrics', {})]
+        if installed:
+            matched = sum(m['matched'] for m in installed)
+            expected = sum(m['expected'] for m in installed)
+            lines.append(f'{label} の実イメージ内のランタイム・ツールチェーンは {matched}/{expected} 件一致。')
     if setup_error:
         lines += ['セットアップ失敗: '+cell(setup_error), '']
     lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',

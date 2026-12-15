@@ -3,6 +3,7 @@ package oci
 import (
 	"bytes"
 	"encoding/binary"
+	"runtime/debug"
 	"testing"
 )
 
@@ -65,5 +66,33 @@ func TestInspectGoBinaryIgnoresELFWithoutBuildInfo(t *testing.T) {
 	}
 	if !isELFMagic([]byte("\x7fELF")) || isELFMagic([]byte("\x7fELX")) {
 		t.Fatal("ELF magic detection incorrect")
+	}
+}
+
+func TestGoCommandVersionBelongsToCmdGo(t *testing.T) {
+	for _, tc := range []struct{ path, file, version, want string }{
+		{"cmd/go", "bin/go", "go1.26.11", "1.26.11"},
+		{"cmd/go", "bin/go.exe", "go1.27rc2", "1.27rc2"},
+		{"cmd/gofmt", "bin/go", "go1.26.11", ""},
+		{"example.org/tool", "bin/go", "go1.26.11", ""},
+		{"cmd/go", "bin/go", "devel unknown", ""},
+	} {
+		doc, ok, err := goBuildInfoDocument(&debug.BuildInfo{Path: tc.path, GoVersion: tc.version}, "hash", "input", "fixture", tc.file)
+		if err != nil || !ok {
+			t.Fatal(err)
+		}
+		var found bool
+		for _, c := range doc.Components {
+			if c.Kind != "application" {
+				continue
+			}
+			found = true
+			if c.Version != tc.want || (c.Evidence[0].Pointer == "buildinfo/goVersion") != (tc.want != "") {
+				t.Fatalf("%v: %+v", tc, c)
+			}
+		}
+		if !found {
+			t.Fatal("missing executable")
+		}
 	}
 }

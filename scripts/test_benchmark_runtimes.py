@@ -77,3 +77,28 @@ class RuntimeBenchmarkTests(unittest.TestCase):
     def test_runtime_only_case_cannot_earn_a_coordinate_pass(self):
         with self.assertRaises(corpus.CorpusError):
             compare.select_cases({'only':self.case},'all-contracts','only')
+
+    def test_installed_compiler_requires_evidence_from_the_compiler(self):
+        ev = {'inputPath': 'oci:sha256:'+'a'*64+'!/bin/rustc', 'inputDigest':'sha256:'+'b'*64}
+        for name, collectors in [('rustc', ['rustup-channel-manifest', 'rustc-launcher-elf']), ('go', ['go-buildinfo'])]:
+            evidence = [{**ev, 'collector': collector, 'pointer': 'buildinfo/goVersion'} for collector in collectors]
+            expected = [{'name': name, 'version': '1.2.3'}]
+            def result(name, items):
+                return runtimes.score_installed({'components':[{'name':name, 'version':'1.2.3','evidence':items}]}, expected)['status']
+            self.assertEqual(result(name, evidence), 'passed')
+            self.assertEqual(result('stdlib', evidence), 'mismatch')
+            self.assertEqual(result(name, evidence[:-1]), 'mismatch')
+            if name == 'go':
+                self.assertEqual(result(name, [{**evidence[0], 'pointer':''}]), 'mismatch')
+
+    def test_installed_cyclonedx_requires_a_hashed_implementation_at_its_location(self):
+        expected = [{'name':'rustc','version':'1.2.3'}]
+        c = {**expected[0], 'hashes':[{'alg':'SHA-256','content':'a'*64}],
+             'evidence':{'occurrences':[{'location':'/opt/stable/bin/rustc'}]}}
+        def check(patch):
+            doc = {'bomFormat':'CycloneDX', 'components':[{'components':[{**c, **patch}]}]}
+            return runtimes.score_installed_cyclonedx(doc, expected)['status']
+        self.assertEqual(check({}), 'passed')
+        for patch in [{'hashes':[]}, {'name':'rust'}, {'version':'0.0'}, {'evidence':{}},
+                      {'evidence':{'occurrences':[{'location':'/opt/stable/lib/libstd.so'}]}}]:
+            self.assertEqual(check(patch), 'mismatch')

@@ -2,26 +2,25 @@ package oci
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"debug/elf"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-const (
-	denoBinaryPath     = "bin/deno"
-	maxDenoBinaryBytes = 256 << 20
-)
+const maxDenoBinaryBytes = maxGoBinaryDiskBytes
 
 const denoVersionExpression = `[1-9][0-9]{0,2}\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})`
+
+var denoInstallPaths = []string{"bin/deno", "usr/bin/deno", "usr/local/bin/deno"}
+
+func isDenoInstallPath(name string) bool { return slices.Contains(denoInstallPaths, name) }
 
 var (
 	denoAgentPattern = regexp.MustCompile(`Deno/(` + denoVersionExpression + `)`)
@@ -33,29 +32,22 @@ type denoBinaryState struct {
 	status   string
 }
 
-// inspectDenoBinary keeps only a small read window in memory while hashing
-// and inspecting the executable. It never runs code from the image.
-func inspectDenoBinary(input io.Reader, size int64, source, project, architecture string) (model.Document, error) {
-	if size < 64 || size > maxDenoBinaryBytes {
-		return model.Document{}, errors.New("invalid Deno executable size")
+// The generic ELF reader supplies either bounded bytes or its existing spool.
+func inspectDenoReader(reader io.ReaderAt, size int64, digest, source, project, arch, name string) (denoBinaryState, error) {
+	if size < 64 || size > maxDenoBinaryBytes || guardELFMetadataReader(reader, size) != nil {
+		return denoBinaryState{status: "invalid"}, nil
 	}
-	file, err := os.CreateTemp("", "ravel-deno-binary-")
+	doc, err := denoDocumentFromELF(reader, size, digest, source, project, arch, name)
+	if errors.Is(err, errDenoBinaryIO) {
+		return denoBinaryState{}, err
+	}
 	if err != nil {
-		return model.Document{}, fmt.Errorf("%w: %v", errDenoBinaryIO, err)
+		return denoBinaryState{status: "invalid"}, nil
 	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.CopyN(io.MultiWriter(file, hash), input, size); err != nil {
-		return model.Document{}, fmt.Errorf("%w: %v", errDenoBinaryIO, err)
-	}
-	if err := guardELFMetadataReader(file, size); err != nil {
-		return model.Document{}, err
-	}
-	return denoDocumentFromELF(file, size, hex.EncodeToString(hash.Sum(nil)), source, project, architecture)
+	return denoBinaryState{document: doc}, nil
 }
 
-func denoDocumentFromELF(reader io.ReaderAt, size int64, digest, source, project, architecture string) (document model.Document, err error) {
+func denoDocumentFromELF(reader io.ReaderAt, size int64, digest, source, project, architecture, binaryPath string) (document model.Document, err error) {
 	defer func() {
 		if recover() != nil {
 			document = model.Document{}
@@ -83,9 +75,9 @@ func denoDocumentFromELF(reader io.ReaderAt, size int64, digest, source, project
 	evidence := model.Evidence{Collector: "deno-runtime-elf", InputPath: source, InputDigest: "sha256:" + digest, Pointer: "elf/offset/" + strconv.FormatInt(int64(section.Offset)+offset, 10), Method: "embedded-runtime-version"}
 	doc := common.NewDocument(source, project, "deno-runtime", nil)
 	id := "deno-runtime:" + common.ID(source+"\x00"+version)
-	doc.Components = append(doc.Components, model.Component{ID: id, Kind: "application", Name: "deno", Version: version, Context: "location=/" + denoBinaryPath + ";runtime=deno", Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{evidence}})
+	doc.Components = append(doc.Components, model.Component{ID: id, Kind: "application", Name: "deno", Version: version, Context: "location=/" + binaryPath + ";runtime=deno", Hashes: []model.Hash{{Alg: "SHA-256", Content: digest}}, Evidence: []model.Evidence{evidence}})
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "installed", Evidence: evidence})
-	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "deno_runtime_graph_unavailable", Name: denoBinaryPath}, model.Issue{Code: "deno_runtime_origin_unavailable", Name: denoBinaryPath})
+	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "deno_runtime_graph_unavailable", Name: binaryPath}, model.Issue{Code: "deno_runtime_origin_unavailable", Name: binaryPath})
 	common.Finalize(&doc)
 	return doc, nil
 }
