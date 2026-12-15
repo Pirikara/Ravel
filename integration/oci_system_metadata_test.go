@@ -170,3 +170,43 @@ func TestOCIStatuslessPackageControlRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestOCIJavaCompilerRequiresInstalledLauncher(t *testing.T) {
+	const home = "opt/java/openjdk"
+	java := runtimeELFFixture([]byte("\x00JLI_Launch\x00"))
+	javac := runtimeELFFixture([]byte("\x00JLI_Launch\x00jdk.compiler/com.sun.tools.javac.Main\x00"))
+	for _, tc := range []struct {
+		name string
+		data []byte
+		mode int64
+		want bool
+	}{
+		{"jdk", javac, 0755, true}, {"runtime-renamed", java, 0755, false}, {"non-executable", javac, 0644, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			image := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{
+				{name: home + "/release", data: []byte("JAVA_VERSION=\"17.0.4\"\nJAVA_RUNTIME_VERSION=\"17.0.4+5\"\n")},
+				{name: home + "/bin/java", data: java, mode: 0755},
+				{name: home + "/bin/javac", data: tc.data, mode: tc.mode},
+			}}})
+			ociTestIndex(t, layout, image)
+			doc, out, code := ociTestScan(t, layout)
+			if code != 0 {
+				t.Fatal(out)
+			}
+			found := false
+			for _, c := range doc.Components {
+				if c.Name == "javac" {
+					found = true
+					if c.Version != "17.0.4" || len(c.Hashes) != 1 {
+						t.Fatal(c)
+					}
+				}
+			}
+			if found != tc.want {
+				t.Fatalf("found compiler = %t, want %t", found, tc.want)
+			}
+		})
+	}
+}

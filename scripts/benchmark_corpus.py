@@ -16,16 +16,17 @@ import time
 from urllib.parse import unquote, urlsplit
 import uuid
 
+import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'c98e8945e7584cd90ddf76fc981f004a5ffc4d8a'
+CORPUS_COMMIT = '8a79c2921e0820deb9371541f902cb6d0232ec96'
 METRICS = {'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
            'configuration_memberships'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
-            'rpm', 'cocoapods', 'hackage'}
+            'rpm', 'cocoapods', 'hackage', 'helm'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
@@ -128,7 +129,8 @@ def load_corpus(root):
         expect_file = checked_file(home, case.get('expectations'))
         expected = read_json(expect_file)
         need(expected.get('schema_version') == 1 and isinstance(expected.get('populations'),list)
-             and (expected['populations'] or 'runtime_requirements' in expected or 'installed_runtimes' in expected), 'unsupported expectations')
+             and (expected['populations'] or 'runtime_requirements' in expected or 'installed_runtimes' in expected
+                  or 'tool_inventories' in expected or 'workload_images' in expected), 'unsupported expectations')
         registered = {path, expect_file}
         evidence = {}
         for ref in case.get('evidence', []):
@@ -139,7 +141,7 @@ def load_corpus(root):
         target = case.get('target', {})
         if target.get('kind') == 'files':
             need(case.get('category') == 'authored-contract', 'files require an authored contract')
-            need(target.get('layout', 'project') in {'project', 'rootfs', 'installed-prefix'}, 'unsupported fixture layout')
+            need(target.get('layout', 'project') in {'project', 'rootfs', 'installed-prefix', 'kubernetes'}, 'unsupported fixture layout')
             directory = safe_path(home, target.get('directory'))
             need(directory.is_dir(), 'missing fixture input')
             declared, size = set(), 0
@@ -180,6 +182,18 @@ def load_corpus(root):
                 need(isinstance(method, dict) and benchmark_runtimes.matches_observed_version(
                     record['name'], record['version'], method, safe_path(home, source).read_text()),
                      'invalid installed runtime observation')
+        if 'tool_inventories' in expected:
+            groups = expected['tool_inventories']
+            need(target['kind'] == 'oci-image' and groups and len({g['kind'] for g in groups}) == len(groups), 'invalid tool inventory')
+            for g in groups:
+                need(g['kind'] in {'java-compiler','dotnet-frameworks','dotnet-sdks'} and g['evidence'] in evidence
+                     and isinstance(g['members'], list), 'invalid tool inventory scope')
+        if target.get('layout') == 'kubernetes' or 'workload_images' in expected:
+            need(target.get('layout') == 'kubernetes' and expected.get('workload_images') and
+                 {'evidence/manifest.json','evidence/config.json'} <= evidence.keys(), 'missing deployment evidence')
+            image = 'localhost:5000/benchmark/empty@sha256:'+evidence['evidence/manifest.json']['sha256']
+            need(all(set(r) == set(benchmark_installations.FIELDS) and r['image'] == image for r in expected['workload_images']),
+                 'unsupported deployment fixture registry or image')
         pop_ids = set()
         for pop in expected['populations']:
             need(pop.get('id') not in {'@repository-runtimes', '@installed-runtimes', '@cyclonedx-runtimes', '@cyclonedx-installed-runtimes'} and pop.get('id') not in pop_ids and isinstance(pop.get('id'), str), 'duplicate population')
@@ -316,7 +330,7 @@ def family_of(component):
             ('golang', ('go-', 'gomod', 'gosum')), ('cargo', ('cargo-',)),
             ('composer', ('composer-',)), ('gem', ('ruby-', 'bundler-', 'gemspec')),
             ('nuget', ('nuget-',)), ('swift', ('swift-', 'swiftpm-')), ('maven', ('maven-', 'gradle-', 'java-archive')),
-            ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
+            ('helm', ('helm-chart',)), ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
             ('conda', ('conda-',)),
             ('conan', ('conan-',)), ('pub', ('pub-',)),
             ('julia', ('julia-',)), ('hex', ('mix-',)),
@@ -698,6 +712,10 @@ def score_document(doc, case, scan_root='/input'):
         results.append(benchmark_runtimes.score(doc, case, scan_root))
     if 'installed_runtimes' in case['expected']:
         results.append(benchmark_runtimes.score_installed(doc, case['expected']['installed_runtimes']))
+    if 'tool_inventories' in case['expected']:
+        results.extend(benchmark_installations.score_tools(doc, case['expected']['tool_inventories']))
+    if 'workload_images' in case['expected']:
+        results.extend(benchmark_installations.score_workloads(doc, case['expected']['workload_images']))
     return results
 
 
@@ -816,6 +834,10 @@ def run_case(case, image, home, timeout, image_policy):
                 image, 'scan', mount_target, '--format', 'ravel-json']
         if is_archive:
             argv += ['--manager', 'oci', '--platform', platform, '--no-cache']
+        elif target.get('layout') == 'kubernetes':
+            index = argv.index(image)
+            argv[index:index] = ['--entrypoint', '/benchmark-registry', '-v', str(case['home']/'evidence')+':/fixture-registry:ro']
+            argv += ['--manager','kubernetes','--network','allow','--platform','linux/amd64','--no-cache']
         else:
             argv += ['--all', '--recursive', '--include-test-and-vendor', '--include-archives', '--include-binaries']
         scanned = command(argv, home/'ravel.json', home/'scan.log', timeout, container=cname)
@@ -829,7 +851,7 @@ def run_case(case, image, home, timeout, image_policy):
             row['ravel_version'] = doc.get('metadata', {}).get('tool', {}).get('version')
             row['output_components'] = len(doc['components'])
             row['coverage'] = doc.get('coverage')
-            if 'runtime_requirements' in case['expected'] or 'installed_runtimes' in case['expected']:
+            if {'runtime_requirements', 'installed_runtimes', 'tool_inventories'} & case['expected'].keys():
                 export_args = argv.copy()
                 export_args[export_args.index('--format') + 1] = 'cyclonedx-json'
                 exported = command(export_args, home/'cyclonedx.json', home/'cyclonedx.log', timeout, container=cname)
@@ -842,6 +864,8 @@ def run_case(case, image, home, timeout, image_policy):
                     row['populations'].append(benchmark_runtimes.score_cyclonedx(cdx, case))
                 if 'installed_runtimes' in case['expected']:
                     row['populations'].append(benchmark_runtimes.score_installed_cyclonedx(cdx, case['expected']['installed_runtimes']))
+                if 'tool_inventories' in case['expected']:
+                    row['populations'].extend(benchmark_installations.score_tools(cdx, case['expected']['tool_inventories'], cyclonedx=True))
             states = {p['status'] for p in row['populations']}
             row['status'] = 'passed' if states == {'passed'} else 'unsupported' if 'unsupported' in states else 'mismatch'
         except (CorpusError, KeyError, TypeError, ValueError) as error:
@@ -881,6 +905,18 @@ def write_reports(output, metadata, rows, setup_error=None):
             matched = sum(m['matched'] for m in installed)
             expected = sum(m['expected'] for m in installed)
             lines.append(f'{label} の実イメージ内のランタイム・ツールチェーンは {matched}/{expected} 件一致。')
+    tool_metrics = {'java-compiler', 'dotnet-sdks', 'dotnet-frameworks'}
+    for prefix, label in [('', 'Ravel JSON'), ('cyclonedx_', 'CycloneDX')]:
+        selected = [p for row in rows for p in row.get('populations', [])
+                    if set(p.get('metrics', {})) & {prefix + key for key in tool_metrics}]
+        if selected:
+            exact = sum(p['status'] == 'passed' for p in selected)
+            lines.append(f'{label} のコンパイラー・SDK・共有フレームワーク一覧は {exact}/{len(selected)} 組で完全一致（空の一覧を含む）。')
+    for row in rows:
+        for p in row.get('populations', []):
+            if 'workload_images' in p.get('metrics', {}):
+                m = p['metrics']['workload_images']
+                lines.append(f"Kubernetes の宣言と解決済みイメージの対応は {m['matched']}/{m['expected']} 件一致。余分な対応は {len(m['extra'])} 件。")
     if setup_error:
         lines += ['セットアップ失敗: '+cell(setup_error), '']
     lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',

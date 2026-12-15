@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      CORPUS_COMMIT: c98e8945e7584cd90ddf76fc981f004a5ffc4d8a
+      CORPUS_COMMIT: 8a79c2921e0820deb9371541f902cb6d0232ec96
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: Pirikara/sbom-benchmark
-          ref: c98e8945e7584cd90ddf76fc981f004a5ffc4d8a
+          ref: 8a79c2921e0820deb9371541f902cb6d0232ec96
           path: .benchmark-corpus
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0
@@ -70,7 +70,8 @@ jobs:
           CGO_ENABLED=0 go build -p 2 -trimpath -ldflags "-X main.version=benchmark-$GITHUB_SHA" \
             -o "$RUNNER_TEMP/ravel-benchmark-runner/ravel" ./cmd/ravel \
             2>&1 | tee "$RUNNER_TEMP/ravel-benchmark-build.log"
-          printf 'FROM scratch\nCOPY ravel /ravel\nENTRYPOINT ["/ravel"]\n' \
+          CGO_ENABLED=0 go build -p 2 -trimpath -o "$RUNNER_TEMP/ravel-benchmark-runner/benchmark-registry" ./scripts/benchmark-registry
+          printf 'FROM scratch\nCOPY ravel /ravel\nCOPY benchmark-registry /benchmark-registry\nENTRYPOINT ["/ravel"]\n' \
             > "$RUNNER_TEMP/ravel-benchmark-runner/Dockerfile"
           docker build --tag ravel-benchmark:local "$RUNNER_TEMP/ravel-benchmark-runner"
       - name: Check the consumer adapter

@@ -28,7 +28,11 @@ type pythonRuntimeState struct {
 }
 
 func isPythonRuntimeLibraryPath(name string) bool {
-	return path.Dir(name) == "usr/local/lib" && pythonRuntimeLibraryName.MatchString(path.Base(name))
+	switch path.Dir(name) {
+	case "usr/local/lib", "usr/lib", "usr/lib64", "usr/local/lib64":
+		return pythonRuntimeLibraryName.MatchString(path.Base(name))
+	}
+	return false
 }
 
 // inspectPythonRuntimeLibrary identifies an installed CPython shared library

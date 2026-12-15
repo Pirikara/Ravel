@@ -110,6 +110,8 @@ def matches_observed_version(name, version, method, output):
     if not isinstance(method, dict) or PurePosixPath(method.get('entrypoint', '')).name != name:
         return False
     lines = output.splitlines()
+    if name == 'java' and method.get('arguments') == ['--version']:
+        return len(lines) == 3 and re.fullmatch(r'.*Runtime Environment .*\(build ' + re.escape(version) + r'\)', lines[1]) is not None
     if len(lines) != 1:
         return False
     if name == 'go' and method.get('arguments') == ['env', 'GOVERSION']:
@@ -122,7 +124,7 @@ def matches_observed_version(name, version, method, output):
 def score_installed(doc, observations):
     """Only image runtime evidence can satisfy an observed interpreter version."""
     required = {
-        'node': {'node-runtime-elf'}, 'python': {'python-runtime-elf'}, 'ruby': {'ruby-runtime-elf'},
+        'java': {'java-runtime-release','java-runtime-launcher'}, 'node': {'node-runtime-elf'}, 'python': {'python-runtime-elf'}, 'ruby': {'ruby-runtime-elf'},
         'deno': {'deno-runtime-elf'}, 'go': {'go-buildinfo'}, 'rustc': {'rustc-launcher-elf', 'rustup-channel-manifest'},
     }
     found = set()
@@ -162,6 +164,10 @@ def score_installed_cyclonedx(doc, observations):
         component = stack.pop()
         stack.extend(component.get('components', []))
         name = component.get('name')
+        if name == 'java' and component.get('version') and component.get('purl','').startswith('pkg:generic/java@') and any(
+            p['name'] == 'ravel:context' and 'runtime=java' in p['value'].split(';') for p in component.get('properties', [])
+        ):
+            found.add((name, component['version']))
         if name not in paths or not any(h.get('alg') == 'SHA-256' and re.fullmatch(r'[0-9a-f]{64}', h.get('content', ''))
                                         for h in component.get('hashes', [])):
             continue

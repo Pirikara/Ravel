@@ -1316,6 +1316,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		doc.Edges = append(doc.Edges, installed.Edges...)
 		doc.Coverage.Issues = append(doc.Coverage.Issues, installed.Coverage.Issues...)
 	}
+	collectDotnetSDKs(&doc, systemFiles, dotnetAssemblies)
 	collectStandaloneDotnetAssemblies(&doc, dotnetAssemblies, assemblyUsers)
 	if dotnetAssemblyLimited {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dotnet_runtime_assembly_scan_limited"})
@@ -2017,6 +2018,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	composerPackageBytes := 0
 	dotnetDepsBytes := 0
 	dotnetAssemblyBytes := 0
+	dotnetSDKBytes := 0
 	nodeBytes := 0
 	rubyBytes := 0
 	rBytes := 0
@@ -2134,6 +2136,8 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			}
 			state := imageSystemFile{}
 			switch {
+			case isJavaRuntimeMetadataPath(name) && path.Base(name) == "javac" && header.Mode&0111 == 0:
+				state.status = "not_executable"
 			case header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA:
 				state.status = "unsupported"
 			case header.Size < 0 || header.Size > fileLimit || int64(systemBytes)+header.Size > maxImageSystemTotal:
@@ -2374,13 +2378,16 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					state.status = "unsupported"
 				case header.Size > maxDotnetAssemblyBytes:
 					state.status = "oversized"
-				case int64(dotnetAssemblyBytes)+header.Size > maxDotnetAssemblyLayerBytes:
+				case int64(dotnetAssemblyBytes)+header.Size > maxDotnetAssemblyLayerBytes && !(isDotnetSDKFile(name, "dotnet.dll") && int64(dotnetSDKBytes)+header.Size <= maxDotnetAssemblyBytes):
 					state.status = "scan_limited"
 					change.dotnetAssemblyLimited = true
 				default:
 					data, err := io.ReadAll(io.LimitReader(reader, maxDotnetAssemblyBytes+1))
 					if err != nil || len(data) != int(header.Size) {
 						return layerChange{}, "", errors.New("invalid OCI .NET assembly entry")
+					}
+					if isDotnetSDKFile(name, "dotnet.dll") {
+						dotnetSDKBytes += len(data)
 					}
 					dotnetAssemblyBytes += len(data)
 					state = inspectDotnetAssembly(data)

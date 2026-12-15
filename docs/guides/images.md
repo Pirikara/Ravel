@@ -50,3 +50,10 @@ ravel scan path/to/fedora-rootfs --manager rpm --output fedora.cdx.json
 ```
 
 `.war`, `.gem`, npm `.tgz`, Debian `.udeb`/`.ddeb`, and other supported archives are also accepted. Debian and RPM package names, versions, and architectures come from package metadata, not filenames. An archive proves the bytes Ravel read; it does not by itself prove which registry supplied them.
+
+For a JDK, Ravel reports the Java runtime build and the `javac` launcher
+version separately when the final filesystem contains the matching release file
+and identifiable compiler executable. For .NET, the SDK version comes from
+the installed SDK's `.version` file and its managed CLI entry point. Shared
+frameworks retain the versions in their own runtime manifests. A runtime-only
+installation can therefore contain framework components without an SDK.
