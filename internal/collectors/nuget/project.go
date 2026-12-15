@@ -46,6 +46,9 @@ type projectXML struct {
 type projectItem struct {
 	XMLName   xml.Name
 	Include   string `xml:"Include,attr"`
+	Exclude   string `xml:"Exclude,attr"`
+	Update    string `xml:"Update,attr"`
+	Remove    string `xml:"Remove,attr"`
 	Condition string `xml:"Condition,attr"`
 	Version   string `xml:"Version,attr"`
 	Override  string `xml:"VersionOverride,attr"`
@@ -61,13 +64,19 @@ type declaration struct {
 	name, version, override, condition string
 	private, global                    bool
 	evidence                           model.Evidence
+	updated                            *model.Evidence
 }
+
+// Count across the entire project, including imported props. A reference
+// may select multiple conditional versions, so budget output separately.
+const maxProjectItems = 8192
 
 type projectInputs struct {
 	props      map[string]string
 	versions   map[string][]declaration
 	references []declaration
 	doc        model.Document
+	items      int
 }
 
 func (p *projectInputs) issue(code, name string) {
@@ -186,9 +195,27 @@ func (p *projectInputs) read(file, root string, depth int) error {
 			if kind != "PackageVersion" && kind != "PackageReference" && kind != "GlobalPackageReference" {
 				continue
 			}
-			if !configID.MatchString(item.Include) {
+			p.items++
+			if p.items > maxProjectItems || len(group.Condition)+len(item.Condition) > 2048 {
+				return fmt.Errorf("NuGet project declaration limit exceeded in %s", file)
+			}
+			edit := item.Update != "" || item.Remove != ""
+			if edit && (item.Include != "" || item.Exclude != "" || item.Update != "" && item.Remove != "") {
+				return fmt.Errorf("conflicting NuGet item operations in %s", file)
+			}
+			if !edit && !configID.MatchString(item.Include) {
 				p.issue("msbuild_evaluation_unavailable", kind)
 				continue
+			}
+			if item.Exclude != "" {
+				excluded, ok := literalIDs(item.Exclude)
+				if !ok {
+					p.issue("msbuild_evaluation_unavailable", item.Include)
+					continue
+				}
+				if excluded[strings.ToLower(item.Include)] {
+					continue
+				}
 			}
 			ev := source.At(fmt.Sprintf("/Project/ItemGroup/%d/%s/%d", i, kind, j))
 			ev.Method = "manifest-analysis"
@@ -218,7 +245,11 @@ func (p *projectInputs) read(file, root string, depth int) error {
 					d.condition = joinConditions(d.condition, "msbuild="+test)
 				}
 			}
-			if kind == "PackageVersion" {
+			if edit {
+				if err := p.edit(kind, item, d, private); err != nil {
+					return err
+				}
+			} else if kind == "PackageVersion" {
 				key := strings.ToLower(d.name)
 				p.versions[key] = append(p.versions[key], d)
 			} else {
@@ -227,6 +258,78 @@ func (p *projectInputs) read(file, root string, depth int) error {
 		}
 	}
 	return nil
+}
+
+func literalIDs(value string) (map[string]bool, bool) {
+	if strings.Count(value, ";") >= maxProjectItems {
+		return nil, false
+	}
+	ids := map[string]bool{}
+	for _, name := range strings.Split(value, ";") {
+		name = strings.TrimSpace(name)
+		if !configID.MatchString(name) {
+			return nil, false
+		}
+		ids[strings.ToLower(name)] = true
+	}
+	return ids, true
+}
+
+// Only existing items of the same kind are affected. A later Include
+// creates a new declaration even if an earlier Remove matched its name.
+func (p *projectInputs) edit(kind string, item projectItem, change declaration, private string) error {
+	ids, ok := literalIDs(item.Update + item.Remove)
+	if !ok {
+		return fmt.Errorf("NuGet %s selector requires MSBuild evaluation in %s", kind, change.evidence.InputPath)
+	}
+	if change.condition != "" {
+		p.issue("msbuild_evaluation_unavailable", kind)
+	}
+	apply := func(items []declaration) ([]declaration, error) {
+		kept := items[:0]
+		for _, d := range items {
+			if d.global == change.global && ids[strings.ToLower(d.name)] {
+				if item.Remove != "" {
+					if change.condition == "" {
+						continue
+					}
+					if len(d.condition)+len(change.condition) > 2048 {
+						return nil, fmt.Errorf("NuGet project condition limit exceeded in %s", change.evidence.InputPath)
+					}
+					condition := strings.TrimPrefix(change.condition, "msbuild=")
+					condition = strings.ReplaceAll(condition, " && msbuild=", ") And (")
+					d.condition = joinConditions(d.condition, "msbuild=!(("+condition+"))")
+				} else if change.condition != "" {
+					d.version, d.override, d.private = "?", "?", d.global
+				} else {
+					if change.version != "" {
+						d.version = change.version
+					}
+					if change.override != "" {
+						d.override = change.override
+					}
+					if private != "" {
+						d.private = change.private
+					}
+				}
+				d.updated = &change.evidence
+			}
+			kept = append(kept, d)
+		}
+		return kept, nil
+	}
+	var err error
+	if kind == "PackageVersion" {
+		for key := range ids {
+			p.versions[key], err = apply(p.versions[key])
+			if err != nil {
+				return err
+			}
+		}
+	} else {
+		p.references, err = apply(p.references)
+	}
+	return err
 }
 
 func joinConditions(a, b string) string {
@@ -266,8 +369,14 @@ func (p *projectInputs) requirement(raw string) string {
 func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm string) {
 	condition := ref.condition
 	evidence := []model.Evidence{ref.evidence}
+	if ref.updated != nil {
+		evidence = append(evidence, *ref.updated)
+	}
 	if managed != nil {
 		evidence = append(evidence, managed.evidence)
+		if managed.updated != nil {
+			evidence = append(evidence, *managed.updated)
+		}
 		condition = joinConditions(condition, managed.condition)
 	}
 	if condition != "" {
@@ -345,7 +454,14 @@ func CollectProject(file, project, root string) (model.Document, error) {
 	}
 	mode := strings.ToLower(p.props["managepackageversionscentrally"])
 	override := strings.ToLower(p.props["centralpackageversionoverrideenabled"])
+	ambiguous := make(map[string]bool)
+	for key, versions := range p.versions {
+		ambiguous[key] = ambiguousVersions(versions)
+	}
 	for _, ref := range p.references {
+		if len(p.doc.Components) >= maxProjectItems {
+			return model.Document{}, fmt.Errorf("NuGet project component limit exceeded in %s", file)
+		}
 		switch {
 		case ref.global:
 			p.emit(ref, nil, ref.version, tfm)
@@ -369,10 +485,13 @@ func CollectProject(file, project, root string) (model.Document, error) {
 			}
 			// Repeated unconditional entries or repeated selectors cannot
 			// establish a unique version. Do not choose by document order.
-			if ambiguousVersions(versions) {
+			if ambiguous[strings.ToLower(ref.name)] {
 				p.issue("ambiguous_dependency", ref.name)
 				p.emit(ref, nil, "", tfm)
 				continue
+			}
+			if len(versions) > maxProjectItems-len(p.doc.Components) {
+				return model.Document{}, fmt.Errorf("NuGet project component limit exceeded in %s", file)
 			}
 			for _, v := range versions {
 				p.emit(ref, &v, v.version, tfm)

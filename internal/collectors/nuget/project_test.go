@@ -1,6 +1,7 @@
 package nuget
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,6 +172,111 @@ func TestProjectExplicitParentProps(t *testing.T) {
 		doc, err := CollectProject(app, "test", tc.scope)
 		if err != nil || len(doc.Components) != 1 || doc.Components[0].Version != tc.want {
 			t.Fatal(tc, err, doc)
+		}
+	}
+}
+
+func TestProjectItemEdits(t *testing.T) {
+	dir := t.TempDir()
+	putProject(t, filepath.Join(dir, "Directory.Build.props"), `<Project><ItemGroup>
+ <PackageReference Include="Analyzer" Version="[1]"/>
+ <PackageReference Include="Local" Version="[1]"/>
+ <PackageReference Include="Unchanged" Version="[3]"/>
+ </ItemGroup></Project>`)
+	app := putProject(t, filepath.Join(dir, "App.csproj"), `<Project><ItemGroup>
+ <PackageReference Remove="Analyzer"/>
+ <PackageReference Update="local" PrivateAssets="all"><Version>[2]</Version></PackageReference>
+ <PackageReference Include="No" Exclude="Other;No" Version="[1]"/>
+ <PackageReference Include="Unknown" Exclude="$(Ids)" Version="[1]"/>
+ <PackageReference Update="Missing" Version="[1]"/>
+ <PackageReference Include="Later" Version="[5]" Exclude="Other"/>
+ <PackageReference Remove="Later"/>
+ <PackageReference Include="Later" Version="[6]"/>
+ </ItemGroup></Project>`)
+	doc, err := CollectProject(app, "test", dir)
+	if err != nil || len(doc.Components) != 3 {
+		t.Fatal(err, doc)
+	}
+	for _, c := range doc.Components {
+		if c.Version != map[string]string{"Local": "2", "Unchanged": "3", "Later": "6"}[c.Name] || c.Version == "" {
+			t.Fatal(c)
+		}
+		if c.Name == "Local" && (len(c.Evidence) != 2 || c.Evidence[1].InputPath != app || !strings.Contains(c.Context, "privateAssets=all")) {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestProjectCentralEdits(t *testing.T) {
+	root := t.TempDir()
+	putProject(t, filepath.Join(root, "Directory.Packages.props"), `<Project>
+ <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+ <ItemGroup>
+ <PackageVersion Include="Core" Version="[1]"/>
+ <PackageVersion Include="NoVersion" Version="[1]"/>
+ <PackageVersion Include="Skip" Exclude="Skip" Version="[1]"/>
+ <GlobalPackageReference Include="Tool" Version="[1]"/>
+ <GlobalPackageReference Include="Unused" Version="[1]"/>
+ <GlobalPackageReference Include="Excluded" Exclude="Excluded" Version="[1]"/>
+ </ItemGroup></Project>`)
+	child := putProject(t, filepath.Join(root, "src", "Directory.Packages.props"), `<Project>
+ <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)../'))"/>
+ <ItemGroup>
+ <PackageVersion Update="Core" Version="[2]"/>
+ <PackageVersion Remove="NoVersion"/>
+ <GlobalPackageReference Update="Tool" Version="[3]"/>
+ <GlobalPackageReference Remove="Unused"/>
+ </ItemGroup></Project>`)
+	app := putProject(t, filepath.Join(root, "src", "App.csproj"), `<Project><ItemGroup>
+ <PackageReference Include="Core"/><PackageReference Include="NoVersion"/><PackageReference Include="Skip"/>
+ <PackageReference Remove="Tool"/>
+ </ItemGroup></Project>`)
+	doc, err := CollectProject(app, "test", root)
+	if err != nil || len(doc.Components) != 4 {
+		t.Fatal(err, doc)
+	}
+	want := map[string]string{"Tool": "3", "Core": "2", "NoVersion": "", "Skip": ""}
+	for _, c := range doc.Components {
+		if v, ok := want[c.Name]; !ok || v != c.Version {
+			t.Fatal(c)
+		}
+		if c.Version != "" && c.Evidence[len(c.Evidence)-1].InputPath != child {
+			t.Fatal(c)
+		}
+		delete(want, c.Name)
+	}
+}
+
+func TestProjectConditionalEdits(t *testing.T) {
+	dir := t.TempDir()
+	app := putProject(t, filepath.Join(dir, "App.csproj"), `<Project><ItemGroup>
+ <PackageReference Include="A" Version="[1]"/><PackageReference Include="B" Version="[2]"/>
+ <PackageReference Update="A" Version="[3]" Condition="test"/>
+ <PackageReference Remove="B" Condition="other"/>
+ </ItemGroup></Project>`)
+	doc, err := CollectProject(app, "test", dir)
+	if err != nil || len(doc.Components) != 2 || doc.Components[0].Version != "" || doc.Components[0].PURL != "" || !strings.Contains(doc.Edges[1].Condition, "!((other))") {
+		t.Fatal(err, doc)
+	}
+	putProject(t, app, `<Project><ItemGroup><PackageReference Remove="$(Other)"/></ItemGroup></Project>`)
+	if _, err := CollectProject(app, "test", dir); err == nil {
+		t.Fatal("accepted dynamic edit")
+	}
+}
+
+func TestProjectLimits(t *testing.T) {
+	dir := t.TempDir()
+	var versions strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&versions, `<PackageVersion Include="A" Condition="target%d" Version="[1]"/>`, i)
+	}
+	putProject(t, filepath.Join(dir, "Directory.Packages.props"), `<Project>
+ <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+ <ItemGroup>`+versions.String()+`</ItemGroup></Project>`)
+	for n, msg := range map[int]string{82: "component limit", maxProjectItems: "declaration limit"} {
+		app := putProject(t, filepath.Join(dir, "App.csproj"), "<Project><ItemGroup>"+strings.Repeat(`<PackageReference Include="A"/>`, n)+"</ItemGroup></Project>")
+		if doc, err := CollectProject(app, "test", dir); err == nil || !strings.Contains(err.Error(), msg) || len(doc.Components) != 0 {
+			t.Fatal(n, err)
 		}
 	}
 }

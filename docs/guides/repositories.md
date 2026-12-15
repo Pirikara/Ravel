@@ -143,6 +143,11 @@ recognizes literal version properties, project opt-out, `VersionOverride` and
 `1.2.3` sets a minimum. For the latter, the component has an unknown version
 and retains `requirement=1.2.3` in its context. Neither form proves installation.
 
+Literal `Exclude`, `Update` and `Remove` apply in declaration order to the
+same item type. Dynamic edits may require MSBuild evaluation. Each project
+is limited to 8,192 package items across all inputs and 8,192 emitted
+components after conditional expansion. Exceeding a limit reports an error.
+
 Conditions are recorded without selecting a target environment. Custom imports,
 item transforms, property functions, transitive pinning and project-to-project
 resolution require MSBuild evaluation. Declaration coverage is partial and
