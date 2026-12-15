@@ -331,7 +331,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	rubyRuntimes := map[string]rubyRuntimeState{}
 	rubyRuntimeLimited := false
 	rubyPlatformConfigs := map[string]rubyPlatformConfigState{}
-	var nodeRuntimeBinary *nodeRuntimeBinaryState
+	nodeRuntimeBinaries := make(map[string]nodeRuntimeBinaryState)
 	var nodeRuntimeHeader *nodeRuntimeHeaderState
 	for i, layer := range choice.layers {
 		relevantPaths := map[string]bool{}
@@ -359,7 +359,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				}
 			}
 		}
-		for _, name := range []string{nodeRuntimeBinaryPath, nodeRuntimeHeaderPath, bunBinaryPath, httpdBinaryPath, haproxyBinaryPath, memcachedBinaryPath, micromambaBinaryPath, phpCLIBinaryPath, phpFPMBinaryPath, postgresBinaryPath, redisBinaryPath} {
+		for _, name := range []string{nodeRuntimeBinaryPath, distrolessNodeBinaryPath, nodeRuntimeHeaderPath, bunBinaryPath, httpdBinaryPath, haproxyBinaryPath, memcachedBinaryPath, micromambaBinaryPath, phpCLIBinaryPath, phpFPMBinaryPath, postgresBinaryPath, redisBinaryPath} {
 			for current := name; ; current = path.Dir(current) {
 				relevantPaths[current] = true
 				if current == "." {
@@ -541,8 +541,10 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 					delete(dpkgNodeLists, name)
 				}
 			}
-			if removed == "." || removed == nodeRuntimeBinaryPath || strings.HasPrefix(nodeRuntimeBinaryPath, removed+"/") {
-				nodeRuntimeBinary = nil
+			for name := range nodeRuntimeBinaries {
+				if removed == "." || removed == name || strings.HasPrefix(name, removed+"/") {
+					delete(nodeRuntimeBinaries, name)
+				}
 			}
 			if removed == "." || removed == nodeRuntimeHeaderPath || strings.HasPrefix(nodeRuntimeHeaderPath, removed+"/") {
 				nodeRuntimeHeader = nil
@@ -820,9 +822,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		for name, state := range change.rubyPlatformConfigs {
 			rubyPlatformConfigs[name] = state
 		}
-		if change.nodeRuntimeBinary != nil {
-			nodeRuntimeBinary = change.nodeRuntimeBinary
-		}
+		maps.Copy(nodeRuntimeBinaries, change.nodeRuntimeBinaries)
 		if change.nodeRuntimeHeader != nil {
 			nodeRuntimeHeader = change.nodeRuntimeHeader
 		}
@@ -1055,7 +1055,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	if projectLimited {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
 	}
-	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && nodeRuntimeBinary == nil && nodeRuntimeHeader == nil && bunBinary == nil && len(denoBinaries) == 0 && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
+	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && len(nodeRuntimeBinaries) == 0 && nodeRuntimeHeader == nil && bunBinary == nil && len(denoBinaries) == 0 && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
 		doc.Coverage.GraphState = "unknown"
 		doc.Coverage.OriginState = "unknown"
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"}, model.Issue{Code: "image_package_metadata_not_found"})
@@ -1095,7 +1095,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		evidencePath := "oci:" + state.layer + "!/" + name
 		var database model.Document
 		if name == statusPath {
-			database, err = dpkg.CollectBytes(state.data, evidencePath, project)
+			database, err = dpkg.CollectImageStatus(state.data, evidencePath, project)
 		} else if name == apkInstalledPath || name == apkInstalledADBPath {
 			database, err = apk.CollectBytes(state.data, evidencePath, project)
 		} else {
@@ -1644,13 +1644,17 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			doc.Coverage.Issues = append(doc.Coverage.Issues, installed.Coverage.Issues...)
 		}
 	}
-	if nodeRuntimeBinary != nil {
-		if nodeRuntimeBinary.status != "" {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_" + nodeRuntimeBinary.status, Name: nodeRuntimeBinaryPath})
+	for name, binary := range nodeRuntimeBinaries {
+		header := nodeRuntimeHeader
+		if name != nodeRuntimeBinaryPath {
+			header = nil // The /usr/local header only describes that installation.
+		}
+		if binary.status != "" {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_" + binary.status, Name: name})
 		} else {
-			installed, err := nodeRuntimeDocument(*nodeRuntimeBinary, nodeRuntimeHeader, project)
+			installed, err := nodeRuntimeDocument(name, binary, header, project)
 			if err != nil {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_version_mismatch", Name: nodeRuntimeBinaryPath})
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_runtime_version_mismatch", Name: name})
 			} else {
 				doc.Components = append(doc.Components, installed.Components...)
 				doc.Edges = append(doc.Edges, installed.Edges...)
@@ -1952,7 +1956,7 @@ type layerChange struct {
 	rubyRuntimes             map[string]rubyRuntimeState
 	rubyRuntimeLimited       bool
 	rubyPlatformConfigs      map[string]rubyPlatformConfigState
-	nodeRuntimeBinary        *nodeRuntimeBinaryState
+	nodeRuntimeBinaries      map[string]nodeRuntimeBinaryState
 	nodeRuntimeHeader        *nodeRuntimeHeaderState
 	whiteouts                []string
 }
@@ -1988,7 +1992,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	limited := &io.LimitedReader{R: uncompressed, N: maxExpandedLayer + 1}
 	stream := io.TeeReader(limited, diffHash)
 	reader := tar.NewReader(stream)
-	change := layerChange{files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgNodeLists: map[string]dpkgNodeFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, goBinaries: map[string]goBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
+	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgNodeLists: map[string]dpkgNodeFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, goBinaries: map[string]goBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
 	change.denoBinaries = map[string]denoBinaryState{}
 	change.projectFiles = map[string]imageProjectFile{}
 	change.systemFiles = map[string]imageSystemFile{}
@@ -2861,19 +2865,21 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			change.whiteouts = append(change.whiteouts, name)
 			continue
 		}
-		if name == nodeRuntimeBinaryPath && (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) {
-			if change.nodeRuntimeBinary != nil {
+		if (name == nodeRuntimeBinaryPath || name == distrolessNodeBinaryPath) && (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) {
+			if _, exists := change.nodeRuntimeBinaries[name]; exists {
 				return layerChange{}, "", errors.New("duplicate OCI Node runtime executable entry")
 			}
-			if header.Size > maxNodeRuntimeBytes {
-				change.nodeRuntimeBinary = &nodeRuntimeBinaryState{status: "oversized"}
+			if header.Mode&0111 == 0 {
+				change.nodeRuntimeBinaries[name] = nodeRuntimeBinaryState{status: "not_executable"}
+			} else if header.Size > maxNodeRuntimeBytes {
+				change.nodeRuntimeBinaries[name] = nodeRuntimeBinaryState{status: "oversized"}
 			} else {
 				source := "oci:" + item.Digest + "!/" + name
 				state, err := inspectNodeRuntimeBinary(reader, header.Size, source)
 				if err != nil {
 					return layerChange{}, "", err
 				}
-				change.nodeRuntimeBinary = &state
+				change.nodeRuntimeBinaries[name] = state
 			}
 			change.whiteouts = append(change.whiteouts, name)
 			continue
@@ -3191,9 +3197,10 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			}
 		}
 	}
-	if change.nodeRuntimeBinary != nil || change.nodeRuntimeHeader != nil {
-		for _, name := range []string{nodeRuntimeBinaryPath, nodeRuntimeHeaderPath} {
-			if name == nodeRuntimeBinaryPath && change.nodeRuntimeBinary == nil || name == nodeRuntimeHeaderPath && change.nodeRuntimeHeader == nil {
+	if len(change.nodeRuntimeBinaries) > 0 || change.nodeRuntimeHeader != nil {
+		for _, name := range []string{nodeRuntimeBinaryPath, distrolessNodeBinaryPath, nodeRuntimeHeaderPath} {
+			_, binary := change.nodeRuntimeBinaries[name]
+			if !binary && (name != nodeRuntimeHeaderPath || change.nodeRuntimeHeader == nil) {
 				continue
 			}
 			for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {

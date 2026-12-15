@@ -58,7 +58,7 @@ func (p statusPackage) sourcePackage() *model.SourcePackage {
 
 func (p statusPackage) evidence(line int) model.Evidence {
 	method := "installed-database"
-	if p.collector == "dpkg-status-fragment" {
+	if p.collector == "dpkg-status-fragment" || p.collector == "dpkg-control-record" {
 		method = "installed-metadata"
 	}
 	return model.Evidence{Collector: p.collector, InputPath: p.source, InputDigest: p.digest, Line: line, Method: method}
@@ -94,10 +94,21 @@ func Collect(file, project string) (model.Document, error) {
 // CollectBytes reads a status database from an already verified container
 // layer. source identifies the database bytes, rather than a host file.
 func CollectBytes(data []byte, source, project string) (model.Document, error) {
+	return collectStatusDatabase(data, source, project, false)
+}
+
+// CollectImageStatus also accepts control records left in the status file of
+// sliced images. Such records identify package metadata but cannot establish
+// that the entire Debian package was installed.
+func CollectImageStatus(data []byte, source, project string) (model.Document, error) {
+	return collectStatusDatabase(data, source, project, true)
+}
+
+func collectStatusDatabase(data []byte, source, project string, allowMissingStatus bool) (model.Document, error) {
 	if len(data) > maxStatusFile {
 		return model.Document{}, errors.New("dpkg status file exceeded size limit")
 	}
-	packages, err := readStatus(data)
+	packages, err := readStatusMode(data, allowMissingStatus)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -105,6 +116,9 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 	digest := "sha256:" + hex.EncodeToString(hash[:])
 	for i := range packages {
 		packages[i].source, packages[i].digest, packages[i].collector = source, digest, "dpkg-status"
+		if packages[i].status == "" {
+			packages[i].collector = "dpkg-control-record"
+		}
 	}
 	return collectPackages(packages, source, project)
 }
@@ -161,10 +175,14 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 		p.ref = "dpkg:" + common.ID(key+"\x00"+p.version)
 		context := "status=installed"
 		if p.status == "" {
-			context = "metadata=dpkg-status-fragment"
+			context = "metadata=" + p.collector
 		}
 		doc.Components = append(doc.Components, model.Component{SourcePackage: p.sourcePackage(), ID: p.ref, Kind: "package", Name: p.name, Version: p.version, Platform: p.arch, Context: context, Evidence: []model.Evidence{p.evidence(p.line)}})
-		doc.Edges = append(doc.Edges, model.Edge{From: "root", To: p.ref, Kind: "installed", Evidence: p.evidence(p.line)})
+		if p.collector == "dpkg-control-record" {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dpkg_installation_status_unverified", Name: p.name, Line: p.line})
+		} else {
+			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: p.ref, Kind: "installed", Evidence: p.evidence(p.line)})
+		}
 		byName[p.name] = append(byName[p.name], i)
 		if p.status != "" && strings.Fields(p.status)[1] != "ok" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dpkg_package_unhealthy", Name: p.name})
@@ -268,11 +286,7 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 	return doc, nil
 }
 
-func readStatus(data []byte) ([]statusPackage, error) {
-	return readStatusMode(data, false)
-}
-
-func readStatusMode(data []byte, fragment bool) ([]statusPackage, error) {
+func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, error) {
 	var packages []statusPackage
 	var current statusPackage
 	seen := map[string]bool{}
@@ -288,7 +302,7 @@ func readStatusMode(data []byte, fragment bool) ([]statusPackage, error) {
 			return errors.New("dpkg status file has too many stanzas")
 		}
 		state := strings.Fields(current.status)
-		missingState := fragment && current.status == ""
+		missingState := allowMissingStatus && !seen["status"]
 		if len(state) != 3 && !missingState {
 			return fmt.Errorf("invalid dpkg Status field near line %d", current.line)
 		}

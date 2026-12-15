@@ -38,7 +38,7 @@ func TestOCINodeRuntimeEvidenceAndOverlay(t *testing.T) {
 	malformedELF := ociTestNodeRuntimeELF("24.22.1")
 	binary.LittleEndian.PutUint64(malformedELF[32:40], 0)
 	base := []ociTestEntry{
-		{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF("24.22.1")},
+		{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("24.22.1")},
 		{name: ociNodeHeaderPath, data: ociTestNodeVersionHeader(24, 22, 1)},
 	}
 	for _, test := range []struct {
@@ -50,16 +50,17 @@ func TestOCINodeRuntimeEvidenceAndOverlay(t *testing.T) {
 		wantEvidence int
 	}{
 		{name: "binary_and_header", want: "24.22.1", wantEvidence: 2},
-		{name: "binary_only", lower: []ociTestEntry{{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF("24.22.1")}}, want: "24.22.1", wantEvidence: 1},
+		{name: "binary_only", lower: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("24.22.1")}}, want: "24.22.1", wantEvidence: 1},
 		{name: "header_whiteout", upper: []ociTestEntry{{name: "usr/local/include/node/.wh.node_version.h"}}, want: "24.22.1", wantEvidence: 1},
 		{name: "binary_whiteout", upper: []ociTestEntry{{name: "usr/local/bin/.wh.node"}}},
-		{name: "binary_replacement_and_matching_header", upper: []ociTestEntry{{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF("24.22.2")}, {name: ociNodeHeaderPath, data: ociTestNodeVersionHeader(24, 22, 2)}}, want: "24.22.2", wantEvidence: 2},
-		{name: "binary_replacement_mismatch", upper: []ociTestEntry{{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF("24.22.2")}}, wantIssue: "node_runtime_version_mismatch"},
+		{name: "binary_replacement_and_matching_header", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("24.22.2")}, {name: ociNodeHeaderPath, data: ociTestNodeVersionHeader(24, 22, 2)}}, want: "24.22.2", wantEvidence: 2},
+		{name: "binary_replacement_mismatch", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("24.22.2")}}, wantIssue: "node_runtime_version_mismatch"},
 		{name: "header_replacement_mismatch", upper: []ociTestEntry{{name: ociNodeHeaderPath, data: ociTestNodeVersionHeader(24, 22, 2)}}, wantIssue: "node_runtime_version_mismatch"},
-		{name: "invalid_binary", upper: []ociTestEntry{{name: ociNodeBinaryPath, data: []byte("node.js/v24.22.1\x00")}}, wantIssue: "node_runtime_invalid"},
-		{name: "malformed_elf", upper: []ociTestEntry{{name: ociNodeBinaryPath, data: malformedELF}}, wantIssue: "node_runtime_invalid"},
-		{name: "version_unavailable", upper: []ociTestEntry{{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF()}}, wantIssue: "node_runtime_version_unavailable"},
-		{name: "ambiguous_binary", upper: []ociTestEntry{{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF("24.22.1", "24.22.2")}}, wantIssue: "node_runtime_invalid"},
+		{name: "not_executable", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0644, data: ociTestNodeRuntimeELF("24.22.1")}}, wantIssue: "node_runtime_not_executable"},
+		{name: "invalid_binary", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: []byte("node.js/v24.22.1\x00")}}, wantIssue: "node_runtime_invalid"},
+		{name: "malformed_elf", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: malformedELF}}, wantIssue: "node_runtime_invalid"},
+		{name: "version_unavailable", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF()}}, wantIssue: "node_runtime_version_unavailable"},
+		{name: "ambiguous_binary", upper: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("24.22.1", "24.22.2")}}, wantIssue: "node_runtime_invalid"},
 		{name: "invalid_header", upper: []ociTestEntry{{name: ociNodeHeaderPath, data: []byte("#define NODE_MAJOR_VERSION 24\n")}}, want: "24.22.1", wantIssue: "node_runtime_header_invalid", wantEvidence: 1},
 		{name: "contradictory_header", upper: []ociTestEntry{{name: ociNodeHeaderPath, data: append(ociTestNodeVersionHeader(24, 22, 1), []byte("#define NODE_VERSION_IS_RELEASE 0\n")...)}}, want: "24.22.1", wantIssue: "node_runtime_header_invalid", wantEvidence: 1},
 		{name: "binary_symlink_replacement", upper: []ociTestEntry{{name: ociNodeBinaryPath, typeflag: tar.TypeSymlink, linkname: "/outside"}}},
@@ -105,7 +106,7 @@ func TestOCINodeRuntimeMarkerAcrossScanWindow(t *testing.T) {
 	copy(binary, ociTestNodeRuntimeELF())
 	copy(binary[(64<<10)-5:], "node.js/v24.22.1\x00")
 	layout := ociTestLayout(t)
-	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{{name: ociNodeBinaryPath, data: binary}}}})
+	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{{name: ociNodeBinaryPath, mode: 0755, data: binary}}}})
 	ociTestIndex(t, layout, image)
 	doc, output, code := ociTestScan(t, layout)
 	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Version != "24.22.1" {
@@ -117,11 +118,49 @@ func TestOCINodeRuntimeUnderSameLayerSymlinkRejected(t *testing.T) {
 	layout := ociTestLayout(t)
 	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
 		{name: "usr/local/bin", typeflag: tar.TypeSymlink, linkname: "/outside"},
-		{name: ociNodeBinaryPath, data: ociTestNodeRuntimeELF("24.22.1")},
+		{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("24.22.1")},
 	}}})
 	ociTestIndex(t, layout, image)
 	_, output, code := ociTestScan(t, layout)
 	if code != 1 || !strings.Contains(output, "non-directory entry") {
 		t.Fatalf("Node runtime beneath symlink accepted: code=%d output=%s", code, output)
+	}
+}
+
+func TestOCIDistrolessNodeAlongsideLocalInstallation(t *testing.T) {
+	const binaryPath = "nodejs/bin/node"
+	for _, removed := range []bool{false, true} {
+		layers := []ociTestLayer{{entries: []ociTestEntry{
+			{name: ociNodeBinaryPath, mode: 0755, data: ociTestNodeRuntimeELF("20.1.0")},
+			{name: ociNodeHeaderPath, data: ociTestNodeVersionHeader(20, 1, 0)},
+			{name: binaryPath, data: ociTestNodeRuntimeELF("22.3.0"), mode: 0755},
+		}}}
+		if removed {
+			layers = append(layers, ociTestLayer{entries: []ociTestEntry{{name: "nodejs/.wh.bin"}}})
+		}
+		layout := ociTestLayout(t)
+		ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
+		doc, out, code := ociTestScan(t, layout)
+		expected := 2
+		if removed {
+			expected = 1
+		}
+		if code != 0 || len(doc.Components) != expected {
+			t.Fatal(code, out, doc)
+		}
+		for _, c := range doc.Components {
+			switch c.Version {
+			case "20.1.0":
+				if len(c.Evidence) != 2 {
+					t.Fatal(c)
+				}
+			case "22.3.0":
+				if removed || len(c.Evidence) != 1 || !strings.HasSuffix(c.Evidence[0].InputPath, "!/"+binaryPath) || !strings.Contains(c.Context, "location=/"+binaryPath+";") {
+					t.Fatal(c)
+				}
+			default:
+				t.Fatal(c)
+			}
+		}
 	}
 }

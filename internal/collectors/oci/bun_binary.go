@@ -1,6 +1,7 @@
 package oci
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
@@ -23,7 +24,7 @@ const (
 const bunVersionExpression = `[1-9][0-9]{0,2}\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})`
 
 var (
-	bunBannerPattern = regexp.MustCompile(`\x00Bun v(` + bunVersionExpression + `) \(Linux (arm64|x64)\)`)
+	bunBannerPattern = regexp.MustCompile(`\x00Bun v(` + bunVersionExpression + `) \(Linux (arm64|x64(?: baseline)?)\)`)
 	bunAgentPattern  = regexp.MustCompile(`Bun/(` + bunVersionExpression + `)\x00`)
 	errBunBinaryIO   = errors.New("Bun executable I/O failure")
 )
@@ -115,7 +116,7 @@ func bunVersionInROData(input io.Reader, size int64, architecture string) (strin
 		base := consumed - int64(carry)
 		for _, match := range bunBannerPattern.FindAllSubmatchIndex(window, -1) {
 			candidate := string(window[match[2]:match[3]])
-			if string(window[match[4]:match[5]]) != architecture || bannerVersion != "" && candidate != bannerVersion {
+			if string(bytes.TrimSuffix(window[match[4]:match[5]], []byte(" baseline"))) != architecture || bannerVersion != "" && candidate != bannerVersion {
 				return "", -1, nil
 			}
 			bannerVersion = candidate
