@@ -448,8 +448,12 @@ func scanDirectories(root string, includeTestVendor bool) ([]string, error) {
 		if name == "status" && filepath.Base(filepath.Dir(path)) == "dpkg" && filepath.Base(filepath.Dir(filepath.Dir(path))) == "lib" && filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))) == "var" {
 			dirs[filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))] = true
 		}
-		if (name == "installed" || name == "installed.adb") && filepath.Base(filepath.Dir(path)) == "db" && filepath.Base(filepath.Dir(filepath.Dir(path))) == "apk" && filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))) == "lib" {
-			dirs[filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path))))] = true
+		if name == "installed" || name == "installed.adb" {
+			if relative, err := filepath.Rel(root, path); err == nil {
+				if containing, ok := apk.DatabaseRoot(relative); ok {
+					dirs[filepath.Join(root, containing)] = true
+				}
+			}
 		}
 		_, _, _, wordpressCandidate := wordpress.InstalledPath(filepath.ToSlash(path))
 		if directory, ok := runtimeversion.ProjectDirectory(root, path); ok {

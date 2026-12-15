@@ -71,14 +71,12 @@ const (
 	plainNonDistType                   = "application/vnd.oci.image.layer.nondistributable.v1.tar"
 	gzipNonDistType                    = "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip"
 	statusPath                         = "var/lib/dpkg/status"
-	apkInstalledPath                   = "lib/apk/db/installed"
-	apkInstalledADBPath                = "lib/apk/db/installed.adb"
 	etcOSReleasePath                   = "etc/os-release"
 	usrOSReleasePath                   = "usr/lib/os-release"
 	maxOSReleaseBytes                  = 64 << 10
 )
 
-var databasePaths = append([]string{statusPath, apkInstalledPath, apkInstalledADBPath}, rpm.DatabasePaths...)
+var databasePaths = append(append([]string{statusPath}, apk.DatabasePaths...), rpm.DatabasePaths...)
 var rpmWALPaths = []string{
 	"usr/lib/sysimage/rpm/rpmdb.sqlite-wal", "var/lib/rpm/rpmdb.sqlite-wal", "usr/share/rpm/rpmdb.sqlite-wal",
 }
@@ -1073,11 +1071,16 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	if installedDatabases == 0 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"})
 	}
-	if _, textFound := databases[apkInstalledPath]; textFound {
-		if _, binaryFound := databases[apkInstalledADBPath]; binaryFound {
-			return model.Document{}, errors.New("OCI image has multiple APK databases; active database is ambiguous")
+	apkDatabases := 0
+	for _, name := range apk.DatabasePaths {
+		if _, found := databases[name]; found {
+			apkDatabases++
 		}
 	}
+	if apkDatabases > 1 {
+		return model.Document{}, errors.New("OCI image has multiple APK databases; active database is ambiguous")
+	}
+
 	rpmDatabases := 0
 	for _, name := range rpm.DatabasePaths {
 		if _, found := databases[name]; found {
@@ -1096,7 +1099,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		var database model.Document
 		if name == statusPath {
 			database, err = dpkg.CollectImageStatus(state.data, evidencePath, project)
-		} else if name == apkInstalledPath || name == apkInstalledADBPath {
+		} else if slices.Contains(apk.DatabasePaths, name) {
 			database, err = apk.CollectBytes(state.data, evidencePath, project)
 		} else {
 			database, err = rpm.CollectBytes(state.data, evidencePath, project)
@@ -1884,7 +1887,7 @@ func setOSPackagePURL(component *model.Component, database string, release osRel
 	}
 	apkDistro := release.id == "alpine" || release.id == "wolfi" || release.id == "chainguard"
 	if database == statusPath && release.id != "debian" && release.id != "ubuntu" ||
-		(database == apkInstalledPath || database == apkInstalledADBPath) && !apkDistro ||
+		slices.Contains(apk.DatabasePaths, database) && !apkDistro ||
 		isRPM && (release.id == "debian" || release.id == "ubuntu" || apkDistro) ||
 		component.Name == "" || component.Version == "" {
 		return
