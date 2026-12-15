@@ -1,4 +1,5 @@
 import copy
+import json
 import unittest
 
 import benchmark_corpus as corpus
@@ -52,6 +53,26 @@ class RuntimeBenchmarkTests(unittest.TestCase):
                 runtimes.validate_expected([{**rows[0],**patch}],target,evidence)
         with self.assertRaises(ValueError):
             runtimes.validate_expected([rows[0],rows[0]],target,evidence)
+
+    def test_cyclonedx_must_retain_scope_and_evidence(self):
+        props = [{'name':'ravel:runtimeRequirement','value':json.dumps(r)} for r in self.doc['runtimes']]
+        doc = {'bomFormat':'CycloneDX','metadata':{'component':{'properties':props}}}
+        self.assertEqual(runtimes.score_cyclonedx(doc, self.case)['status'], 'passed')
+        props[0]['value'] = json.dumps({k:v for k,v in self.doc['runtimes'][0].items() if k != 'scope'})
+        self.assertEqual(runtimes.score_cyclonedx(doc, self.case)['status'], 'mismatch')
+
+    def test_installed_interpreter_requires_image_evidence(self):
+        expected = [{'name':'node','version':'22.0.0'}]
+        ev = {'collector':'node-runtime-elf','inputPath':'oci:sha256:'+'a'*64+'!/usr/local/bin/node',
+              'inputDigest':'sha256:'+'b'*64}
+        component = {'name':'node','version':'22.0.0','evidence':[ev]}
+        def state(components):
+            return runtimes.score_installed({'components':components, 'runtimes':expected}, expected)['status']
+        self.assertEqual(state([]), 'mismatch')
+        self.assertEqual(state([{**component, 'evidence':[{**ev, 'collector':'node-package-json'}]}]), 'mismatch')
+        self.assertEqual(state([{**component, 'evidence':[{**ev, 'inputPath':'/src/node'}]}]), 'mismatch')
+        self.assertEqual(state([{**component, 'version':'22.0.1'}]), 'mismatch')
+        self.assertEqual(state([component, {'name':'other', 'version':'1'}]), 'passed')
 
     def test_runtime_only_case_cannot_earn_a_coordinate_pass(self):
         with self.assertRaises(corpus.CorpusError):

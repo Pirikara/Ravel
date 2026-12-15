@@ -57,12 +57,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		applyCycloneDXEntities(&root, doc.Root.Supplier, doc.Root.Manufacturer)
 	}
 	for _, runtime := range doc.Runtimes {
-		value, err := json.Marshal(struct {
-			Name        string `json:"name"`
-			Requirement string `json:"requirement"`
-			Relation    string `json:"relation"`
-			Policy      string `json:"policy,omitempty"`
-		}{runtime.Name, runtime.Requirement, runtime.Relation, runtime.Policy})
+		value, err := json.Marshal(runtime)
 		if err != nil {
 			return nil, err
 		}

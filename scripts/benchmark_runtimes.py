@@ -1,5 +1,6 @@
 """Compare static repository runtime declarations with a case-wide oracle."""
 from pathlib import PurePosixPath
+import json
 import re
 
 FIELDS = ('name', 'value', 'relation', 'scope', 'input', 'selector')
@@ -92,3 +93,31 @@ def score(doc, case, scan_root):
               'extra':records(got-want), 'unclassified_records':invalid}
     return {'id':'@repository-runtimes', 'status':'passed' if want == got and not invalid else 'mismatch',
             'metrics':{'runtime_requirements':detail}}
+
+
+def score_cyclonedx(doc, case, scan_root='/input'):
+    if doc.get('bomFormat') != 'CycloneDX':
+        raise ValueError('expected CycloneDX document')
+    root = doc['metadata']['component']
+    records = [json.loads(p['value']) for p in root.get('properties', [])
+               if p['name'] == 'ravel:runtimeRequirement']
+    result = score({'runtimes': records}, case, scan_root)
+    return {'id': '@cyclonedx-runtimes', 'status': result['status'],
+            'metrics': {'cyclonedx_runtime_requirements': result['metrics']['runtime_requirements']}}
+
+
+def score_installed(doc, observations):
+    """Only image runtime evidence can satisfy an observed interpreter version."""
+    collectors = {'node-runtime-elf': 'node', 'python-runtime-elf': 'python', 'ruby-runtime-elf': 'ruby'}
+    found = set()
+    for component in doc['components']:
+        for ev in component.get('evidence', []):
+            name = collectors.get(ev.get('collector'))
+            if (name and component.get('name') == name and component.get('version')
+                    and re.fullmatch(r'oci:sha256:[a-f0-9]{64}!/.+', ev.get('inputPath', ''))
+                    and re.fullmatch(r'sha256:[a-f0-9]{64}', ev.get('inputDigest', ''))):
+                found.add((name, component['version']))
+    want = {(row['name'], row['version']) for row in observations}
+    missing = sorted(want - found)
+    return {'id': '@installed-runtimes', 'status': 'mismatch' if missing else 'passed',
+            'metrics': {'installed_runtimes': {'expected': len(want), 'matched': len(want & found), 'missing': missing}}}
