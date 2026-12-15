@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -24,6 +25,29 @@ var (
 	architecture = regexp.MustCompile(`^[a-zA-Z0-9_+-]+$`)
 	depName      = regexp.MustCompile(`^[a-zA-Z0-9._+:/\[\],-]+$`)
 )
+
+// DatabasePaths lists physical APK databases, including merged-/usr layouts.
+var DatabasePaths = []string{
+	"usr/lib/apk/db/installed", "usr/lib/apk/db/installed.adb",
+	"lib/apk/db/installed", "lib/apk/db/installed.adb",
+}
+
+// DatabaseRoot identifies the enclosing rootfs for one of the known paths.
+func DatabaseRoot(file string) (string, bool) {
+	name := filepath.ToSlash(filepath.Clean(file))
+	for _, location := range DatabasePaths {
+		if name == location {
+			return ".", true
+		}
+		if root, ok := strings.CutSuffix(name, "/"+location); ok {
+			if root == "" {
+				root = "/"
+			}
+			return filepath.FromSlash(root), true
+		}
+	}
+	return "", false
+}
 
 type installedPackage struct {
 	name, version, arch, origin string
