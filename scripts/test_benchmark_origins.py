@@ -52,13 +52,16 @@ class Origins(unittest.TestCase):
         self.assertEqual(coord['coordinate_state'],'exact');self.assertTrue(any(r['id']=='p' and r['role']=='project' for r in coord['records']))
         self.assertEqual(pops[0]['relations']['dependency_edges']['state'],'exact')
         self.assertEqual(pops[0]['relations']['root_targets']['state'],'exact')
-    def test_trivy_lock_scope_can_represent_project_targets_not_flat_config(self):
+    def test_trivy_scope_is_not_proof_of_project_dependency(self):
         from test_compare_benchmark import trivy
         case=case_for([{'id':'c','name':'core','version':'1.0'}],['root_dependencies'],family='nuget',lifecycle='resolved-declaration')
         case['expected']['populations'][0]['root_dependencies']=[{'to':'c','scope':'nuget','name':'net8.0'}]
         scope={'bom-ref':'s','type':'application','name':'packages.lock.json','properties':[{'name':'aquasecurity:trivy:Class','value':'lang-pkgs'},{'name':'aquasecurity:trivy:Type','value':'nuget'}]}
         doc=trivy(scope,{'bom-ref':'c','type':'library','name':'core','version':'1.0','purl':'pkg:nuget/core'})
         doc['dependencies']=[{'ref':'s','dependsOn':['c']}]
-        self.assertEqual(c.adapt_output('trivy',doc,case)[1][0]['relations']['root_targets']['state'],'exact')
-        scope['name']='packages.config'
-        self.assertEqual(c.adapt_output('trivy',doc,case)[1][0]['relations']['root_targets']['state'],'mismatch')
+        for name in ['packages.lock.json', 'packages.config']:
+            scope['name'] = name
+            result = c.adapt_output('trivy', doc, case)[1][0]['relations']['root_targets']
+            self.assertEqual(result['state'], 'scope_unresolved')
+            self.assertEqual(result['scope_links'], [('core', '1.0')])
+            self.assertEqual(result['matched'], 0)
