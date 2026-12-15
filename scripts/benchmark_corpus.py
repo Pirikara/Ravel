@@ -614,7 +614,7 @@ def root_dependencies_metric(doc, pairs, pop, gold):
 def npm_dependency_applications(doc):
     """Local lock entries can be both projects and explicit dependency targets."""
     targets = {e['to'] for e in doc['edges'] if e.get('kind') in
-               {'direct', 'direct_dev', 'depends_on', 'requires'}}
+               {'direct', 'direct_dev', 'optional', 'depends_on', 'requires'}}
     return {c['id'] for c in doc['components'] if c.get('kind') == 'application'
             and c['id'] in targets and any(e.get('collector') == 'npm-lock'
                                           for e in c.get('evidence', []))}

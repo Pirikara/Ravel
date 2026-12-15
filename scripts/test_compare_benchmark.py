@@ -41,9 +41,26 @@ class AdapterTests(unittest.TestCase):
         doc = {'schemaVersion': '0.1', 'components': [app], 'edges': [{'from': 'root', 'to': 'local', 'kind': 'direct'}]}
         case = {'evidence': {}, 'expected': {'populations': [pop]}}
         self.assertEqual(compare.adapt_ravel(doc, case)['coordinate_state'], 'exact')
+        doc['edges'][0]['kind'] = 'optional'
+        app['evidence'].append({'method': 'source-analysis', 'collector': 'npm-local-manifest'})
+        self.assertEqual(compare.adapt_ravel(doc, case)['coordinate_state'], 'exact')
         doc['edges'] = []
         self.assertEqual(compare.adapt_ravel(doc, case)['coordinate_state'], 'mismatch')
 
+    def test_npm_declared_project_keeps_referenced_projects(self):
+        pop = population('npm')
+        pop['lifecycle'] = 'declared-project'
+        pop['packages'].append({'id': 'root', 'name': 'root', 'version': '2.0'})
+        app = dict(package('local', 'example', family='', collector='npm-lock'), kind='application')
+        app['evidence'].append({'method': 'source-analysis', 'collector': 'npm-local-manifest'})
+        doc = {'schemaVersion': '0.1', 'components': [app],
+               'root': {'name': 'root', 'version': '2.0',
+                        'evidence': {'collector': 'npm-lock', 'method': 'manifest-declaration'}},
+               'edges': [{'from': 'root', 'to': 'local', 'kind': 'direct'}]}
+        case = {'evidence': {}, 'expected': {'populations': [pop]}}
+        result = compare.adapt_ravel(doc, case)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertFalse(result['native_lifecycle_audit']['differs'])
 
     def test_anonymous_cargo_workspace_scope_requires_input_and_complete_graph_proof(self):
         roots={('Cargo.lock','member-a','0.1.0'),('Cargo.lock','member-b','0.1.0')};pop=population('cargo')

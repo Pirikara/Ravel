@@ -415,7 +415,7 @@ def adapt_ravel(doc, case, project_roots=()):
         elif kind == 'application' and not artifact and any(
                 e.get('method') in {'manifest-analysis', 'source-analysis','manifest-declaration'} for e in item.get('evidence', [])):
             role = 'project'
-        if item.get('id') in local_dependencies:
+        if pop['lifecycle'] != 'declared-project' and item.get('id') in local_dependencies:
             role = 'package'
         family = corpus.family_of(item)
         name, version = identity(family, item.get('name', ''), item.get('version'), item.get('purl', ''))

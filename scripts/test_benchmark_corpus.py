@@ -36,8 +36,10 @@ class ScoringTests(unittest.TestCase):
                      family='npm', lifecycle='resolved-declaration')
         apps = [dict(package(i, i, family='', collector='npm-lock'), kind='application')
                 for i in ['leaf', 'workspace']]
-        edges = [{'from': 'root', 'to': 'leaf', 'kind': 'direct'}]
-        self.assertEqual(score(apps, c, edges=edges)['status'], 'passed')
+        for kind in ['direct', 'direct_dev', 'optional', 'depends_on', 'requires']:
+            edges = [{'from': 'root', 'to': 'leaf', 'kind': kind},
+                     {'from': 'root', 'to': 'workspace', 'kind': 'project'}]
+            self.assertEqual(score(apps, c, edges=edges)['status'], 'passed', kind)
         self.assertEqual(score(apps, c)['status'], 'mismatch')
 
     def test_digest_must_be_on_the_artifact_with_the_right_algorithm(self):
