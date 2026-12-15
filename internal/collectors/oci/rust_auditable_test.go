@@ -54,7 +54,7 @@ func TestLargeRustAuditableBinaryStreams(t *testing.T) {
 
 	const size = int64(64<<20) + 1
 	reader := io.MultiReader(bytes.NewReader(elfData[4:]), endlessZeroReader{})
-	result, err := inspectLargeELFBinaries(elfData[:4], reader, size, "oci:sha256:layer!/usr/bin/uv", "image", "usr/bin/uv")
+	result, err := inspectLargeELFBinaries(elfData[:4], reader, size, "oci:sha256:layer!/usr/bin/uv", "image", "usr/bin/uv", "")
 	if err != nil || !result.rustRecognized || result.rustError != nil || len(result.rustDocument.Components) != 2 || result.goRecognized || result.goError != nil {
 		t.Fatalf("large Rust ELF was not streamed and inventoried: result=%#v err=%v", result, err)
 	}

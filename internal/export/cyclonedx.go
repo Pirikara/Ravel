@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -19,7 +20,32 @@ type reference struct {
 	Comment string `json:"comment,omitempty"`
 }
 
+type cdxOccurrence struct {
+	Location string `json:"location"`
+}
+type cdxEvidence struct {
+	Occurrences []cdxOccurrence `json:"occurrences"`
+}
+
+// A digest from a file used as metadata is not a physical occurrence of every
+// component described in that file. Require the component's own location and hash.
+func imageFileOccurrence(c model.Component) *cdxEvidence {
+	for _, ev := range c.Evidence {
+		layer, location, ok := strings.Cut(ev.InputPath, "!")
+		if !ok || !strings.HasPrefix(layer, "oci:sha256:") || !strings.HasPrefix(location, "/") || !strings.HasPrefix(c.Context+";", "location="+location+";") {
+			continue
+		}
+		for _, hash := range c.Hashes {
+			if hash.Alg == "SHA-256" && hash.Content != "" && ev.InputDigest == "sha256:"+hash.Content {
+				return &cdxEvidence{Occurrences: []cdxOccurrence{{Location: location}}}
+			}
+		}
+	}
+	return nil
+}
+
 type component struct {
+	Evidence           *cdxEvidence    `json:"evidence,omitempty"`
 	Type               string          `json:"type"`
 	BomRef             string          `json:"bom-ref"`
 	Name               string          `json:"name"`
@@ -99,7 +125,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		} else if c.Kind == "container" {
 			kind = "container"
 		}
-		item := component{Type: kind, BomRef: c.ID, Name: c.Name, Version: c.Version, PURL: c.PURL, Hashes: c.Hashes}
+		item := component{Type: kind, BomRef: c.ID, Name: c.Name, Version: c.Version, PURL: c.PURL, Hashes: c.Hashes, Evidence: imageFileOccurrence(c)}
 		if c.Kubernetes != nil {
 			data, _ := json.Marshal(c.Kubernetes)
 			item.Properties = append(item.Properties, property{Name: "ravel:kubernetes", Value: string(data)})

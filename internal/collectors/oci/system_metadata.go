@@ -27,7 +27,7 @@ func isDPKGStatusFragment(name string) bool {
 }
 
 func isImageSystemFile(name string) bool {
-	return isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isComposerPHARPath(name)
+	return isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isComposerPHARPath(name) || isRustupManifestPath(name)
 }
 
 func isComposerPHARPath(name string) bool {
@@ -35,6 +35,9 @@ func isComposerPHARPath(name string) bool {
 }
 
 func imageSystemFileLimit(name string) int64 {
+	if isRustupManifestPath(name) {
+		return 4 << 20
+	}
 	if isComposerPHARPath(name) {
 		return composer.MaxPHARBytes
 	}
@@ -97,6 +100,11 @@ func collectImageSystemMetadata(doc *model.Document, files map[string]imageSyste
 			continue
 		}
 		appendSystemDocument(doc, installed)
+	}
+	for _, name := range names {
+		if isRustupManifestPath(name) {
+			collectRustcInstallation(doc, files, name, architecture)
+		}
 	}
 	for _, name := range names {
 		if path.Base(name) != "release" || !isJavaRuntimeMetadataPath(name) {

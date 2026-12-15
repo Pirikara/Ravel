@@ -20,6 +20,8 @@ func setImageProductPURL(c *model.Component) {
 		if e.Collector == "go-buildinfo" {
 			if c.Name == "stdlib" && c.Version != "" {
 				c.PURL = packageurl.NewPackageURL("golang", "", "stdlib", strings.TrimPrefix(c.Version, "go"), nil, "").ToString()
+			} else if c.Kind == "application" && (c.Name == "go" || c.Name == "go.exe") && c.Version != "" && e.Pointer == "buildinfo/goVersion" {
+				c.PURL = packageurl.NewPackageURL("generic", "", "go", c.Version, nil, "").ToString()
 			} else if mainModule := imageContextValue(c.Context, "main_module"); c.Kind == "application" && mainModule != "" {
 				if c.Version == "" {
 					c.PURL = common.GoMainModulePURL(mainModule)
@@ -38,7 +40,7 @@ func setImageProductPURL(c *model.Component) {
 			continue
 		}
 		switch e.Collector {
-		case "python-runtime-elf", "ruby-runtime-elf", "node-runtime-elf", "bun-runtime-elf", "deno-runtime-elf", "postgres-runtime-elf", "redis-runtime-elf", "httpd-server-elf", "haproxy-server-elf", "memcached-server-elf", "micromamba-elf", "php-runtime-elf", "php-cli-elf", "php-fpm-elf":
+		case "rustup-channel-manifest", "python-runtime-elf", "ruby-runtime-elf", "node-runtime-elf", "bun-runtime-elf", "deno-runtime-elf", "postgres-runtime-elf", "redis-runtime-elf", "httpd-server-elf", "haproxy-server-elf", "memcached-server-elf", "micromamba-elf", "php-runtime-elf", "php-cli-elf", "php-fpm-elf":
 			c.PURL = packageurl.NewPackageURL("generic", "", c.Name, c.Version, nil, "").ToString()
 			c.PURLBasis = "ecosystem_inferred"
 			return

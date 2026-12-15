@@ -41,3 +41,20 @@ func TestCycloneDXDependencyTargetsAreUnique(t *testing.T) {
 		t.Fatal("component occurrences or native declaration roles were lost")
 	}
 }
+
+func TestImageOccurrenceUsesTheInstalledFilesOwnDigest(t *testing.T) {
+	ev := model.Evidence{InputPath: "oci:sha256:layer!/opt/tool/bin/rustc", InputDigest: "sha256:launcher"}
+	c := model.Component{Context: "location=/opt/tool/bin/rustc;image=linux/arm64", Hashes: []model.Hash{{Alg: "SHA-256", Content: "launcher"}}, Evidence: []model.Evidence{ev}}
+	if got := imageFileOccurrence(c); got == nil || len(got.Occurrences) != 1 || got.Occurrences[0].Location != "/opt/tool/bin/rustc" {
+		t.Fatal(got)
+	}
+	c.Evidence[0].InputPath = "oci:sha256:layer!/opt/tool/manifest.toml"
+	if imageFileOccurrence(c) != nil {
+		t.Fatal("a metadata file is not the installed occurrence")
+	}
+	c.Evidence[0] = ev
+	c.Hashes[0].Content = "other"
+	if imageFileOccurrence(c) != nil {
+		t.Fatal("mismatched file digest")
+	}
+}
