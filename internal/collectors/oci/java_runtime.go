@@ -100,7 +100,11 @@ func javaRuntimeDocument(data, launcher []byte, source, launcherSource, name, pr
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "installed", Evidence: evidence})
 	if compiler.layer != "" {
 		compilerPath := path.Join(path.Dir(name), "bin/javac")
-		if compiler.status == "" && verifyJavaLauncher(compiler.data, architecture) == nil && bytes.Contains(compiler.data, []byte("jdk.compiler/com.sun.tools.javac.Main\x00")) {
+		entry := "jdk.compiler/com.sun.tools.javac.Main"
+		if strings.HasPrefix(base, "1.8.") {
+			entry = "com.sun.tools.javac.Main"
+		}
+		if compiler.status == "" && verifyJavaLauncher(compiler.data, architecture) == nil && bytes.Contains(compiler.data, []byte("\x00"+entry+"\x00")) {
 			sum := sha256.Sum256(compiler.data)
 			hash := hex.EncodeToString(sum[:])
 			proof := model.Evidence{Collector: "javac-launcher", InputPath: "oci:" + compiler.layer + "!/" + compilerPath, InputDigest: "sha256:" + hash, Method: "jdk-compiler-launcher"}

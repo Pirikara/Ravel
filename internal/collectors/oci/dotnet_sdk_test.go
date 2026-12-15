@@ -27,3 +27,13 @@ func TestSDKReleaseRequiresMatchingDirectoryAndManagedCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestSDKExceptionPreservesOrdinaryAssemblyBudget(t *testing.T) {
+	budget := dotnetLayerBudget{assembly: 1 << 20, sdk: 2 << 20}
+	if !budget.reserve("usr/share/dotnet/sdk/8.0.428/dotnet.dll", 2<<20) || !budget.reserve("app/Widget.dll", 1<<20) {
+		t.Fatal("SDK reserve displaced a standalone assembly")
+	}
+	if budget.reserve("usr/share/dotnet/sdk/9.0.100/dotnet.dll", 1) || budget.reserve("app/Extra.dll", 1) {
+		t.Fatal("exceeded exhausted layer budgets")
+	}
+}

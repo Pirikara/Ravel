@@ -176,17 +176,20 @@ func TestOCIJavaCompilerRequiresInstalledLauncher(t *testing.T) {
 	java := runtimeELFFixture([]byte("\x00JLI_Launch\x00"))
 	javac := runtimeELFFixture([]byte("\x00JLI_Launch\x00jdk.compiler/com.sun.tools.javac.Main\x00"))
 	for _, tc := range []struct {
-		name string
-		data []byte
-		mode int64
-		want bool
+		name    string
+		version string
+		data    []byte
+		mode    int64
+		want    bool
 	}{
-		{"jdk", javac, 0755, true}, {"runtime-renamed", java, 0755, false}, {"non-executable", javac, 0644, false},
+		{"jdk", "17.0.4", javac, 0755, true}, {"runtime-renamed", "17.0.4", java, 0755, false}, {"non-executable", "17.0.4", javac, 0644, false},
+		{"java8", "1.8.0_514", runtimeELFFixture([]byte("\x00JLI_Launch\x00com.sun.tools.javac.Main\x00")), 0755, true},
+		{"legacy-marker-on-modern-jdk", "17.0.4", runtimeELFFixture([]byte("\x00JLI_Launch\x00com.sun.tools.javac.Main\x00")), 0755, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			layout := ociTestLayout(t)
 			image := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{
-				{name: home + "/release", data: []byte("JAVA_VERSION=\"17.0.4\"\nJAVA_RUNTIME_VERSION=\"17.0.4+5\"\n")},
+				{name: home + "/release", data: []byte("JAVA_VERSION=\"" + tc.version + "\"\nJAVA_RUNTIME_VERSION=\"" + tc.version + "+5\"\n")},
 				{name: home + "/bin/java", data: java, mode: 0755},
 				{name: home + "/bin/javac", data: tc.data, mode: tc.mode},
 			}}})
@@ -199,7 +202,7 @@ func TestOCIJavaCompilerRequiresInstalledLauncher(t *testing.T) {
 			for _, c := range doc.Components {
 				if c.Name == "javac" {
 					found = true
-					if c.Version != "17.0.4" || len(c.Hashes) != 1 {
+					if c.Version != tc.version || len(c.Hashes) != 1 {
 						t.Fatal(c)
 					}
 				}

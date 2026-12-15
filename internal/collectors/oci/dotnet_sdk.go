@@ -28,6 +28,22 @@ func isDotnetSDKFile(name, leaf string) bool {
 	return false
 }
 
+type dotnetLayerBudget struct {
+	assembly, sdk int64
+}
+
+func (budget *dotnetLayerBudget) reserve(name string, size int64) bool {
+	if size <= budget.assembly {
+		budget.assembly -= size
+		return true
+	}
+	if size <= budget.sdk && isDotnetSDKFile(name, "dotnet.dll") {
+		budget.sdk -= size
+		return true
+	}
+	return false
+}
+
 func collectDotnetSDKs(doc *model.Document, files map[string]imageSystemFile, assemblies map[string]dotnetAssemblyState) {
 	var names []string
 	for name := range files {

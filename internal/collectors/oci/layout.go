@@ -2017,8 +2017,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	condaMetadataBytes := 0
 	composerPackageBytes := 0
 	dotnetDepsBytes := 0
-	dotnetAssemblyBytes := 0
-	dotnetSDKBytes := 0
+	dotnetBudget := dotnetLayerBudget{assembly: maxDotnetAssemblyLayerBytes, sdk: maxDotnetAssemblyBytes}
 	nodeBytes := 0
 	rubyBytes := 0
 	rBytes := 0
@@ -2378,7 +2377,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					state.status = "unsupported"
 				case header.Size > maxDotnetAssemblyBytes:
 					state.status = "oversized"
-				case int64(dotnetAssemblyBytes)+header.Size > maxDotnetAssemblyLayerBytes && !(isDotnetSDKFile(name, "dotnet.dll") && int64(dotnetSDKBytes)+header.Size <= maxDotnetAssemblyBytes):
+				case !dotnetBudget.reserve(name, header.Size):
 					state.status = "scan_limited"
 					change.dotnetAssemblyLimited = true
 				default:
@@ -2386,10 +2385,6 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					if err != nil || len(data) != int(header.Size) {
 						return layerChange{}, "", errors.New("invalid OCI .NET assembly entry")
 					}
-					if isDotnetSDKFile(name, "dotnet.dll") {
-						dotnetSDKBytes += len(data)
-					}
-					dotnetAssemblyBytes += len(data)
 					state = inspectDotnetAssembly(data)
 				}
 				change.dotnetAssemblies[name] = state
