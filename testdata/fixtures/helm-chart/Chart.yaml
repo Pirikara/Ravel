@@ -1,0 +1,18 @@
+apiVersion: v2
+name: orchard
+version: 0.4.0
+appVersion: "75"
+dependencies:
+  - name: pear
+    alias: orchard-east
+    version: "~1.2.0"
+    repository: "oci://charts.example/orchard"
+    condition: pear.enabled
+    tags: [fruit]
+  - name: pear
+    alias: orchard-west
+    version: "1.2.3"
+    repository: "@mirror"
+  - name: plum
+    version: "1.2"
+    repository: "file://../plum"

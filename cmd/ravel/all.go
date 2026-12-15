@@ -23,6 +23,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/githubactions"
 	"github.com/Pirikara/Ravel/internal/collectors/gomod"
 	"github.com/Pirikara/Ravel/internal/collectors/gradle"
+	"github.com/Pirikara/Ravel/internal/collectors/helm"
 	"github.com/Pirikara/Ravel/internal/collectors/javaarchive"
 	"github.com/Pirikara/Ravel/internal/collectors/julia"
 	"github.com/Pirikara/Ravel/internal/collectors/maven"
@@ -49,7 +50,7 @@ import (
 )
 
 var staticManagers = []string{
-	"bundler", "gemspec", "github-actions", "npm", "bun", "deno", "swiftpm", "nuget", "uv", "pylock",
+	"bundler", "gemspec", "github-actions", "helm", "npm", "bun", "deno", "swiftpm", "nuget", "uv", "pylock",
 	"requirements", "pnpm", "poetry", "yarn", "cargo", "composer", "conan", "cocoapods",
 	"pipenv", "pdm", "go", "pub", "gradle", "maven", "sbt", "mix", "rebar", "shards", "cabal", "stack", "julia", "renv", "conda-lock", "pixi", "pyproject", "dpkg", "apk", "rpm", "oci",
 }
@@ -714,7 +715,7 @@ func recursiveCandidate(name string) bool {
 		return true
 	}
 	switch name {
-	case "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "uv.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", "global.json":
+	case "Chart.lock", "Chart.yaml", "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "uv.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", "global.json":
 		return true
 	}
 	return isPylockName(name) || isJuliaManifestName(name) || isCondaLockName(name) || strings.HasSuffix(name, ".gemspec") || strings.HasSuffix(name, ".sbt.lock") || strings.HasSuffix(name, ".project.freeze") || strings.HasSuffix(name, ".yaml.lock") || isRequirementsName(name)
@@ -728,6 +729,8 @@ func collectStatic(manager, lock, project string) (model.Document, error) {
 		return bundler.Collect(lock, project)
 	case "gemspec":
 		return bundler.CollectGemspec(lock, project)
+	case "helm":
+		return helm.Collect(lock, project)
 	case "github-actions":
 		return githubactions.Collect(lock, project)
 	case "npm":
