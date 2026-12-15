@@ -201,3 +201,52 @@ func TestOCIAPKConvertedV3Overlay(t *testing.T) {
 		t.Fatalf("OCI APK v3 whiteout failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 	}
 }
+
+func TestMergedUsrAPKDatabase(t *testing.T) {
+	data := ociTestAPKInstalled(t, "apk-basic")
+	adb, err := os.ReadFile(filepath.Join(apkFixture(t, "apk-v3-converted"), "lib/apk/db/installed.adb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		data  []byte
+		count int
+	}{{"installed", data, 3}, {"installed.adb", adb, 16}} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			name := "usr/lib/apk/db/" + test.name
+			runtimeTestWrite(t, root, name, string(test.data))
+			if err := os.Symlink("usr/lib", filepath.Join(root, "lib")); err != nil {
+				t.Fatal(err)
+			}
+			for _, flags := range [][]string{nil, {"--all", "--recursive"}} {
+				doc, msg, code := scanAPK(t, root, flags...)
+				if code != 0 || len(doc.Components) != test.count {
+					t.Fatalf("%v %s %+v", flags, msg, doc.Coverage)
+				}
+			}
+			layout := ociTestLayout(t)
+			m := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{
+				{entries: []ociTestEntry{{name: "lib/apk/db/installed", data: data}}},
+				{entries: []ociTestEntry{{name: "lib/apk/db/.wh.installed"}, {name: name, data: test.data}, {name: "etc/os-release", data: []byte("ID=wolfi\nVERSION_ID=20230201\n")}}},
+			})
+			ociTestIndex(t, layout, m)
+			doc, msg, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != test.count {
+				t.Fatalf("%s %+v", msg, doc.Coverage)
+			}
+			for _, c := range doc.Components {
+				if !strings.HasPrefix(c.PURL, "pkg:apk/wolfi/") || !strings.Contains(c.Evidence[0].InputPath, "!/"+name) {
+					t.Fatal(c)
+				}
+			}
+		})
+	}
+	layout := ociTestLayout(t)
+	m := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{{name: "lib/apk/db/installed", data: data}, {name: "usr/lib/apk/db/installed", data: data}}}})
+	ociTestIndex(t, layout, m)
+	if _, msg, code := ociTestScan(t, layout); code == 0 || !strings.Contains(msg, "multiple APK databases") {
+		t.Fatalf("distinct databases: %d %s", code, msg)
+	}
+}

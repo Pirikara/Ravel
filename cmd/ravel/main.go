@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Pirikara/Ravel/internal/collectors/apk"
 	"github.com/Pirikara/Ravel/internal/collectors/bundler"
 	"github.com/Pirikara/Ravel/internal/collectors/cargo"
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -455,8 +456,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		if filepath.Base(path) == "status" && project == "dpkg" {
 			project = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
 		}
-		if (filepath.Base(path) == "installed" || filepath.Base(path) == "installed.adb") && project == "db" {
-			project = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
+		if root, ok := apk.DatabaseRoot(path); ok {
+			project = filepath.Base(root)
 		}
 	}
 	runtimeDeclarations := runtimeversion.Result{}
@@ -874,7 +875,7 @@ func selectLock(input string, directory bool, requested string) (string, string,
 				}
 			}
 		}
-		if (filepath.Base(input) == "installed" || filepath.Base(input) == "installed.adb") && filepath.Base(filepath.Dir(input)) == "db" && filepath.Base(filepath.Dir(filepath.Dir(input))) == "apk" && filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(input)))) == "lib" {
+		if _, ok := apk.DatabaseRoot(input); ok {
 			if requested == "auto" || requested == "apk" {
 				return input, "apk", nil
 			}
@@ -1003,12 +1004,17 @@ func selectLock(input string, directory bool, requested string) (string, string,
 	if stat, err := os.Stat(dpkgStatus); err == nil && stat.Mode().IsRegular() {
 		candidates["dpkg"] = dpkgStatus
 	}
-	for _, name := range []string{"installed", "installed.adb"} {
-		apkInstalled := filepath.Join(input, "lib", "apk", "db", name)
+	var apkInfo os.FileInfo
+	for _, name := range apk.DatabasePaths {
+		apkInstalled := filepath.Join(input, filepath.FromSlash(name))
 		if stat, err := os.Stat(apkInstalled); err == nil && stat.Mode().IsRegular() {
-			if candidates["apk"] != "" {
+			if apkInfo != nil {
+				if os.SameFile(stat, apkInfo) {
+					continue
+				}
 				return "", "", errors.New("multiple APK installed databases; active database is ambiguous")
 			}
+			apkInfo = stat
 			candidates["apk"] = apkInstalled
 		}
 	}
