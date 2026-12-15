@@ -121,7 +121,7 @@ func collectRequirementsFile(doc *model.Document, file string, depth int, seen m
 		return fmt.Errorf("requirements file exceeds %d bytes", maxRequirementsBytes)
 	}
 	if !utf8.Valid(data) {
-		return fmt.Errorf("requirements file is not UTF-8")
+		return &os.PathError{Op: "parse", Path: file, Err: fmt.Errorf("requirements file is not UTF-8")}
 	}
 	if depth > 0 {
 		doc.Sources = append(doc.Sources, file)

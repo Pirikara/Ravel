@@ -77,3 +77,36 @@ func TestZippedEggIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyPoetryDevelopmentConditions(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "poetry.lock")
+	if err := os.WriteFile(file, []byte(`[[package]]
+name = "helper"
+version = "1.0"
+category = "dev"
+marker = "sys_platform == 'linux'"
+[package.dependencies]
+leaf = "2.0"
+[[package]]
+name = "leaf"
+version = "2.0"
+category = "main"
+[metadata]
+lock-version = "1.0"
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[tool.poetry.dev-dependencies]\nhelper='1.0'\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := CollectPoetry(file, "demo")
+	if err != nil || len(doc.Edges) != 2 {
+		t.Fatal(err, doc.Edges)
+	}
+	for _, edge := range doc.Edges {
+		if edge.Condition != "group=dev && sys_platform == 'linux'" || edge.From == "root" && edge.Evidence.Pointer != "/tool/poetry/dev-dependencies/helper" {
+			t.Fatal(edge)
+		}
+	}
+}

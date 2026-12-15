@@ -28,6 +28,8 @@ type poetryLock struct {
 }
 
 type poetryPackage struct {
+	Category     string         `toml:"category"`
+	Marker       string         `toml:"marker"`
 	Name         string         `toml:"name"`
 	Version      string         `toml:"version"`
 	Optional     bool           `toml:"optional"`
@@ -51,9 +53,10 @@ type poetryManifest struct {
 	} `toml:"project"`
 	Tool struct {
 		Poetry struct {
-			Dependencies map[string]any      `toml:"dependencies"`
-			Extras       map[string][]string `toml:"extras"`
-			Group        map[string]struct {
+			DevDependencies map[string]any      `toml:"dev-dependencies"`
+			Dependencies    map[string]any      `toml:"dependencies"`
+			Extras          map[string][]string `toml:"extras"`
+			Group           map[string]struct {
 				Dependencies map[string]any `toml:"dependencies"`
 			} `toml:"group"`
 		} `toml:"poetry"`
@@ -112,6 +115,14 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			component.Hashes = common.HexSHA256(strings.TrimPrefix(pkg.Files[0].Hash, "sha256:"))
 		}
 		doc.Components = append(doc.Components, component)
+		if strings.HasPrefix(lock.Metadata.LockVersion, "1.") {
+			if len(pkg.Groups) == 0 && pkg.Category != "" {
+				pkg.Groups = []string{pkg.Category}
+			}
+			if pkg.Markers == nil && pkg.Marker != "" {
+				pkg.Markers = pkg.Marker
+			}
+		}
 		condition := poetryPackageCondition(pkg)
 		if condition != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: pkg.Name})
@@ -265,6 +276,12 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				addRoot(name, poetryDependencyCondition(variant), variant)
 			}
 		}
+		for name, spec := range manifest.Tool.Poetry.DevDependencies {
+			for _, variant := range poetryVariants(spec) {
+				index := addRoot(name, strings.Join(nonempty("group=dev", poetryDependencyCondition(variant)), " && "), variant)
+				roots[index].pointer = "/tool/poetry/dev-dependencies/" + roots[index].name
+			}
+		}
 		for group, entry := range manifest.Tool.Poetry.Group {
 			for name, spec := range entry.Dependencies {
 				for _, variant := range poetryVariants(spec) {
@@ -290,7 +307,10 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			if to.ref == "" {
 				continue
 			}
-			condition := strings.Join(nonempty(root.condition, to.condition), " && ")
+			condition := to.condition
+			if root.condition != to.condition && !strings.HasPrefix(to.condition, root.condition+" && ") {
+				condition = strings.Join(nonempty(root.condition, to.condition), " && ")
+			}
 			key := to.ref + "\x00" + condition
 			if seenEdges[key] {
 				continue

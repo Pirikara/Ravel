@@ -95,7 +95,7 @@ func componentKey(c model.Component) coordinate {
 				name = alias
 			}
 			return normalized("npm", name)
-		case "python-project", "python-dist-info", "python-egg-info", "python-wheel", "python-installed", "uv-lock", "pylock", "pip-requirements", "pdm-lock", "pipenv-lock", "poetry-lock", "python-pyproject":
+		case "python-project", "python-dist-info", "python-egg-info", "python-wheel", "python-egg", "python-installed", "uv-lock", "pylock", "pip-requirements", "pdm-lock", "pipenv-lock", "poetry-lock", "python-pyproject":
 			return normalized("pypi", name)
 		}
 	}
@@ -130,7 +130,7 @@ func identityIssue(c model.Component, origins []model.Origin) string {
 		switch o.Kind {
 		case "local":
 			// A locally inspected archive identifies the evidence file, not a path dependency.
-			if (o.Evidence.Collector == "npm-archive" || o.Evidence.Collector == "python-wheel") && o.Evidence.Method == "artifact-inspection" {
+			if (o.Evidence.Collector == "npm-archive" || o.Evidence.Collector == "python-wheel" || o.Evidence.Collector == "python-egg") && o.Evidence.Method == "artifact-inspection" {
 				continue
 			}
 			return "local package origin"

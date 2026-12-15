@@ -605,6 +605,7 @@ func collectLocalIdentity(doc *model.Document, lockfile, directory string, compo
 	ev := common.Evidence(input, "pnpm-local-manifest", pointer, raw)
 	ev.Method = "source-analysis"
 	component.Evidence = append(component.Evidence, ev)
+	ev.Pointer = ""
 	component.Licenses = licensing.JSONFields(data, ev)
 	common.CollectNodeDevelopment(doc, component.ID, data, ev)
 	doc.Sources = append(doc.Sources, input)

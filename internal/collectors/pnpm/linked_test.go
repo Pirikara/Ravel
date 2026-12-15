@@ -20,7 +20,7 @@ func TestLinkedWorkspaceGraph(t *testing.T) {
 		}
 	}
 	write("package.json", `{"name":"root","dependencies":{"core":"workspace:*"}}`)
-	write("packages/core/package.json", `{"name":"core","version":"1.0.0"}`)
+	write("packages/core/package.json", `{"name":"core","version":"1.0.0","license":"MIT","repository":"https://github.com/example/core.git"}`)
 	write("packages/leaf/package.json", "\xef\xbb\xbf"+`{"name":"@test/leaf"}`)
 	write("packages/other/package.json", `{"name":"other","version":"1.0.0"}`)
 	write("pnpm-lock.yaml", `lockfileVersion: '9.0'
@@ -53,6 +53,9 @@ snapshots:
 	seen := map[string]string{"root": "root"}
 	for _, p := range doc.Components {
 		seen[p.ID] = p.Name
+		if p.Name == "core" && (len(p.Licenses) != 1 || p.Licenses[0].Evidence[0].Pointer != "/license" || len(doc.Development) != 1 || doc.Development[0].Evidence.Pointer != "/repository") {
+			t.Fatal(p.Licenses, doc.Development)
+		}
 		if p.Name != "external" && (p.Kind != "application" || p.PURL != "") {
 			t.Fatal(p)
 		}

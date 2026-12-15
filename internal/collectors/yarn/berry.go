@@ -101,7 +101,14 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 				resolutions = make(map[string]string)
 				for key, raw := range m.Resolutions {
 					var value string
-					if classicName.MatchString(key) && json.Unmarshal(raw, &value) == nil && value != "" {
+					// Without evaluating selector order a parent-specific rule
+					// could take precedence over a bare name. Only use the
+					// fallback for a manifest consisting of simple rules.
+					if !classicName.MatchString(key) {
+						resolutions = nil
+						break
+					}
+					if json.Unmarshal(raw, &value) == nil && value != "" {
 						resolutions[key] = value
 					}
 				}

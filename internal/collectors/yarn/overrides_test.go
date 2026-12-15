@@ -21,6 +21,9 @@ func TestBerryOverrideNeedsRootAndLockedTarget(t *testing.T) {
   resolution: "parent@npm:2.0.0"
   dependencies:
     "@org/leaf": "npm:1"
+"@org/leaf@npm:4.0.0":
+  version: 4.0.0
+  resolution: "@org/leaf@npm:4.0.0"
 "@org/leaf@npm:3.0.0":
   version: 3.0.0
   resolution: "@org/leaf@npm:3.0.0"
@@ -32,7 +35,7 @@ func TestBerryOverrideNeedsRootAndLockedTarget(t *testing.T) {
 		count               int
 	}{
 		{"app", "@org/leaf", "3.0.0", 2}, {"app", "@org/leaf", "npm:3.0.0", 2},
-		{"other", "@org/leaf", "3.0.0", 1}, {"app", "@org/leaf", "4.0.0", 1}, {"app", "parent/@org/leaf", "3.0.0", 1},
+		{"other", "@org/leaf", "3.0.0", 1}, {"app", "@org/leaf", "5.0.0", 1}, {"app", "parent/@org/leaf", "3.0.0", 1},
 	} {
 		manifest := `{"name":"` + ex.name + `","resolutions":{"` + ex.rule + `":"` + ex.version + `"}}`
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(manifest), 0644); err != nil {
@@ -41,6 +44,16 @@ func TestBerryOverrideNeedsRootAndLockedTarget(t *testing.T) {
 		doc, err := Collect(lock, "app")
 		if err != nil || len(doc.Components) != ex.count || len(doc.Edges) != ex.count {
 			t.Fatal(ex, err, doc.Components, doc.Edges)
+		}
+	}
+	for _, rules := range []string{`"parent/@org/leaf":"4.0.0","@org/leaf":"3.0.0"`, `"@org/leaf":"3.0.0","parent/@org/leaf":"4.0.0"`} {
+		manifest := `{"name":"app","resolutions":{` + rules + `}}`
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(manifest), 0644); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := Collect(lock, "app")
+		if err != nil || len(doc.Components) != 1 || len(doc.Edges) != 1 {
+			t.Fatal(rules, err, doc.Components, doc.Edges)
 		}
 	}
 }

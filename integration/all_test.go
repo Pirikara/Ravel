@@ -389,3 +389,47 @@ func TestRecursiveInvalidTestLock(t *testing.T) {
 		t.Fatal("invalid root lock accepted")
 	}
 }
+
+func TestRecursiveTestRequirementsKeepValidEntrypoints(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tests")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"requirements-a.txt": "example==1.2.3\n-r shared.in\n",
+		"requirements-b.txt": "\xff",
+		"requirements-c.txt": "-r shared.in\n",
+		"shared.in":          "common==1.1.1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"scan", root, "--all", "--recursive", "--format", "ravel-json"}
+	out, err := exec.Command(executable, args...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc model.Document
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "requirements-b.txt")
+	var skipped []string
+	for _, issue := range doc.Coverage.Issues {
+		if issue.Code == "collector_skipped_invalid_input" {
+			skipped = append(skipped, issue.Scope)
+		}
+	}
+	if len(doc.Components) != 2 || len(skipped) != 1 || skipped[0] != bad {
+		t.Fatal(doc.Components, skipped)
+	}
+	cmd := exec.Command(executable, append(args, "--strict")...)
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 3 {
+		t.Fatalf("strict: %v", err)
+	}
+	if err := exec.Command(executable, append(args, "--output", bad)...).Run(); err == nil {
+		t.Fatal("accepted output over invalid requirements input")
+	}
+}
