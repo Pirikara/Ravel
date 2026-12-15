@@ -548,7 +548,7 @@ def profile(case):
     suffixes = {Path(ref['path']).suffix.lower() for ref in descriptor['target']['files']}
     return {'rootfs': descriptor['target'].get('layout') == 'rootfs',
             'artifact': any(p['lifecycle'] == 'artifact' for p in pops),
-            'syft_nested': bool(suffixes & {'.whl', '.nupkg'}), 'rpm_archive': '.rpm' in suffixes}
+            'syft_nested': bool(suffixes & {'.whl', '.nupkg', '.tgz', '.gem'}), 'rpm_archive': '.rpm' in suffixes}
 
 
 def scan_arguments(tool, image, mount, options):
@@ -731,7 +731,7 @@ def write_reports(output, metadata, rows, error=None):
     lines += ['', 'exact=座標一致、mismatch=欠落／余分あり、scope_unresolved=分類できない出力あり。',
               'scope_unresolvedの差分リストは分類済みレコードだけの暫定値で、検出漏れ・誤検出の確定数ではありません。',
               '分母はケース内の異なる名前・版です。未実行や実行エラーは座標0件と区別します。',
-              '全cataloger／開発依存、Wheel/NuGetの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
+              '全cataloger／開発依存、Wheel/NuGet/npm tarball/RubyGemsの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
               'Conan 2は全候補の棚卸し、JuliaはManifest単体、成果物は含有パッケージの棚卸しです。',
               'これらの契約との不一致を、ツール全体の言語未対応や実プロジェクトの誤検出率とは扱いません。']
     if error:

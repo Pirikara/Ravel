@@ -372,7 +372,9 @@ class ExecutionTests(unittest.TestCase):
             case['descriptor']['target']['files'][0]['path'] = 'input/example.whl'
             case['expected']['populations'][0]['lifecycle'] = 'artifact'
             options = compare.profile(case)
-            self.assertTrue(options['syft_nested'])
+            for suffix in ['.whl', '.nupkg', '.tgz', '.gem']:
+                case['descriptor']['target']['files'][0]['path'] = 'input/example'+suffix
+                self.assertTrue(compare.profile(case)['syft_nested'])
             self.assertIn('SYFT_PACKAGE_NESTED_ARCHIVE_MAX_MEMORY_BYTES=33554432',
                           compare.scan_arguments('syft', 'image', '/input', options))
             args = compare.scan_arguments('trivy', 'image', '/input', options)

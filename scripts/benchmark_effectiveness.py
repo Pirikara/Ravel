@@ -79,12 +79,25 @@ def format_stratum(case):
              'rebar.lock': 'rebar', 'renv.lock': 'renv', 'rpmdb.sqlite': 'rpm-sqlite',
              'stack.yaml.lock': 'stack', 'uv.lock': 'uv', 'npm-shrinkwrap.json': 'npm-shrinkwrap',
              'go.mod': 'go-mod', 'modules.txt': 'go-vendor', 'pom.xml': 'maven-pom',
+             'dependency-tree.json': 'maven-tree', 'conda-lock.yml': 'conda-lock',
+             'Chart.yaml': 'helm-manifest', 'Chart.lock': 'helm-lock',
              'METADATA': 'python-dist-info', 'status': 'dpkg-status'}
     for ref in case['descriptor']['target']['files']:
         path = Path(ref['path'])
         name = path.name
         if name in fixed:
             formats.add(fixed[name])
+        elif name in {'shard.lock', 'pixi.lock'}:
+            raw = corpus.checked_file(case['home'], ref).read_text()
+            version = re.search(r'''(?m)^version:\s*['"]?(\d+)''', raw)
+            family = 'shards' if name == 'shard.lock' else 'pixi'
+            formats.add(family + ('-v'+version[1] if version else '-unknown'))
+        elif name.endswith('.sbt.lock'):
+            formats.add('sbt-lock')
+        elif path.parent.parts[-2:] == ('.github', 'workflows') and path.suffix in {'.yml', '.yaml'}:
+            formats.add('github-actions')
+        elif path.suffix == '.php' and 'wp-content' in path.parts:
+            formats.add('wordpress-plugin')
         elif name == 'yarn.lock':
             raw = corpus.checked_file(case['home'], ref).read_bytes()
             formats.add('yarn-berry' if re.search(rb'(?m)^__metadata:', raw) else 'yarn-classic')
@@ -103,7 +116,7 @@ def format_stratum(case):
         elif name == 'installed':
             raw = corpus.checked_file(case['home'], ref).read_bytes()
             formats.add('apk-adb' if raw.startswith(b'ADB') else 'apk-installed')
-        elif path.suffix in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm'}:
+        elif path.suffix in {'.jar', '.war', '.whl', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'}:
             formats.add(path.suffix[1:]+'-artifact')
         elif path.suffix == '.egg-info':
             formats.add('python-egg-info')
