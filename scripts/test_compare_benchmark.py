@@ -24,6 +24,32 @@ def trivy(*items):
 
 
 class AdapterTests(unittest.TestCase):
+    def test_nuget_common_projection_retains_the_child_declaration(self):
+        case = case_for([{'id': 'p', 'name': 'example', 'version': '1.0'}],
+                        family='nuget', lifecycle='resolved-declaration')
+        doc = {'schemaVersion': '0.1', 'edges': [], 'components': [
+            package('r', 'example', family='nuget', collector='nuget-lock'),
+            package('d', 'example', None, family='nuget', collector='nuget-project'),
+        ]}
+        result = compare.adapt_ravel(doc, case)
+        self.assertEqual(result['coordinate_state'], 'mismatch')
+        self.assertEqual(result['native_lifecycle_audit']['status'], 'passed')
+        self.assertTrue(result['native_lifecycle_audit']['differs'])
+
+    def test_nuget_declared_pin_normalization_is_narrow(self):
+        pop = population('nuget')
+        pop['lifecycle'] = 'declared'
+        for version, expected in [('[1.0]', 'exact'), ('[1.0,2.0)', 'mismatch'),
+                                  ('[$(Version)]', 'mismatch'), ('1.*', 'mismatch')]:
+            item = {'id': 'x', 'type': 'dotnet', 'name': 'Example', 'version': version}
+            result = compare.adapt_syft(syft(item), pop)
+            self.assertEqual(result['coordinate_state'], expected)
+            if expected == 'exact':
+                self.assertEqual(result['records'][0]['evidence']['reported_version'], version)
+        pop['lifecycle'] = 'resolved-declaration'
+        item['version'] = '[1.0]'
+        self.assertEqual(compare.adapt_syft(syft(item), pop)['coordinate_state'], 'mismatch')
+
     def test_syft_action_and_plugin_catalogers(self):
         for typ, family in [('github-action', 'github-actions'), ('github-action-workflow', 'github-actions'),
                             ('wordpress-plugin', 'wordpress')]:

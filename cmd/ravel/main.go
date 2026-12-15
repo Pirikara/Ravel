@@ -23,6 +23,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/javaarchive"
 	"github.com/Pirikara/Ravel/internal/collectors/maven"
 	"github.com/Pirikara/Ravel/internal/collectors/npm"
+	"github.com/Pirikara/Ravel/internal/collectors/nuget"
 	"github.com/Pirikara/Ravel/internal/collectors/oci"
 	"github.com/Pirikara/Ravel/internal/collectors/python"
 	"github.com/Pirikara/Ravel/internal/collectors/rpm"
@@ -741,6 +742,9 @@ func samePath(a, b string) bool {
 
 func selectLock(input string, directory bool, requested string) (string, string, error) {
 	managerForFile := func(name string) string {
+		if nuget.IsProject(name) {
+			return "nuget"
+		}
 		if strings.HasSuffix(name, ".php") {
 			return "wordpress"
 		}
@@ -899,6 +903,9 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		return input, selected, nil
 	}
 	candidates := map[string]string{}
+	// --all requests managers separately. Avoid repeating every unrelated
+	// filesystem probe for every manager in every project directory.
+	wants := func(manager string) bool { return requested == "auto" || requested == manager }
 	for name, manager := range map[string]string{
 		"Gemfile.lock": "bundler", "package-lock.json": "npm", "npm-shrinkwrap.json": "npm",
 		"bun.lock": "bun", "deno.lock": "deno", "Package.resolved": "swiftpm", "packages.lock.json": "nuget",
@@ -925,6 +932,9 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		"Podfile.lock":         "cocoapods",
 		"Chart.lock":           "helm",
 	} {
+		if !wants(manager) {
+			continue
+		}
 		candidate := filepath.Join(input, name)
 		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
 			if manager == "npm" && name == "package-lock.json" {
@@ -956,28 +966,25 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			}
 		}
 	}
-	if candidates["nuget"] == "" {
-		for _, name := range []string{"project.assets.json", filepath.Join("obj", "project.assets.json")} {
-			candidate := filepath.Join(input, name)
-			if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
-				candidates["nuget"] = candidate
-				break
-			}
+	if candidates["nuget"] == "" && (requested == "auto" || requested == "nuget") {
+		files, err := nugetFiles(input, false)
+		if err != nil {
+			return "", "", err
+		}
+		if len(files) > 1 {
+			return "", "", errors.New("multiple NuGet projects found; scan a specific file or use --all")
+		}
+		if len(files) == 1 {
+			candidates["nuget"] = files[0]
 		}
 	}
-	if candidates["nuget"] == "" {
-		candidate := filepath.Join(input, "packages.config")
-		if stat, err := os.Stat(candidate); err == nil && stat.Mode().IsRegular() {
-			candidates["nuget"] = candidate
-		}
-	}
-	if candidates["gradle"] == "" {
+	if wants("gradle") && candidates["gradle"] == "" {
 		candidate := filepath.Join(input, "buildscript-gradle.lockfile")
 		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
 			candidates["gradle"] = candidate
 		}
 	}
-	if candidates["gradle"] == "" {
+	if wants("gradle") && candidates["gradle"] == "" {
 		for _, name := range []string{"build.gradle", "build.gradle.kts"} {
 			candidate := filepath.Join(input, name)
 			if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
@@ -986,75 +993,85 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			}
 		}
 	}
-	if candidates["maven"] == "" {
+	if wants("maven") && candidates["maven"] == "" {
 		candidate := filepath.Join(input, "pom.xml")
 		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
 			candidates["maven"] = candidate
 		}
 	}
-	if candidates["cargo"] == "" {
+	if wants("cargo") && candidates["cargo"] == "" {
 		candidate := filepath.Join(input, "Cargo.toml")
 		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
 			candidates["cargo"] = candidate
 		}
 	}
-	if candidates["swiftpm"] == "" {
+	if wants("swiftpm") && candidates["swiftpm"] == "" {
 		candidate := filepath.Join(input, "Package.swift")
 		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
 			candidates["swiftpm"] = candidate
 		}
 	}
-	vendorManifest := filepath.Join(input, "vendor", "modules.txt")
-	if stat, err := os.Stat(vendorManifest); err == nil && !stat.IsDir() {
-		candidates["go"] = vendorManifest
-	}
-	ociLayout := filepath.Join(input, "oci-layout")
-	if stat, err := os.Stat(ociLayout); err == nil && stat.Mode().IsRegular() {
-		if index, err := os.Stat(filepath.Join(input, "index.json")); err == nil && index.Mode().IsRegular() {
-			candidates["oci"] = ociLayout
+	if wants("go") {
+		vendorManifest := filepath.Join(input, "vendor", "modules.txt")
+		if stat, err := os.Stat(vendorManifest); err == nil && !stat.IsDir() {
+			candidates["go"] = vendorManifest
 		}
 	}
-	dpkgStatus := filepath.Join(input, "var", "lib", "dpkg", "status")
-	if stat, err := os.Stat(dpkgStatus); err == nil && stat.Mode().IsRegular() {
-		candidates["dpkg"] = dpkgStatus
+	if wants("oci") {
+		ociLayout := filepath.Join(input, "oci-layout")
+		if stat, err := os.Stat(ociLayout); err == nil && stat.Mode().IsRegular() {
+			if index, err := os.Stat(filepath.Join(input, "index.json")); err == nil && index.Mode().IsRegular() {
+				candidates["oci"] = ociLayout
+			}
+		}
 	}
-	var apkInfo os.FileInfo
-	for _, name := range apk.DatabasePaths {
-		apkInstalled := filepath.Join(input, filepath.FromSlash(name))
-		if stat, err := os.Stat(apkInstalled); err == nil && stat.Mode().IsRegular() {
-			if apkInfo != nil {
-				if os.SameFile(stat, apkInfo) {
-					continue
+	if wants("dpkg") {
+		dpkgStatus := filepath.Join(input, "var", "lib", "dpkg", "status")
+		if stat, err := os.Stat(dpkgStatus); err == nil && stat.Mode().IsRegular() {
+			candidates["dpkg"] = dpkgStatus
+		}
+	}
+	if wants("apk") {
+		var apkInfo os.FileInfo
+		for _, name := range apk.DatabasePaths {
+			apkInstalled := filepath.Join(input, filepath.FromSlash(name))
+			if stat, err := os.Stat(apkInstalled); err == nil && stat.Mode().IsRegular() {
+				if apkInfo != nil {
+					if os.SameFile(stat, apkInfo) {
+						continue
+					}
+					return "", "", errors.New("multiple APK installed databases; active database is ambiguous")
 				}
-				return "", "", errors.New("multiple APK installed databases; active database is ambiguous")
+				apkInfo = stat
+				candidates["apk"] = apkInstalled
 			}
-			apkInfo = stat
-			candidates["apk"] = apkInstalled
 		}
 	}
-	var rpmFiles []string
-	var rpmInfos []os.FileInfo
-	for _, name := range rpm.DatabasePaths {
-		candidate := filepath.Join(input, filepath.FromSlash(name))
-		if stat, err := os.Stat(candidate); err == nil && stat.Mode().IsRegular() {
-			alias := false
-			for _, previous := range rpmInfos {
-				if os.SameFile(stat, previous) {
-					alias = true
-					break
+	if wants("rpm") {
+		var rpmFiles []string
+		var rpmInfos []os.FileInfo
+		for _, name := range rpm.DatabasePaths {
+			candidate := filepath.Join(input, filepath.FromSlash(name))
+			if stat, err := os.Stat(candidate); err == nil && stat.Mode().IsRegular() {
+				alias := false
+				for _, previous := range rpmInfos {
+					if os.SameFile(stat, previous) {
+						alias = true
+						break
+					}
+				}
+				if !alias {
+					rpmFiles = append(rpmFiles, candidate)
+					rpmInfos = append(rpmInfos, stat)
 				}
 			}
-			if !alias {
-				rpmFiles = append(rpmFiles, candidate)
-				rpmInfos = append(rpmInfos, stat)
-			}
 		}
-	}
-	if len(rpmFiles) > 1 && (requested == "auto" || requested == "rpm") {
-		return "", "", errors.New("multiple RPM databases found; select a specific database file")
-	}
-	if len(rpmFiles) > 0 {
-		candidates["rpm"] = rpmFiles[0]
+		if len(rpmFiles) > 1 {
+			return "", "", errors.New("multiple RPM databases found; select a specific database file")
+		}
+		if len(rpmFiles) > 0 {
+			candidates["rpm"] = rpmFiles[0]
+		}
 	}
 	if requested == "auto" || requested == "pylock" {
 		entries, err := os.ReadDir(input)

@@ -31,6 +31,22 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_nuget_mixed_project_and_restore_evidence(self):
+        gold = [{'id': 'a', 'name': 'tools', 'version': '1.0'}]
+        declared = case_for(gold, family='nuget', lifecycle='declared')
+        restored = case_for(gold, family='nuget', lifecycle='resolved-declaration')
+        project = package('p', 'tools', family='nuget', collector='nuget-project')
+        for source in ('nuget-lock', 'nuget-assets', 'nuget-packages-config'):
+            resolved = package('r', 'tools', family='nuget', collector=source)
+            for case, required, other in [(declared, project, resolved), (restored, resolved, project)]:
+                with self.subTest(source=source, required=required['id']):
+                    self.assertEqual(score([other], case)['status'], 'mismatch')
+                    mixed = score([required, dict(other, version=None)], case)
+                    self.assertEqual(mixed['status'], 'passed')
+                    self.assertEqual(mixed['other_lifecycle_components'][0]['id'], other['id'])
+                    for extra in [dict(required, id='extra', version=None), dict(other, evidence=[])]:
+                        self.assertEqual(score([required, extra], case)['status'], 'mismatch')
+
     def test_npm_local_dependency_is_not_an_unreferenced_workspace(self):
         c = case_for([{'id': 'leaf', 'name': 'leaf', 'version': '1.0'}],
                      family='npm', lifecycle='resolved-declaration')

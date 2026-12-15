@@ -18,7 +18,7 @@ and recorded oracle commands are not executed by this workflow.
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`b69cfe80bf7c94d96f29fdf36de4817c1a36e31f`: **667 authored cases and 16 observed images**, with 669 package populations.
+`72ed3465a2636d2d7043cec9d24f3b1c06d489a0`: **671 authored cases and 16 observed images**, with 673 package populations.
 The repository cases score 130 runtime declarations. The image cases check ten
 executable version records and six exact tool inventories, including absent
 compilers or SDKs. For Java and .NET distributions the CycloneDX adapter reads
@@ -124,7 +124,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/b69cfe80bf7c94d96f29fdf36de4817c1a36e31f/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/72ed3465a2636d2d7043cec9d24f3b1c06d489a0/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -179,7 +179,7 @@ Bundler declared roots; Gemfile groups are not inferred from Gemfile.lock.
 
 The adapter in [scripts/benchmark_corpus.py](../../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/b69cfe80bf7c94d96f29fdf36de4817c1a36e31f/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/72ed3465a2636d2d7043cec9d24f3b1c06d489a0/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -187,6 +187,13 @@ declared document root. Installed populations require installed-metadata
 collectors. Python system and virtual-environment scopes use the recorded oracle
 executable and evidence paths; npm global scopes use `/usr/local/lib/node_modules`.
 Selection never filters packages by the expected names.
+
+NuGet project references count as declarations even when pinned. Lockfiles,
+assets and packages.config supply resolved records. A nested project can
+contribute both stages to one scan. The native scorer reports records from
+the other stage under `other_lifecycle_components`. Missing lifecycle evidence
+fails closed populations. The cross-tool comparison still reports the full
+fixture projection for every producer.
 
 Where a population requests `declared_origins`, the adapter compares explicit
 registry URLs, archive URLs, Git refs, and source subdirectories separately from

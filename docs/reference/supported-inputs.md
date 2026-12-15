@@ -6,7 +6,7 @@ Find your ecosystem under [projects and package archives](#projects-and-package-
 
 | Ecosystem | Inputs | Notes |
 | --- | --- | --- |
-| .NET | NuGet `packages.lock.json`, `project.assets.json`, legacy `packages.config`, `.nupkg` archives | Keeps target framework choices and recorded project-reference nodes/links without assigning them NuGet PURLs. A root-to-project link is retained only when the metadata declares it. `packages.config` is a flat project list; configured feeds are not per-package acquisition proof. |
+| .NET | NuGet `packages.lock.json`, `project.assets.json`, legacy `packages.config`, `.nupkg` archives, [project declarations](../guides/repositories.md#nuget-project-declarations) in `.csproj`, `.fsproj` and `.vbproj` | Keeps target framework choices and recorded project-reference nodes/links without assigning them NuGet PURLs. A root-to-project link is retained only when the metadata declares it. `packages.config` is a flat project list; configured feeds are not per-package acquisition proof. |
 | Apple | CocoaPods `Podfile.lock` | Keeps subspec and target choices. |
 | C/C++ | Conan 1 and 2 `conan.lock` | Conan 1 graph nodes and edges; Conan 2 locked reference candidates without an inferred selected graph. |
 | Conda environments | Unified `conda-lock.yml` / `.conda-lock.yml` v1 | Multi-platform Conda and Pip pins, distribution URLs and hashes, with dependency constraints kept conditional. |

@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'b69cfe80bf7c94d96f29fdf36de4817c1a36e31f'
+CORPUS_COMMIT = '72ed3465a2636d2d7043cec9d24f3b1c06d489a0'
 METRICS = {'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -366,6 +366,18 @@ def evidence_paths(component):
     return [e.get('inputPath', '').split('!/', 1)[-1] for e in component.get('evidence', [])]
 
 
+def nuget_lifecycles(component):
+    # A child project can declare a lower bound alongside a parent's
+    # resolved lock record. An exact declaration is still a declaration.
+    collectors = {e.get('collector') for e in component.get('evidence', [])}
+    stages = set()
+    if 'nuget-project' in collectors:
+        stages.add('declared')
+    if collectors & {'nuget-lock', 'nuget-assets', 'nuget-packages-config'}:
+        stages.add('resolved-declaration')
+    return stages
+
+
 def in_population(component, pop, evidence):
     """Use reported ecosystem, lifecycle and locations, never expected names."""
     if family_of(component) != pop['ecosystem']:
@@ -394,6 +406,27 @@ def in_population(component, pop, evidence):
         if pop['ecosystem'] == 'npm' and '--global' in method.get('arguments', []):
             return any(p.startswith('/usr/local/lib/node_modules/') for p in paths)
     return True
+
+
+def select_population(packages, pop, evidence):
+    selected, unclassified, other_stage = [], [], []
+    for p in packages:
+        if family_of(p) is None:
+            unclassified.append(p)
+            continue
+        if not in_population(p, pop, evidence):
+            continue
+        if pop['ecosystem'] == 'nuget' and pop['lifecycle'] in {'declared', 'resolved-declaration'}:
+            stages = nuget_lifecycles(p)
+            if not stages:
+                unclassified.append(p)
+                continue
+            if pop['lifecycle'] not in stages:
+                other_stage.append({'id': p['id'], 'lifecycles': sorted(stages)})
+                continue
+        selected.append(p)
+    unknown = [{'name': p.get('name'), 'version': p.get('version'), 'id': p['id']} for p in unclassified]
+    return selected, unknown, other_stage
 
 
 def sorted_values(values):
@@ -651,7 +684,7 @@ def score_document(doc, case, scan_root='/input'):
                     or p['id'] in local_dependencies
                     or pop['lifecycle'] == 'artifact' and p.get('kind') in {'application', 'file'}
                     and any(e.get('collector') in ARTIFACTS for e in p.get('evidence', []))]
-        selected = [p for p in packages if in_population(p, pop, case['evidence'])]
+        selected, unclassified, other_stage = select_population(packages, pop, case['evidence'])
         if pop['lifecycle'] == 'declared-project':
             root = doc.get('root')
             if root and root.get('evidence', {}).get('method') != 'scope-label':
@@ -726,14 +759,14 @@ def score_document(doc, case, scan_root='/input'):
         if 'go_replacements' in pop['metrics']:
             metrics['go_replacements'],replacement_passed=go_replacements_metric(doc,pairs,pop,gold_by_id)
             passed &= replacement_passed
-        unclassified = [{'name': p.get('name'), 'version': p.get('version'), 'id': p.get('id')}
-                        for p in packages if family_of(p) is None]
         if pop.get('closed_world') and unclassified:
             passed = False
         results.append({'id': pop['id'], 'ecosystem': family, 'lifecycle': pop['lifecycle'],
             'status': 'passed' if passed else 'mismatch', 'closed_world': pop['closed_world'],
             'metrics': metrics, 'unreviewed_extra': sorted_values(extra) if not pop['closed_world'] else [],
             'unclassified_components': unclassified, 'coverage': pop['coverage']})
+        if other_stage:
+            results[-1]['other_lifecycle_components'] = other_stage
     if 'runtime_requirements' in case['expected']:
         results.append(benchmark_runtimes.score(doc, case, scan_root))
     if 'installed_runtimes' in case['expected']:

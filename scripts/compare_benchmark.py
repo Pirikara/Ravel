@@ -316,6 +316,15 @@ def compare_coordinates(records, pop, notes=(), project_roots=(), releases=None)
     """
     records, notes = copy.deepcopy(records), list(notes)
     for r in list(records):
+        if (pop['lifecycle'] == 'declared' and r['ecosystem'] == 'nuget'
+                and r['role'] == 'package' and r.get('version')):
+            # A producer may preserve the literal exact pin. Never reduce
+            # intervals, floating requirements or property expressions to pins.
+            pin = re.fullmatch(r'\[\s*([0-9]+(?:\.[0-9]+){0,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*\]', r['version'])
+            if pin:
+                r['evidence']['reported_version'] = r['version']
+                notes.append(f"NuGet exact pin: {r['name']} {r['version']} -> {pin[1]}")
+                r['version'] = pin[1]
         if releases and r['ecosystem'] == 'gem' and r['role'] == 'package':
             release = releases.get((r['name'], r['version']))
             if release:
