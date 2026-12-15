@@ -18,6 +18,7 @@ class EffectivenessTests(unittest.TestCase):
                 ('shard.lock', 'version: 1.0', 'shards-v1'),
                 ('shard.lock', 'version: 2.0', 'shards-v2'),
                 ('pixi.lock', 'version: 7', 'pixi-v7'),
+                ('sample-1.tar.gz', '', 'sdist-artifact'), ('sample-1.tar.bz2', '', 'sdist-artifact'),
                 ('submission.tgz', '', 'tgz-artifact'), ('submission.gem', '', 'gem-artifact'),
                 ('.github/workflows/build.yaml', '', 'github-actions'),
                 ('wp-content/plugins/sample.php', '', 'wordpress-plugin'),

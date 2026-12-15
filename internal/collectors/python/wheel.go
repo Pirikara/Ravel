@@ -120,22 +120,7 @@ func collectDistributionArchive(file, project, manager string) (model.Document, 
 		if !ok || name == "" || version == "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
-			component.Kind, component.Name, component.Version = "package", name, version
-			licenseEvidence := ev
-			licenseEvidence.Pointer = "/" + metadata.Name
-			if egg {
-				component.PURL = purl(name, version)
-				component.PURLBasis = "ecosystem_inferred"
-				component.Evidence[0].Pointer = licenseEvidence.Pointer
-			}
-			component.Licenses = metadataLicenses(headers, licenseEvidence)
-			for _, h := range headers {
-				if h.name == "requires-dist" {
-					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "declared_dependencies_unresolved"})
-					break
-				}
-			}
-			metadataDevelopment(&doc, component.ID, headers, licenseEvidence)
+			identifyDistribution(&doc, &component, headers, name, version, metadata.Name, egg)
 		}
 	}
 	if component.Kind == "package" {
@@ -145,6 +130,25 @@ func collectDistributionArchive(file, project, manager string) (model.Document, 
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
 	common.Finalize(&doc)
 	return doc, nil
+}
+
+func identifyDistribution(doc *model.Document, component *model.Component, headers []wheelHeader, name, version, member string, emitPURL bool) {
+	component.Kind, component.Name, component.Version = "package", name, version
+	licenseEvidence := component.Evidence[0]
+	licenseEvidence.Pointer = "/" + member
+	if emitPURL {
+		component.PURL = purl(name, version)
+		component.PURLBasis = "ecosystem_inferred"
+		component.Evidence[0].Pointer = licenseEvidence.Pointer
+	}
+	component.Licenses = metadataLicenses(headers, licenseEvidence)
+	for _, h := range headers {
+		if h.name == "requires-dist" {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "declared_dependencies_unresolved"})
+			break
+		}
+	}
+	metadataDevelopment(doc, component.ID, headers, licenseEvidence)
 }
 
 func parseWheelHeaders(data []byte) ([]wheelHeader, bool) {

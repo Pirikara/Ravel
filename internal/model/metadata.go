@@ -57,7 +57,7 @@ type EntityAssertion struct {
 func AnalysisMetadata(manager string) *Metadata {
 	phase := ""
 	switch manager {
-	case "oci", "dpkg", "apk", "rpm", "conda", "go-binary", "rust-auditable", "java-archive", "python-wheel", "python-egg", "npm-archive", "nuget-archive", "deb-archive", "rpm-archive", "ruby-gem", "bun-runtime", "deno-runtime", "composer-installed", "haproxy-server", "httpd-server", "java-runtime", "memcached-server", "micromamba-runtime", "node-runtime", "npm-installed", "nuget-deps", "pip-vendor", "python-installed", "python-runtime", "postgres-runtime", "redis-runtime", "ruby-installed", "ruby-runtime", "setuptools-vendor", "php-cli", "php-fpm":
+	case "oci", "dpkg", "apk", "rpm", "conda", "go-binary", "rust-auditable", "java-archive", "python-wheel", "python-egg", "python-sdist", "npm-archive", "nuget-archive", "deb-archive", "rpm-archive", "ruby-gem", "bun-runtime", "deno-runtime", "composer-installed", "haproxy-server", "httpd-server", "java-runtime", "memcached-server", "micromamba-runtime", "node-runtime", "npm-installed", "nuget-deps", "pip-vendor", "python-installed", "python-runtime", "postgres-runtime", "redis-runtime", "ruby-installed", "ruby-runtime", "setuptools-vendor", "php-cli", "php-fpm":
 		phase = "post-build"
 	case "wordpress", "bundler", "gemspec", "github-actions", "helm", "npm", "bun", "deno", "swiftpm", "nuget", "uv", "pylock", "requirements", "pyproject", "pnpm", "poetry", "yarn", "cargo", "composer", "conan", "cocoapods", "pipenv", "pdm", "go", "gomod", "pub", "gradle", "maven", "sbt", "mix", "rebar", "shards", "cabal", "stack", "julia", "renv", "conda-lock", "pixi", "runtime":
 		phase = "pre-build"

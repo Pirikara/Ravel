@@ -319,6 +319,11 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				doc, collectErr = javaarchive.Collect(archive.path, project)
 			case "ruby-gem":
 				doc, collectErr = bundler.CollectArchive(archive.path, project)
+			case "python-sdist":
+				doc, collectErr = python.CollectSdist(archive.path, project)
+				if errors.Is(collectErr, python.ErrNotSdist) {
+					continue
+				}
 			case "python-egg":
 				doc, collectErr = python.CollectEgg(archive.path, project)
 			case "python-wheel":
@@ -596,6 +601,8 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 			manager = "java-archive"
 		case strings.HasSuffix(lower, ".gem"):
 			manager = "ruby-gem"
+		case python.IsSdistName(lower):
+			manager = "python-sdist"
 		case strings.HasSuffix(lower, ".egg"):
 			manager = "python-egg"
 		case strings.HasSuffix(lower, ".whl"):

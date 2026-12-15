@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = '72ed3465a2636d2d7043cec9d24f3b1c06d489a0'
+CORPUS_COMMIT = '41c6cdeb6f9e8f962e447da6685615e5797c98d9'
 METRICS = {'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -31,7 +31,7 @@ INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-f
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
              'r-installed-description', 'rpmdb', 'wordpress-plugin-header'}
-ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'python-egg', 'nuget-archive'}
+ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'python-egg', 'python-sdist', 'nuget-archive'}
 MAX_JSON = 32 * 1024**2
 
 
@@ -149,7 +149,7 @@ def load_corpus(root):
             for ref in target.get('files', []):
                 f = checked_file(home, ref)
                 need(f.is_relative_to(directory) and f not in declared, 'invalid fixture inventory')
-                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.egg', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'} or f.name == 'rpmdb.sqlite'
+                binary = f.suffix.lower() in {'.jar', '.war', '.whl', '.egg', '.nupkg', '.deb', '.rpm', '.tgz', '.gem'} or f.name == 'rpmdb.sqlite' or f.name.endswith(('.tar.gz', '.tar.bz2'))
                 binary_input |= binary
                 need(f.stat().st_size <= (65536 if binary else 8192), 'fixture file exceeds its text/binary size limit')
                 size += f.stat().st_size
