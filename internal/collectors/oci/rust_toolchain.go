@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"strings"
@@ -33,6 +34,42 @@ func isRustcDriverPath(name string) bool {
 	return strings.HasSuffix(name, ".so") && path.Base(path.Dir(name)) == "lib" && rustcDriver.MatchString(path.Base(name))
 }
 
+// Retain a bounded launcher or the ELF header of its named driver in the
+// overlay. Replay the bytes so other collectors can inspect the same entry.
+func captureRustcFile(input io.Reader, name string, size int64, executable bool, change *layerChange, total *int) (io.Reader, error) {
+	launcher := executable && isRustcLauncherPath(name)
+	if !launcher && !isRustcDriverPath(name) {
+		return input, nil
+	}
+	if _, duplicate := change.systemFiles[name]; duplicate {
+		return nil, fmt.Errorf("duplicate OCI compiler file: %s", name)
+	}
+	if len(change.systemFiles) >= maxImageSystemFiles {
+		change.systemLimited = true
+		return input, nil
+	}
+	n := min(size, 64)
+	if launcher {
+		if size > maxImageSystemFileBytes {
+			change.systemFiles[name] = imageSystemFile{status: "limited"}
+			return input, nil
+		}
+		n = size
+	}
+	if int64(*total)+n > maxImageSystemTotal {
+		change.systemFiles[name] = imageSystemFile{status: "limited"}
+		change.systemLimited = true
+		return input, nil
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(input, data); err != nil {
+		return nil, err
+	}
+	change.systemFiles[name] = imageSystemFile{data: data}
+	*total += len(data)
+	return io.MultiReader(bytes.NewReader(data), input), nil
+}
+
 func rustcDriverHeader(data []byte, architecture string) bool {
 	if len(data) < 64 || !isELFMagic(data[:4]) || data[4] != byte(elf.ELFCLASS64) || data[5] != byte(elf.ELFDATA2LSB) || data[6] != 1 || elf.Type(binary.LittleEndian.Uint16(data[16:18])) != elf.ET_DYN {
 		return false
@@ -49,6 +86,10 @@ func rustcMachine(machine elf.Machine, architecture string) bool {
 func collectRustcInstallation(doc *model.Document, files map[string]imageSystemFile, name, architecture string) {
 	launcherName := path.Join(strings.TrimSuffix(name, rustupManifestPath), "bin/rustc")
 	manifest, launcher := files[name], files[launcherName]
+	if launcher.status == "limited" {
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "rustc_launcher_scan_limited", Name: launcherName})
+		return
+	}
 	if len(launcher.data) == 0 {
 		return
 	}
@@ -102,7 +143,7 @@ func rustcLauncherDriver(data []byte, architecture, release string) string {
 		return ""
 	}
 	for _, s := range []*elf.Section{dynamic, strtab, comment} {
-		if s.Flags&elf.SHF_COMPRESSED != 0 || s.Size > uint64(len(data)) || s.Offset > uint64(len(data))-s.Size {
+		if strings.HasPrefix(s.Name, ".zdebug") || s.Flags&elf.SHF_COMPRESSED != 0 || s.Size > uint64(len(data)) || s.Offset > uint64(len(data))-s.Size {
 			return ""
 		}
 	}

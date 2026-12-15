@@ -47,6 +47,9 @@ func TestOCIRustcToolchainRequiresCorroboratedFinalFiles(t *testing.T) {
 	launcher := ociTestEntry{name: bpath, data: rustcLauncherFixture(release, driver), mode: 0755}
 	lib := runtimeELFFixture(nil)
 	binary.LittleEndian.PutUint16(lib[16:], uint16(elf.ET_DYN))
+	// An uncompressed table with a legacy section name is sufficient to
+	// exercise the rejection, without creating a compressed test payload.
+	alternateNames := bytes.Replace(launcher.data, []byte(".dynstr\x00"), []byte(".zdebug\x00"), 1)
 	library := ociTestEntry{name: root + "lib/" + driver, data: lib, mode: 0644}
 	for _, tc := range []struct {
 		name         string
@@ -54,8 +57,10 @@ func TestOCIRustcToolchainRequiresCorroboratedFinalFiles(t *testing.T) {
 		want         bool
 	}{
 		{"split_layers", []ociTestEntry{launcher, library}, []ociTestEntry{manifest}, true},
+		{"oversized_launcher", []ociTestEntry{manifest, library, {name: bpath, data: append(bytes.Clone(launcher.data), make([]byte, (1<<20)+1-len(launcher.data))...), mode: 0755}}, nil, false},
 		{"missing_linked_driver", []ociTestEntry{manifest, launcher}, nil, false},
 		{"driver_removed", []ociTestEntry{manifest, launcher, library}, []ociTestEntry{{name: root + "lib/.wh." + driver}}, false},
+		{"legacy_section_name", []ociTestEntry{manifest, library, {name: bpath, data: alternateNames, mode: 0755}}, nil, false},
 		{"invalid_driver", []ociTestEntry{manifest, launcher, {name: library.name, data: []byte("not a shared library")}}, nil, false},
 		{"manifest_only", []ociTestEntry{manifest}, nil, false},
 		{"launcher_only", []ociTestEntry{launcher}, nil, false},
@@ -78,6 +83,9 @@ func TestOCIRustcToolchainRequiresCorroboratedFinalFiles(t *testing.T) {
 			doc, out, code := ociTestScan(t, layout)
 			if code != 0 {
 				t.Fatal(out)
+			}
+			if tc.name == "oversized_launcher" && (!hasOCICoverageIssue(doc, "rustc_launcher_scan_limited") || doc.Coverage.GraphState != "partial") {
+				t.Fatalf("missing size-limit coverage: %+v", doc.Coverage)
 			}
 			found := 0
 			for _, c := range doc.Components {

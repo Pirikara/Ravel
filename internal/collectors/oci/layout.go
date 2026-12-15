@@ -2917,22 +2917,9 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		}
 		systemDeno := denoArch != "" && (name == "bin/deno" || name == "usr/bin/deno" || name == "usr/local/bin/deno")
 		if (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) && header.Size >= 4 && !seenDatabase[name] {
-			var payload io.Reader = reader
-			if isRustcDriverPath(name) && header.Size >= 64 {
-				var prefix [64]byte
-				if _, err := io.ReadFull(reader, prefix[:]); err != nil {
-					return layerChange{}, "", err
-				}
-				payload = io.MultiReader(bytes.NewReader(prefix[:]), reader)
-				if _, duplicate := change.systemFiles[name]; duplicate {
-					return layerChange{}, "", fmt.Errorf("duplicate OCI compiler driver: %s", name)
-				}
-				if len(change.systemFiles) < maxImageSystemFiles && systemBytes+len(prefix) <= maxImageSystemTotal {
-					change.systemFiles[name] = imageSystemFile{data: prefix[:]}
-					systemBytes += len(prefix)
-				} else {
-					change.systemLimited = true
-				}
+			payload, err := captureRustcFile(reader, name, header.Size, header.Mode&0111 != 0, &change, &systemBytes)
+			if err != nil {
+				return layerChange{}, "", err
 			}
 			var magic [4]byte
 			if _, err := io.ReadFull(payload, magic[:]); err != nil {
@@ -2996,17 +2983,6 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					data := append(magic[:], remaining...)
 					if !systemDeno {
 						goBytes += len(data)
-					}
-					if isRustcLauncherPath(name) && header.Mode&0111 != 0 && len(data) <= maxImageSystemFileBytes {
-						if _, exists := change.systemFiles[name]; exists {
-							return layerChange{}, "", fmt.Errorf("duplicate OCI compiler launcher: %s", name)
-						}
-						if len(change.systemFiles) < maxImageSystemFiles && systemBytes+len(data) <= maxImageSystemTotal {
-							change.systemFiles[name] = imageSystemFile{data: data}
-							systemBytes += len(data)
-						} else {
-							change.systemLimited = true
-						}
 					}
 					input := "oci:" + item.Digest + "!/" + name
 					if denoArch != "" {
