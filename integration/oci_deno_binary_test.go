@@ -65,6 +65,7 @@ func TestOCIDenoBinaryFinalLayerAndPath(t *testing.T) {
 		{name: "script_replacement", binaryPath: "bin/deno", upper: []ociTestEntry{{name: "bin/deno", data: []byte("#!/bin/sh\nexit 0\n"), mode: 0o755}}},
 		{name: "symlink_replacement", binaryPath: "bin/deno", upper: []ociTestEntry{{name: "bin/deno", typeflag: tar.TypeSymlink, linkname: "/bin/false"}}},
 		{name: "usrmerged", binaryPath: "usr/bin/deno", want: true},
+		{name: "custom_install_prefix", binaryPath: "home/app/.deno/bin/deno", want: true},
 		{name: "local", binaryPath: "usr/local/bin/deno", want: true},
 		{name: "usrmerged_whiteout", binaryPath: "usr/bin/deno", upper: []ociTestEntry{{name: "usr/bin/.wh.deno"}}},
 		{name: "unrelated_path", binaryPath: "share/samples/deno"},

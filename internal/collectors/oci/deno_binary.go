@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -18,9 +18,10 @@ const maxDenoBinaryBytes = maxGoBinaryDiskBytes
 
 const denoVersionExpression = `[1-9][0-9]{0,2}\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})`
 
-var denoInstallPaths = []string{"bin/deno", "usr/bin/deno", "usr/local/bin/deno"}
-
-func isDenoInstallPath(name string) bool { return slices.Contains(denoInstallPaths, name) }
+// The official installer writes to $DENO_INSTALL/bin/deno, including ~/.deno/bin/deno.
+func isDenoInstallPath(name string) bool {
+	return name == "bin/deno" || strings.HasSuffix(name, "/bin/deno")
+}
 
 var (
 	denoAgentPattern = regexp.MustCompile(`Deno/(` + denoVersionExpression + `)`)

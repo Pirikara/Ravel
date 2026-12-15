@@ -295,7 +295,7 @@ func Finalize(doc *model.Document) {
 			doc.Coverage.OriginState = "partial"
 		case "bun_runtime_graph_unavailable", "deno_runtime_graph_unavailable", "rustc_graph_unavailable":
 			doc.Coverage.GraphState = "partial"
-		case "bun_runtime_invalid", "bun_runtime_oversized", "deno_runtime_invalid", "deno_runtime_oversized", "rustc_installation_unverified":
+		case "bun_runtime_invalid", "bun_runtime_oversized", "deno_runtime_invalid", "deno_runtime_oversized", "deno_runtime_scan_limited", "rustc_installation_unverified":
 			doc.Coverage.GraphState = "partial"
 			doc.Coverage.OriginState = "partial"
 		case "bun_runtime_origin_unavailable", "deno_runtime_origin_unavailable", "rustc_origin_unavailable":

@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -829,6 +830,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			bunBinary = change.bunBinary
 		}
 		maps.Copy(denoBinaries, change.denoBinaries)
+		if len(denoBinaries) > maxGoBinaryImageFiles {
+			return model.Document{}, errors.New("OCI image has too many Deno executable candidates")
+		}
 		if change.httpdBinary != nil {
 			httpdBinary = change.httpdBinary
 		}
@@ -1569,11 +1573,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			doc.Coverage.Issues = append(doc.Coverage.Issues, installed.Coverage.Issues...)
 		}
 	}
-	for _, denoBinaryPath := range denoInstallPaths {
-		denoBinary, ok := denoBinaries[denoBinaryPath]
-		if !ok {
-			continue
-		}
+	for _, denoBinaryPath := range slices.Sorted(maps.Keys(denoBinaries)) {
+		denoBinary := denoBinaries[denoBinaryPath]
 		if denoBinary.status != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "deno_runtime_" + denoBinary.status, Name: denoBinaryPath})
 		} else {
@@ -2897,6 +2898,9 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		}
 		var denoArch string
 		if isDenoInstallPath(name) {
+			if len(change.denoBinaries) >= maxGoBinaryFiles {
+				return layerChange{}, "", errors.New("OCI layer has too many Deno executable candidates")
+			}
 			change.whiteouts = append(change.whiteouts, name)
 			if _, exists := change.denoBinaries[name]; exists {
 				return layerChange{}, "", errors.New("duplicate OCI Deno executable entry")
@@ -2911,6 +2915,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 				change.denoBinaries[name] = denoBinaryState{status: status}
 			}
 		}
+		systemDeno := denoArch != "" && (name == "bin/deno" || name == "usr/bin/deno" || name == "usr/local/bin/deno")
 		if (header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) && header.Size >= 4 && !seenDatabase[name] {
 			var payload io.Reader = reader
 			if isRustcDriverPath(name) && header.Size >= 64 {
@@ -2934,7 +2939,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 				return layerChange{}, "", err
 			}
 			if isELFMagic(magic[:]) {
-				if denoArch == "" {
+				if !systemDeno {
 					goFiles++
 				}
 				switch {
@@ -2947,9 +2952,12 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					if hasMagic {
 						change.goBinaries[name] = goBinaryState{status: "oversized"}
 					}
-				case denoArch == "" && (goFiles > maxGoBinaryFiles || int64(goBytes)+header.Size > maxGoBinaryLayerBytes):
+				case !systemDeno && (goFiles > maxGoBinaryFiles || int64(goBytes)+header.Size > maxGoBinaryLayerBytes):
 					change.goLimited = true
 					change.rustLimited = true
+					if denoArch != "" {
+						change.denoBinaries[name] = denoBinaryState{status: "scan_limited"}
+					}
 				case header.Size > maxGoBinaryBytes:
 					input := "oci:" + item.Digest + "!/" + name
 					inspected, err := inspectLargeELFBinaries(magic[:], payload, header.Size, input, project, name, denoArch)
@@ -2958,7 +2966,8 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					}
 					if denoArch != "" {
 						change.denoBinaries[name] = inspected.deno
-					} else {
+					}
+					if !systemDeno {
 						goBytes += int(header.Size)
 					}
 					if inspected.goError != nil {
@@ -2985,7 +2994,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						return layerChange{}, "", errors.New("invalid OCI executable entry")
 					}
 					data := append(magic[:], remaining...)
-					if denoArch == "" {
+					if !systemDeno {
 						goBytes += len(data)
 					}
 					if isRustcLauncherPath(name) && header.Mode&0111 != 0 && len(data) <= maxImageSystemFileBytes {
