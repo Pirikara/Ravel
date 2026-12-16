@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -197,6 +198,10 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	seen := map[string]bool{}
 	addEdges := func(from, location, pointer string, deps map[string]string, kind string) {
+		declaredAt := entries[location].workspacePath
+		if from == "root" {
+			declaredAt = "."
+		}
 		for name, required := range deps {
 			to, ok := resolveBun(entries, location, name)
 			if !ok {
@@ -205,7 +210,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				continue
 			}
-			matches, verified := lock.matches(name, required, kind, to)
+			matches, verified := lock.matches(name, required, kind, declaredAt, to)
 			if !matches {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 				continue
@@ -351,8 +356,13 @@ func parentBunKey(entries map[string]item, location string) string {
 	return ""
 }
 
-func (lock *lockfile) matches(name, required, kind string, to item) (bool, bool) {
+func (lock *lockfile) matches(name, required, kind, declaredAt string, to item) (bool, bool) {
 	required = lock.expandCatalog(name, required)
+	if spec, local := strings.CutPrefix(required, "workspace:"); local && to.workspacePath != "" && strings.Contains(spec, "/") {
+		// Bun 1.3.14 still links the named workspace when the declared
+		// path disagrees. Keep that edge but flag the unverified path.
+		return true, declaredAt != "" && !path.IsAbs(spec) && path.Join(declaredAt, spec) == to.workspacePath
+	}
 	matches, verified := matchesBunRequirement(required, to)
 	// A flat override can deliberately select a version outside a transitive
 	// range. Do not reinterpret peer constraints, local links or aliases.

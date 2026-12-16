@@ -73,6 +73,46 @@ func TestWorkspaceRootsAndCatalogs(t *testing.T) {
 	}
 }
 
+func TestWorkspacePathEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		root, member string
+		warnings     int
+	}{
+		{"packages/real", "../real", 0},
+		{"./packages/real", "packages/real", 1},
+		{"packages/other", "../absent", 2},
+		{"/packages/real", "../real", 1},
+	} {
+		t.Run(tc.root+"-"+tc.member, func(t *testing.T) {
+			doc := collectLock(t, `{"lockfileVersion":1,"workspaces":{
+ "":{"dependencies":{"real":"workspace:`+tc.root+`"}},
+ "packages/other":{"name":"other","dependencies":{"real":"workspace:`+tc.member+`"}},
+ "packages/real":{"name":"real","version":"1.2.0"}},
+ "packages":{"other":["other@workspace:packages/other"],"real":["real@workspace:packages/real"]}}`)
+			ids := map[string]string{}
+			for _, c := range doc.Components {
+				ids[c.Name] = c.ID
+			}
+			got := map[string]string{}
+			for _, edge := range doc.Edges {
+				got[edge.From] = edge.To
+			}
+			if len(got) != 2 || got["root"] != ids["real"] || got[ids["other"]] != ids["real"] {
+				t.Fatalf("unexpected workspace links: %+v", doc.Edges)
+			}
+			warnings := 0
+			for _, issue := range doc.Coverage.Issues {
+				if issue.Code == "dependency_constraint_unverified" && issue.Name == "real" {
+					warnings++
+				}
+			}
+			if warnings != tc.warnings {
+				t.Fatalf("want %d unverified references, got %+v", tc.warnings, doc.Coverage)
+			}
+		})
+	}
+}
+
 func TestWorkspaceCannotBindRegistryOrMismatchedMember(t *testing.T) {
 	doc := collectLock(t, `{"lockfileVersion":1,"workspaces":{"":{"dependencies":{"a":"workspace:*","b":"workspace:*"}},"libs/b":{"name":"other"}},
  "packages":{"a":["a@1.0.0"],"b":["b@workspace:libs/b"]}}`)
