@@ -84,6 +84,23 @@ func TestJavaDBCLI(t *testing.T) {
 			t.Fatal(missed)
 		}
 	}
+	for _, tc := range []struct {
+		name     string
+		conflict bool
+	}{
+		{"sample-1.2.4.jar", true},
+		{"sample-1.2.3-classes.jar", false},
+		{"sample.jar", false},
+	} {
+		copy := filepath.Join(t.TempDir(), tc.name)
+		if err := os.WriteFile(copy, jar, 0600); err != nil {
+			t.Fatal(err)
+		}
+		result, _, code := ociTestScan(t, copy, "--java-db", db)
+		if code != 0 || hasArchiveIssue(result, "java_db_version_conflict") != tc.conflict || (result.Components[0].Version == "") != tc.conflict {
+			t.Fatal(tc, result)
+		}
+	}
 	other := filepath.Join(t.TempDir(), "sample.war")
 	if err := os.WriteFile(other, jar, 0600); err != nil {
 		t.Fatal(err)

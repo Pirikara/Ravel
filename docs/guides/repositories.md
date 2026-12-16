@@ -58,6 +58,9 @@ type and SHA-1. A single matching record supplies a candidate group, artifact
 and version. The same bytes can be published under different coordinates, so
 a match never replaces an existing identity or establishes the distribution
 source. Missing and ambiguous results leave the archive unidentified.
+If the filename names the same artifact with a different dotted release
+version, Ravel reports the candidate in `java_db_version_conflict` and
+leaves the version unresolved. Renamed archives can still match by digest.
 
 Look for `java-db-sha1` in the component's Ravel JSON evidence, the CycloneDX
 `ravel:identityMethod` property or the SPDX package comment. Missing or

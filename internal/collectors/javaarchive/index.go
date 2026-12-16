@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -97,6 +98,16 @@ func (idx *Index) find(key []byte, kind string) (*coordinate, bool, error) {
 	return match, false, nil
 }
 
+// Only use a filename to flag a disagreement for the same artifact.
+// Renamed files and classifier suffixes cannot supply a version.
+var releaseName = regexp.MustCompile(`^[0-9]+(\.[0-9]+)+([.-][[:alnum:]_.+-]+)?$`)
+
+func contradictsVersion(name string, c coordinate) bool {
+	base := filepath.Base(name)
+	version, ok := strings.CutPrefix(strings.TrimSuffix(base, filepath.Ext(base)), c.artifact+"-")
+	return ok && version != c.version && !strings.HasPrefix(version, c.version+"-") && releaseName.MatchString(version)
+}
+
 // A digest can be published under multiple Maven coordinates. Only fill
 // missing identities. Never infer a registry or replace archive evidence.
 func (idx *Index) fallback(doc *model.Document, key []byte, name string) *coordinate {
@@ -112,6 +123,9 @@ func (idx *Index) fallback(doc *model.Document, key []byte, name string) *coordi
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_lookup_failed", Name: name})
 	} else if ambiguous {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_ambiguous", Name: name})
+	} else if c != nil && contradictsVersion(name, *c) {
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_version_conflict", Name: name, Scope: c.group + ":" + c.artifact + "@" + c.version})
+		return nil
 	}
 	return c
 }
