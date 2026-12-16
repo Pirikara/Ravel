@@ -8,6 +8,7 @@ import zipfile
 import benchmark_corpus as corpus
 import benchmark_effectiveness as analysis
 import benchmark_faults as faults
+import check_graph_seeds
 
 
 class EffectivenessTests(unittest.TestCase):
@@ -124,7 +125,9 @@ class EffectivenessTests(unittest.TestCase):
 class SourceFaultTests(unittest.TestCase):
     def test_current_collector_seeds_still_apply(self):
         repo = Path(__file__).resolve().parents[1]
-        for name, seed in faults.FAULTS.items():
+        seeds = dict(faults.FAULTS)
+        seeds.update((name, seed) for name, seed, *_ in check_graph_seeds.model_edits())
+        for name, seed in seeds.items():
             with self.subTest(seed=name):
                 original = (repo/seed['file']).read_text()
                 self.assertNotEqual(faults.apply_fault(original, seed), original)

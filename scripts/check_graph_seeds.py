@@ -9,32 +9,67 @@ import tempfile
 
 from benchmark_faults import apply_fault, graph_faults
 
+MODELS = './scripts/graphmodel'
+GRADLE = './internal/collectors/gradle'
+
+
+def model_edits():
+    for name, seed in graph_faults():
+        test = 'TestDependencyClosure/'+Path(seed['file']).stem
+        reason = 'edges from' if seed['mode'] == 'lost-edges' else 'unreachable packages'
+        yield name, seed, MODELS, test, reason
+
+    # These edits test the generated suite only. They do not contribute to the
+    # separately measured detection rate on the pinned shared corpus.
+    for test, source, before in [
+        ('TestNodeLocks/pnpm', 'pnpm/pnpm', '"depends_on", join(occ.condition, to.condition)'),
+        ('TestNodeLocks/yarn-classic', 'yarn/classic', 'enqueue(ref, "depends_on", ""'),
+        ('TestNodeLocks/yarn-berry', 'yarn/berry', '"depends_on"'),
+        ('TestNodeLocks/deno', 'deno/deno', 'From: from, To: to, Kind: "depends_on"'),
+        ('TestPackageLocks/uv', 'python/python', '"depends_on"'),
+        ('TestPackageLocks/poetry', 'python/poetry', '"depends_on"'),
+        ('TestPackageLocks/cargo', 'cargo/cargo', '"depends_on"'),
+        ('TestPackageLocks/nuget', 'nuget/nuget', '"depends_on"'),
+        ('TestPackageLocks/composer', 'composer/composer', '"depends_on"'),
+        ('TestPackageLocks/bundler', 'bundler/bundler', '"depends_on"'),
+        ('TestInstalledGraphs/dpkg', 'dpkg/dpkg', '"depends_on"'),
+        ('TestInstalledGraphs/apk', 'apk/apk', '"depends_on"'),
+        ('TestInstalledGraphs/rpm', 'rpm/rpm', '"depends_on"'),
+        ('TestMavenTree/maven', 'maven/tree', '"depends_on"'),
+        ('TestResolvedGraphModel', 'gradle/resolved', '"depends_on"'),
+    ]:
+        package = GRADLE if source == 'gradle/resolved' else MODELS
+        seed = {'file': 'internal/collectors/'+source+'.go',
+                'before': before, 'after': before.replace('"depends_on"', '"direct"')}
+        yield source+'-edge-kind', seed, package, test, 'edge kind'
+
+    omitted = {'file': 'internal/collectors/gomod/resolved.go',
+               'before': 'doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"})',
+               'after': ''}
+    yield 'go-silent-incomplete', omitted, MODELS, 'TestGoSelection', 'missing graph limitation'
+
 
 def run():
     root = Path(__file__).resolve().parents[1]
     # Go resolves overlay keys relative to PWD, including its spelling on macOS.
     env = dict(os.environ, PWD=str(root), RAVEL_GRAPH_EXHAUSTIVE='0')
     command = ['go', 'test', '-count=1', '-p', '2']
-    package = './scripts/graphmodel'
-    subprocess.run([*command, package], cwd=root, env=env, check=True, timeout=180)
+    subprocess.run([*command, MODELS, GRADLE], cwd=root, env=env, check=True, timeout=180)
     with tempfile.TemporaryDirectory(prefix='ravel-graph-') as tmp:
         overlay = Path(tmp)/'overlay.json'
-        for name, seed in graph_faults():
+        for name, seed, package, test, reason in model_edits():
             original = root/seed['file']
             replacement = Path(tmp)/original.name
             replacement.write_text(apply_fault(original.read_text(), seed))
             overlay.write_text(json.dumps({'Replace': {str(original): str(replacement)}}))
-            manager = original.stem
-            test = 'TestDependencyClosure/'+manager
-            result = subprocess.run([*command, '-json', '-overlay', str(overlay), '-run',
-                                     '^TestDependencyClosure$/^'+manager+'$', package],
+            pattern = '/'.join('^'+re.escape(part)+'$' for part in test.split('/'))
+            result = subprocess.run([*command, '-json', '-overlay', str(overlay), '-run', pattern, package],
                                     cwd=root, env=env, text=True, capture_output=True, timeout=180)
             events = [json.loads(line) for line in result.stdout.splitlines()]
             failed = {e.get('Test') for e in events if e['Action'] == 'fail'}
-            reason = 'edges from' if seed['mode'] == 'lost-edges' else 'unreachable packages'
             witnesses = [e['Output'].strip() for e in events if e.get('Test') == test and
                          re.search(r'mask=0x[0-9a-f]+: '+reason, e.get('Output', ''))]
-            if result.returncode != 1 or failed != {None, 'TestDependencyClosure', test} or len(witnesses) != 1:
+            if result.returncode != 1 or failed != {None, test.split('/')[0], test} or len(witnesses) != 1:
                 raise RuntimeError(f'{name}: expected one graph counterexample; got\n{result.stdout}{result.stderr}')
             print(name, witnesses[0], flush=True)
 

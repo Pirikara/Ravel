@@ -80,14 +80,51 @@ set of seed IDs, breaking ties by case ID. Undetected seeds stay visible. This
 minimum only preserves observed detections. The broader smoke suite also preserves
 factor pairs and keeps contract and diagnostic detections separate.
 
-An independent Go test writes npm v3 and Bun v1 locks for every directed graph
-on a root and three distinct, fixed-version packages. Only ordinary dependencies
-are modeled, with no self-edges or edges into the root. It checks package identity,
-edge endpoints, direction and kind, and the exact unreachable names. The oracle
-intersects all root-containing sets closed under the **input** edges. The manual
-workflow also checks four packages (65,536 graphs per manager) and replays all
-six graph edits against the smaller suite with Go overlays. These synthetic
-checks are separate from the shared corpus totals.
+## Generated graph checks
+
+The regular Go tests exercise 4,557 generated inputs across 18 collector modes.
+The manual workflow expands this to 541,712 inputs. Both enumerate assignments
+within explicit bounds. The same topology can appear in multiple formats. These
+counts are separate from the shared corpus and are not statistical samples.
+
+Each input has a root and three distinct, fixed-version packages (four in the
+expanded run, except for Go). Edges are directed, with no self-edges or edges
+into the root. Counts below are **per format**.
+
+| Input | Graphs admitted | Regular | Expanded |
+| --- | --- | ---: | ---: |
+| npm v3, Bun v1 | All graphs, including disconnected components | 512 | 65,536 |
+| pnpm v9, Yarn Classic, Yarn Berry, uv, Poetry, Composer, Gradle resolution result | All packages reachable from the root | 304 | 46,592 |
+| Deno v5 with npm imports | Nonempty explicit imports, including stale lock entries | 448 | 61,440 |
+| Cargo v4, NuGet v2, Bundler | Reachable acyclic graphs | 79 | 3,377 |
+| Maven dependency tree | Rooted trees | 16 | 125 |
+| dpkg status, APK installed, RPM SQLite | All packages installed, arbitrary package edges | 64 | 4,096 |
+| Go module selection | All graphs on three local modules | 512 | 512 |
+
+The tests check exact package identities, edge endpoints, direction and kind.
+The reachability oracle intersects all root-containing sets closed under the
+**input** edges. Each format has a specific interpretation.
+
+- npm and Bun report unreachable names. Deno selects the packages reachable
+  from literal imports and reports a graph-wide limitation. Cargo preserves
+  uncertainty about features and targets on transitive edges.
+- Maven and Gradle consume synthetic resolver output. The tests exercise the
+  conversion to an inventory without invoking those build systems.
+- Go runs the local toolchain offline with local replacements and Go 1.16
+  module semantics to avoid graph pruning. The oracle predicts selected modules.
+  Only root declarations supply direct edges. The document must disclose that
+  transitive edges are unavailable. The model stays at three modules to bound
+  the number of Go processes.
+- Installed databases distinguish installation edges from dependency edges.
+  The generators use unambiguous package names and ordinary requirements.
+  Virtual providers, version conflicts and alternative requirements are outside
+  this model.
+
+The manual workflow checks 22 isolated source edits with Go overlays against
+the smaller suite. Six exercise lost edges and diagnostics in npm and Bun,
+15 misclassify a package dependency as direct, and one removes the Go graph
+limitation. Each edit must trigger its expected assertion after a passing baseline.
+These checks do not change the ten source edits scored against fixed cases.
 
 `Closure.lean` proves that the intersection equals path reachability and is the
 least fixed point of adding the root to the successors of a set. The proof covers
@@ -95,8 +132,8 @@ arbitrary graphs. The executable checks cover only the stated finite model.
 Neither verifies the Go source by proof or models installation.
 
 ```sh
-mise exec -- go test -count=1 ./scripts/graphmodel
-RAVEL_GRAPH_EXHAUSTIVE=1 mise exec -- go test -count=1 ./scripts/graphmodel
+mise exec -- go test -count=1 ./scripts/graphmodel ./internal/collectors/gradle
+RAVEL_GRAPH_EXHAUSTIVE=1 mise exec -- go test -count=1 ./scripts/graphmodel ./internal/collectors/gradle
 mise exec -- python3 scripts/check_graph_seeds.py
 # Optional proof check with Lean 4.25.0, no extra libraries
 lean scripts/graphmodel/Closure.lean

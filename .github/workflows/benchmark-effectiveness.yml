@@ -87,12 +87,12 @@ jobs:
           PY
       - name: Test the analysis and source fault controls
         run: python3 -m unittest discover -s scripts -p 'test_*benchmark*.py'
-      - name: Check every four-package topology for npm and Bun
+      - name: Check bounded package graphs and replay isolated collector edits
         if: inputs.source_faults
         env:
           RAVEL_GRAPH_EXHAUSTIVE: '1'
         run: |
-          go test -p 2 -count=1 -v ./scripts/graphmodel
+          go test -p 2 -count=1 -v ./scripts/graphmodel ./internal/collectors/gradle
           python3 scripts/check_graph_seeds.py
       - name: Replay bounded source faults offline
         if: inputs.source_faults
