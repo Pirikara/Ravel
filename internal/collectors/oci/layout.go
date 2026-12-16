@@ -168,24 +168,9 @@ func Collect(layout, project, requestedPlatform string) (model.Document, error) 
 	return CollectWithCache(layout, project, requestedPlatform, nil)
 }
 
-// Analyzer carries scan-specific inputs into image layers. The optional Java
-// index is external to image digests, so indexed scans bypass the image cache.
-type Analyzer struct{ Java *javaarchive.Index }
-
-func (an Analyzer) cache(cache *AnalysisCache) *AnalysisCache {
-	if an.Java != nil {
-		return nil
-	}
-	return cache
-}
-
 // CollectWithCache retains local blob verification on a cache hit, while
 // avoiding layer decompression and package analysis for unchanged content.
 func CollectWithCache(layout, project, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
-	return Analyzer{}.CollectWithCache(layout, project, requestedPlatform, cache)
-}
-
-func (an Analyzer) CollectWithCache(layout, project, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
 	if requestedPlatform != "" && !platformName.MatchString(requestedPlatform) {
 		return model.Document{}, errors.New("invalid OCI platform; use os/architecture[/variant]")
 	}
@@ -266,7 +251,7 @@ func (an Analyzer) CollectWithCache(layout, project, requestedPlatform string, c
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write(indexData)
 	_, _ = h.Write([]byte(choice.configDigest))
-	entry := an.cache(cache).entry("layout", hex.EncodeToString(h.Sum(nil)), project, requestedPlatform, layout)
+	entry := cache.entry("layout", hex.EncodeToString(h.Sum(nil)), project, requestedPlatform, layout)
 	if doc, ok := entry.load(); ok {
 		if err := verifyCachedLayers(layout, choice.layers); err != nil {
 			return model.Document{}, err
@@ -274,14 +259,14 @@ func (an Analyzer) CollectWithCache(layout, project, requestedPlatform string, c
 		entry.hit()
 		return doc, nil
 	}
-	doc, err := an.collectImageChoice(layout, project, sources, choice)
+	doc, err := collectImageChoice(layout, project, sources, choice)
 	if err == nil {
 		entry.store(doc)
 	}
 	return doc, err
 }
 
-func (an Analyzer) collectImageChoice(layout, project string, sources []string, choice imageChoice) (model.Document, error) {
+func collectImageChoice(layout, project string, sources []string, choice imageChoice) (model.Document, error) {
 	var err error
 	var rLibraryRoots []rLibraryRoot
 	var rLibraryIssues []model.Issue
@@ -1482,7 +1467,7 @@ func (an Analyzer) collectImageChoice(layout, project string, sources []string, 
 			continue
 		}
 		evidencePath := "oci:" + state.layer + "!/" + name
-		installed, err := an.Java.CollectBytes(state.data, evidencePath, project)
+		installed, err := javaarchive.CollectBytes(state.data, evidencePath, project)
 		if err != nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_installed_archive_invalid", Name: name})
 			continue

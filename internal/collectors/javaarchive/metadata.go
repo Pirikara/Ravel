@@ -21,27 +21,19 @@ var (
 
 // Apply the same precedence to standalone, image and embedded archives.
 // A partial identity can supply a name and version without a Maven PURL.
-func (idx *Index) populate(doc *model.Document, component *model.Component, archive *zip.Reader, name, prefix string, key []byte, descriptor *coordinate, ambiguous bool, budget *metadataBudget) {
-	var candidate *coordinate
-	var source, method string
-	if descriptor == nil && !ambiguous {
-		candidate, source, method = localIdentity(archive, name, budget)
-		if method == model.JavaPOMMatch {
-			descriptor = candidate
-		}
-	}
-	coord, decision := idx.resolve(doc, key, name, descriptor)
-	if decision == indexMatched {
-		matchEvidence(component, key)
-	} else if candidate != nil && (method == model.JavaPOMMatch || decision != indexConflict) {
-		proof := component.Evidence[0]
-		proof.Pointer = "/" + prefix + source
-		proof.Method = method
-		component.Evidence = append(component.Evidence, proof)
-		if candidate.group != "" {
-			coord = candidate
-		} else {
-			component.Name, component.Version = candidate.artifact, candidate.version
+func populate(doc *model.Document, component *model.Component, archive *zip.Reader, name, prefix string, coord *coordinate, ambiguous bool, budget *metadataBudget) {
+	if coord == nil && !ambiguous {
+		candidate, source, method := localIdentity(archive, name, budget)
+		if candidate != nil {
+			proof := component.Evidence[0]
+			proof.Pointer = "/" + prefix + source
+			proof.Method = method
+			component.Evidence = append(component.Evidence, proof)
+			if candidate.group != "" {
+				coord = candidate
+			} else {
+				component.Name, component.Version = candidate.artifact, candidate.version
+			}
 		}
 	}
 	if component.Kind == "file" && (coord != nil || component.Version != "") {

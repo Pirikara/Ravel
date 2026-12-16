@@ -59,10 +59,6 @@ var staticManagers = []string{
 // runScanAll scans static manager inputs at the directory root, and nested
 // subprojects when requested. It does not execute package managers.
 func runScanAll(path, format, output, report string, strict, recursive, includeTestVendor, includeBinaries, includeArchives, progress bool, options ...documentOptions) int {
-	var javaIndex *javaarchive.Index
-	if len(options) > 0 {
-		javaIndex = options[0].javaIndex
-	}
 	info, err := os.Stat(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
@@ -208,7 +204,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				} else if manager == "nuget" && nuget.IsProject(lock) {
 					doc, err = nuget.CollectProject(lock, filepath.Base(directory), path)
 				} else {
-					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)), javaIndex)
+					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
 				}
 				if err != nil {
 					if recursive && inTestVendorTree(path, lock, includeTestVendor) {
@@ -320,9 +316,9 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			case "rpm-archive":
 				doc, collectErr = rpm.CollectArchive(archive.path, project)
 			case "java-archive":
-				doc, collectErr = javaIndex.Collect(archive.path, project)
+				doc, collectErr = javaarchive.Collect(archive.path, project)
 			case "ruby-gem":
-				doc, collectErr = bundler.CollectArchiveWithIndex(archive.path, project, javaIndex)
+				doc, collectErr = bundler.CollectArchive(archive.path, project)
 			case "python-sdist":
 				doc, collectErr = python.CollectSdist(archive.path, project)
 				if errors.Is(collectErr, python.ErrNotSdist) {
@@ -335,7 +331,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			case "npm-archive":
 				doc, collectErr = npm.CollectArchive(archive.path, project)
 			case "nuget-archive":
-				doc, collectErr = nuget.CollectArchiveWithIndex(archive.path, project, javaIndex)
+				doc, collectErr = nuget.CollectArchive(archive.path, project)
 			}
 			if collectErr != nil {
 				fmt.Fprintf(os.Stderr, "ravel: skipped archive %s: %v\n", archive.path, collectErr)
@@ -796,7 +792,7 @@ func recursiveCandidate(name string) bool {
 	return isPylockName(name) || isJuliaManifestName(name) || isCondaLockName(name) || strings.HasSuffix(name, ".gemspec") || strings.HasSuffix(name, ".sbt.lock") || strings.HasSuffix(name, ".project.freeze") || strings.HasSuffix(name, ".yaml.lock") || isRequirementsName(name)
 }
 
-func collectStatic(manager, lock, project string, javaIndex *javaarchive.Index) (model.Document, error) {
+func collectStatic(manager, lock, project string) (model.Document, error) {
 	switch manager {
 	case "wordpress":
 		return wordpress.Collect(lock, project)
@@ -828,7 +824,7 @@ func collectStatic(manager, lock, project string, javaIndex *javaarchive.Index) 
 		}
 		return nuget.Collect(lock, project)
 	case "nuget-archive":
-		return nuget.CollectArchiveWithIndex(lock, project, javaIndex)
+		return nuget.CollectArchive(lock, project)
 	case "uv":
 		return python.CollectUV(lock, project)
 	case "pylock":
@@ -896,7 +892,7 @@ func collectStatic(manager, lock, project string, javaIndex *javaarchive.Index) 
 	case "rpm":
 		return rpm.Collect(lock, project)
 	case "oci":
-		return (oci.Analyzer{Java: javaIndex}).CollectWithCache(filepath.Dir(lock), project, "", nil)
+		return oci.Collect(filepath.Dir(lock), project, "")
 	}
 	return model.Document{}, fmt.Errorf("unsupported manager %s", manager)
 }

@@ -251,7 +251,7 @@ func archiveAnnotations(c model.Component) []property {
 func javaIdentityMethod(c model.Component) string {
 	for _, ev := range c.Evidence {
 		switch ev.Method {
-		case model.JavaDBMatch, model.JavaPOMMatch, model.JavaManifestMatch:
+		case model.JavaPOMMatch, model.JavaManifestMatch:
 			return ev.Method
 		}
 	}

@@ -28,7 +28,7 @@ var dockerConfigHash = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
 // temporary content-addressed OCI layout, then uses the same verified layer
 // scanner as native OCI archives. Only referenced config and layer entries
 // are copied; other archive contents are never extracted.
-func (an Analyzer) collectLegacyDockerArchive(archive, project, platform string) (model.Document, error) {
+func collectLegacyDockerArchive(archive, project, platform string) (model.Document, error) {
 	manifest, err := readDockerSaveManifest(archive)
 	if err != nil {
 		return model.Document{}, err
@@ -179,7 +179,7 @@ func (an Analyzer) collectLegacyDockerArchive(archive, project, platform string)
 	if err := os.WriteFile(filepath.Join(temp, "index.json"), indexData, 0o600); err != nil {
 		return model.Document{}, err
 	}
-	doc, err := an.CollectWithCache(temp, project, platform, nil)
+	doc, err := Collect(temp, project, platform)
 	if err != nil {
 		return model.Document{}, err
 	}

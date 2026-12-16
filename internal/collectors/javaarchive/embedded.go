@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -92,7 +91,7 @@ func (b *metadataBudget) reserve(archive *zip.Reader) bool {
 }
 
 // Append records containment beneath the outer package before document sorting.
-func (a *Embedded) Append(doc *model.Document, idx *Index) {
+func (a *Embedded) Append(doc *model.Document) {
 	if len(doc.Components) == 0 || len(doc.Components[0].Evidence) == 0 {
 		return
 	}
@@ -143,14 +142,7 @@ func (a *Embedded) Append(doc *model.Document, idx *Index) {
 			proof.Pointer = "/" + member + "/requirements"
 			c.Evidence = append(c.Evidence, proof)
 		}
-		resolver := idx
-		var key [sha1.Size]byte
-		if declared != nil || multiple || err != nil {
-			resolver = nil
-		} else if idx != nil {
-			key = sha1.Sum(raw)
-		}
-		resolver.populate(doc, &c, archive, name, name+"!/", key[:], coord, ambiguous || multiple || err != nil, &manifestBudget)
+		populate(doc, &c, archive, name, name+"!/", coord, ambiguous || multiple || err != nil, &manifestBudget)
 		common.Bundle(doc, parent.ID, c)
 	}
 	if a.files.Partial {
