@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -91,7 +92,7 @@ func (b *metadataBudget) reserve(archive *zip.Reader) bool {
 }
 
 // Append records containment beneath the outer package before document sorting.
-func (a *Embedded) Append(doc *model.Document) {
+func (a *Embedded) Append(doc *model.Document, idx *Index) {
 	if len(doc.Components) == 0 || len(doc.Components[0].Evidence) == 0 {
 		return
 	}
@@ -140,6 +141,13 @@ func (a *Embedded) Append(doc *model.Document) {
 			proof := outer
 			proof.Pointer = "/" + member + "/requirements"
 			c.Evidence = append(c.Evidence, proof)
+		}
+		if coord == nil && !multiple && idx != nil && err == nil {
+			key := sha1.Sum(raw)
+			coord = idx.fallback(doc, key[:], name)
+			if coord != nil {
+				matchEvidence(&c, key[:])
+			}
 		}
 		if coord != nil {
 			c.Kind, c.Name, c.Version = "package", coord.group+":"+coord.artifact, coord.version

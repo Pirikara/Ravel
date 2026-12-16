@@ -54,6 +54,10 @@ type nuspec struct {
 // CollectArchive observes an actual NuGet package archive. The nuspec records
 // declared metadata, while the SHA-256 covers the exact supplied bytes.
 func CollectArchive(file, project string) (model.Document, error) {
+	return CollectArchiveWithIndex(file, project, nil)
+}
+
+func CollectArchiveWithIndex(file, project string, idx *javaarchive.Index) (model.Document, error) {
 	info, err := os.Stat(file)
 	if err != nil {
 		return model.Document{}, err
@@ -77,10 +81,10 @@ func CollectArchive(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("invalid NuGet archive: %w", err)
 	}
 	defer archive.Close()
-	return inspectNuGet(&archive.Reader, file, project, digest, true)
+	return inspectNuGet(&archive.Reader, file, project, digest, true, idx)
 }
 
-func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool) (model.Document, error) {
+func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool, idx *javaarchive.Index) (model.Document, error) {
 	if len(archive.File) > 10000 {
 		return model.Document{}, fmt.Errorf("NuGet archive contains too many entries")
 	}
@@ -177,13 +181,13 @@ func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool)
 				files.ReadZIP(f, common.MaxNestedPackages)
 			}
 		}
-		jars.Append(&doc)
+		jars.Append(&doc, idx)
 		files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
 			z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			if err != nil {
 				return model.Document{}, err
 			}
-			return inspectNuGet(z, file, project, fmt.Sprintf("%x", sha256.Sum256(data)), false)
+			return inspectNuGet(z, file, project, fmt.Sprintf("%x", sha256.Sum256(data)), false, nil)
 		})
 	}
 	common.Finalize(&doc)

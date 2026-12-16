@@ -3,10 +3,12 @@ package javaarchive
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path"
@@ -32,6 +34,10 @@ type coordinate struct {
 // Collect inventories the submitted archive and physically bundled Java
 // libraries. It does not infer dependencies from filenames or shaded classes.
 func Collect(file, project string) (model.Document, error) {
+	return (*Index)(nil).Collect(file, project)
+}
+
+func (idx *Index) Collect(file, project string) (model.Document, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return model.Document{}, err
@@ -52,15 +58,29 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, err
 	}
 	hasher := sha256.New()
-	if _, err := io.Copy(hasher, f); err != nil {
+	var output io.Writer = hasher
+	var legacy hash.Hash
+	if idx != nil {
+		legacy = sha1.New()
+		output = io.MultiWriter(hasher, legacy)
+	}
+	if _, err := io.Copy(output, f); err != nil {
 		return model.Document{}, err
 	}
 	wholeHash := hex.EncodeToString(hasher.Sum(nil))
-	return collectArchive(archive, wholeHash, file, project)
+	var key []byte
+	if legacy != nil {
+		key = legacy.Sum(nil)
+	}
+	return idx.collectArchive(archive, wholeHash, file, project, key)
 }
 
 // CollectBytes inspects an archive already read from a bounded OCI layer entry.
 func CollectBytes(data []byte, source, project string) (model.Document, error) {
+	return (*Index)(nil).CollectBytes(data, source, project)
+}
+
+func (idx *Index) CollectBytes(data []byte, source, project string) (model.Document, error) {
 	if len(data) == 0 || len(data) > MaxInstalledArchiveBytes {
 		return model.Document{}, fmt.Errorf("Java archive is empty or exceeds installed archive size limit")
 	}
@@ -69,10 +89,14 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("invalid Java archive: %w", err)
 	}
 	hash := sha256.Sum256(data)
-	return collectArchive(archive, hex.EncodeToString(hash[:]), source, project)
+	var key [sha1.Size]byte
+	if idx != nil {
+		key = sha1.Sum(data)
+	}
+	return idx.collectArchive(archive, hex.EncodeToString(hash[:]), source, project, key[:])
 }
 
-func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model.Document, error) {
+func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project string, key []byte) (model.Document, error) {
 	if len(archive.File) > maxArchiveEntries {
 		return model.Document{}, fmt.Errorf("Java archive has too many entries")
 	}
@@ -87,6 +111,10 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 	}
 	outerName := filepath.Base(file)
 	outerVersion := ""
+	fromIndex := outerCoord == nil
+	if fromIndex {
+		outerCoord = idx.fallback(&doc, key, outerName)
+	}
 	if outerCoord != nil {
 		outerName = outerCoord.group + ":" + outerCoord.artifact
 		outerVersion = outerCoord.version
@@ -96,6 +124,9 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 	outerRef := "java-archive:" + common.ID("outer|"+file+"|"+wholeHash)
 	outerEvidence := artifactEvidence(file, wholeHash, "/", "java-archive")
 	outer := model.Component{ID: outerRef, Kind: "application", Name: outerName, Version: outerVersion, Hashes: []model.Hash{{Alg: "SHA-256", Content: wholeHash}}, Evidence: []model.Evidence{outerEvidence}}
+	if fromIndex && outerCoord != nil {
+		matchEvidence(&outer, key)
+	}
 	setCoordinatePURL(&outer, outerCoord)
 	doc.Components = append(doc.Components, outer)
 	if outerCoord != nil {
@@ -146,6 +177,12 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 		}
 		componentName := path.Base(name)
 		version := ""
+		var memberKey [sha1.Size]byte
+		fromIndex := coord == nil && idx != nil
+		if fromIndex {
+			memberKey = sha1.Sum(content)
+			coord = idx.fallback(&doc, memberKey[:], name)
+		}
 		if coord != nil {
 			componentName = coord.group + ":" + coord.artifact
 			version = coord.version
@@ -157,6 +194,9 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 		ref := "java-archive:" + common.ID(file+"|"+name+"|"+hash)
 		ev := artifactEvidence(file, wholeHash, "/"+name, "java-archive")
 		component := model.Component{ID: ref, Kind: "package", Name: componentName, Version: version, Hashes: []model.Hash{{Alg: "SHA-256", Content: hash}}, Evidence: []model.Evidence{ev}}
+		if fromIndex && coord != nil {
+			matchEvidence(&component, memberKey[:])
+		}
 		setCoordinatePURL(&component, coord)
 		doc.Components = append(doc.Components, component)
 		if coord != nil {

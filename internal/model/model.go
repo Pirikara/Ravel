@@ -1,5 +1,8 @@
 package model
 
+// JavaDBMatch identifies coordinates supplied by the local Java digest index.
+const JavaDBMatch = "java-db-sha1"
+
 type Evidence struct {
 	Collector   string `json:"collector"`
 	InputPath   string `json:"inputPath"`

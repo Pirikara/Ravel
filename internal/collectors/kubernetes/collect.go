@@ -23,8 +23,12 @@ type imageScanner func(string, string) (model.Document, error)
 // once per normalized reference; package occurrences are isolated by immutable
 // image identity. No target process or cluster-side workload is executed.
 func Collect(plan Plan, platform string, cache *oci.AnalysisCache) (model.Document, error) {
+	return CollectWithAnalyzer(plan, platform, cache, oci.Analyzer{})
+}
+
+func CollectWithAnalyzer(plan Plan, platform string, cache *oci.AnalysisCache, an oci.Analyzer) (model.Document, error) {
 	return collect(plan, platform, func(reference, platform string) (model.Document, error) {
-		return oci.CollectReferenceWithCache(reference, platform, cache)
+		return an.CollectReferenceWithCache(reference, platform, cache)
 	})
 }
 

@@ -29,6 +29,41 @@ An archive without root distribution metadata is ignored during discovery.
 The limits are 512 MiB each for compressed and expanded data, 10,000 entries
 and 2 MiB for the metadata file.
 
+### Identify Java archives by digest
+
+Use `--java-db FILE` to look up missing Maven coordinates in a local
+[Trivy Java DB](https://github.com/aquasecurity/trivy-java-db) v1 SQLite
+snapshot. Ravel opens the file read-only and performs the lookup offline.
+It never launches Trivy or downloads the index. Without the flag, archive
+scans use only the supplied inputs.
+
+If you already have a snapshot, start with the second command. The first
+command is an optional way to obtain one using Trivy.
+
+```sh
+trivy image --cache-dir "$HOME/.cache/trivy" --download-java-db-only
+db="$HOME/.cache/trivy/java-db/trivy-java.db"
+ravel scan app.jar --java-db "$db" --format ravel-json
+ravel scan . --all --recursive --include-archives --java-db "$db"
+ravel scan image.oci.tar --java-db "$db"
+```
+
+The lookup covers JARs and WARs, including supported nested JARs, Java
+payloads in RubyGems and NuGet packages, and archives in container images.
+Image scans bypass the analysis cache when the flag is set. For reproducible
+results, keep the same snapshot throughout a scan and across repeat runs.
+
+Ravel preserves the SHA-256 of the archive. Java DB v1 indexes the archive
+type and SHA-1. A single matching record supplies a candidate group, artifact
+and version. The same bytes can be published under different coordinates, so
+a match never replaces an existing identity or establishes the distribution
+source. Missing and ambiguous results leave the archive unidentified.
+
+Look for `java-db-sha1` in the component's Ravel JSON evidence, the CycloneDX
+`ravel:identityMethod` property or the SPDX package comment. Missing or
+incompatible database files fail the scan. Check coverage for
+`java_db_lookup_failed` and `java_db_ambiguous` if individual lookups fail.
+
 ### What an archive contains
 
 In Ravel JSON, a `contains` edge identifies a physical child. In CycloneDX

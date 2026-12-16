@@ -25,6 +25,10 @@ var archiveBlobName = regexp.MustCompile(`^blobs/sha256/[0-9a-f]{64}$`)
 // extracting files unrelated to the image layout. The temporary layout is
 // removed after its referenced blobs have been verified by Collect.
 func CollectArchive(archive, project, platform string) (model.Document, error) {
+	return Analyzer{}.CollectArchive(archive, project, platform)
+}
+
+func (an Analyzer) CollectArchive(archive, project, platform string) (model.Document, error) {
 	info, err := os.Lstat(archive)
 	if err != nil {
 		return model.Document{}, err
@@ -44,7 +48,7 @@ func CollectArchive(archive, project, platform string) (model.Document, error) {
 	}
 	if prefix != [2]byte{0x1f, 0x8b} {
 		_ = file.Close()
-		return collectPlainArchive(archive, project, platform)
+		return an.collectPlainArchive(archive, project, platform)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		_ = file.Close()
@@ -75,7 +79,7 @@ func CollectArchive(archive, project, platform string) (model.Document, error) {
 	if copied > maxArchiveBytes {
 		return model.Document{}, errors.New("decompressed image archive exceeds size limit")
 	}
-	doc, err := collectPlainArchive(temp.Name(), project, platform)
+	doc, err := an.collectPlainArchive(temp.Name(), project, platform)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -84,7 +88,7 @@ func CollectArchive(archive, project, platform string) (model.Document, error) {
 	return doc, nil
 }
 
-func collectPlainArchive(archive, project, platform string) (model.Document, error) {
+func (an Analyzer) collectPlainArchive(archive, project, platform string) (model.Document, error) {
 	info, err := os.Lstat(archive)
 	if err != nil {
 		return model.Document{}, err
@@ -102,7 +106,7 @@ func collectPlainArchive(archive, project, platform string) (model.Document, err
 		return model.Document{}, err
 	}
 	if docker {
-		return collectLegacyDockerArchive(archive, project, platform)
+		return an.collectLegacyDockerArchive(archive, project, platform)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return model.Document{}, err
@@ -135,15 +139,15 @@ func collectPlainArchive(archive, project, platform string) (model.Document, err
 		return model.Document{}, err
 	}
 	if dockerManifestPresent {
-		return collectLegacyDockerArchive(archive, project, platform)
+		return an.collectLegacyDockerArchive(archive, project, platform)
 	}
 	if !seen["oci-layout"] || !seen["index.json"] {
 		if !seen["oci-layout"] && !seen["index.json"] {
-			return collectLegacyDockerArchive(archive, project, platform)
+			return an.collectLegacyDockerArchive(archive, project, platform)
 		}
 		return model.Document{}, errors.New("OCI archive lacks oci-layout or index.json")
 	}
-	doc, err := Collect(temp, project, platform)
+	doc, err := an.CollectWithCache(temp, project, platform, nil)
 	if err != nil {
 		return model.Document{}, err
 	}
