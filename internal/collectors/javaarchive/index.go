@@ -108,11 +108,12 @@ func contradictsVersion(name string, c coordinate) bool {
 	return ok && version != c.version && !strings.HasPrefix(version, c.version+"-") && releaseName.MatchString(version)
 }
 
-// A digest can be published under multiple Maven coordinates. Only fill
-// missing identities. Never infer a registry or replace archive evidence.
-func (idx *Index) fallback(doc *model.Document, key []byte, name string) *coordinate {
+// Only displace a foreign descriptor if the digest and exact release
+// filename agree on another artifact. A digest alone cannot distinguish
+// identical bytes published under multiple coordinates.
+func (idx *Index) resolve(doc *model.Document, key []byte, name string, descriptor *coordinate) (*coordinate, bool) {
 	if idx == nil {
-		return nil
+		return descriptor, false
 	}
 	kind := "jar"
 	if strings.EqualFold(filepath.Ext(name), ".war") {
@@ -125,9 +126,18 @@ func (idx *Index) fallback(doc *model.Document, key []byte, name string) *coordi
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_ambiguous", Name: name})
 	} else if c != nil && contradictsVersion(name, *c) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_version_conflict", Name: name, Scope: c.group + ":" + c.artifact + "@" + c.version})
-		return nil
+		return descriptor, false
 	}
-	return c
+	if c == nil {
+		return descriptor, false
+	}
+	if descriptor != nil {
+		if c.artifact == descriptor.artifact || filepath.Base(name) != c.artifact+"-"+c.version+"."+kind {
+			return descriptor, false
+		}
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_coordinate_conflict", Name: name, Scope: descriptor.group + ":" + descriptor.artifact + "@" + descriptor.version})
+	}
+	return c, true
 }
 
 func matchEvidence(c *model.Component, key []byte) {

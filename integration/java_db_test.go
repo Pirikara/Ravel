@@ -176,3 +176,24 @@ func TestJavaDBImageCacheIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestJavaDBForeignDescriptor(t *testing.T) {
+	jar := embeddedZIP(t, gemTestEntry{"META-INF/maven/foreign/other/pom.properties", []byte("groupId=foreign\nartifactId=other\nversion=2.0\n")})
+	db := javaIndexFixture(t, jar)
+	for _, tc := range []struct {
+		file, want string
+		conflict   bool
+	}{
+		{"unknown.jar", "foreign:other", false},
+		{"sample-1.2.3.jar", "org.test:sample", true},
+	} {
+		file := filepath.Join(t.TempDir(), tc.file)
+		if err := os.WriteFile(file, jar, 0600); err != nil {
+			t.Fatal(err)
+		}
+		doc, _, code := ociTestScan(t, file, "--java-db", db)
+		if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != tc.want || hasArchiveIssue(doc, "archive_coordinate_conflict") != tc.conflict {
+			t.Fatal(tc, doc)
+		}
+	}
+}

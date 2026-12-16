@@ -111,10 +111,7 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 	}
 	outerName := filepath.Base(file)
 	outerVersion := ""
-	fromIndex := outerCoord == nil
-	if fromIndex {
-		outerCoord = idx.fallback(&doc, key, outerName)
-	}
+	outerCoord, fromIndex := idx.resolve(&doc, key, outerName, outerCoord)
 	if outerCoord != nil {
 		outerName = outerCoord.group + ":" + outerCoord.artifact
 		outerVersion = outerCoord.version
@@ -124,7 +121,7 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 	outerRef := "java-archive:" + common.ID("outer|"+file+"|"+wholeHash)
 	outerEvidence := artifactEvidence(file, wholeHash, "/", "java-archive")
 	outer := model.Component{ID: outerRef, Kind: "application", Name: outerName, Version: outerVersion, Hashes: []model.Hash{{Alg: "SHA-256", Content: wholeHash}}, Evidence: []model.Evidence{outerEvidence}}
-	if fromIndex && outerCoord != nil {
+	if fromIndex {
 		matchEvidence(&outer, key)
 	}
 	setCoordinatePURL(&outer, outerCoord)
@@ -178,11 +175,10 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 		componentName := path.Base(name)
 		version := ""
 		var memberKey [sha1.Size]byte
-		fromIndex := coord == nil && idx != nil
-		if fromIndex {
+		if idx != nil {
 			memberKey = sha1.Sum(content)
-			coord = idx.fallback(&doc, memberKey[:], name)
 		}
+		coord, fromIndex := idx.resolve(&doc, memberKey[:], name, coord)
 		if coord != nil {
 			componentName = coord.group + ":" + coord.artifact
 			version = coord.version
@@ -194,7 +190,7 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 		ref := "java-archive:" + common.ID(file+"|"+name+"|"+hash)
 		ev := artifactEvidence(file, wholeHash, "/"+name, "java-archive")
 		component := model.Component{ID: ref, Kind: "package", Name: componentName, Version: version, Hashes: []model.Hash{{Alg: "SHA-256", Content: hash}}, Evidence: []model.Evidence{ev}}
-		if fromIndex && coord != nil {
+		if fromIndex {
 			matchEvidence(&component, memberKey[:])
 		}
 		setCoordinatePURL(&component, coord)

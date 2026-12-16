@@ -142,10 +142,11 @@ func (a *Embedded) Append(doc *model.Document, idx *Index) {
 			proof.Pointer = "/" + member + "/requirements"
 			c.Evidence = append(c.Evidence, proof)
 		}
-		if coord == nil && !multiple && idx != nil && err == nil {
+		if declared == nil && !multiple && idx != nil && err == nil {
 			key := sha1.Sum(raw)
-			coord = idx.fallback(doc, key[:], name)
-			if coord != nil {
+			var matched bool
+			coord, matched = idx.resolve(doc, key[:], name, coord)
+			if matched {
 				matchEvidence(&c, key[:])
 			}
 		}

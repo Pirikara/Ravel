@@ -56,8 +56,12 @@ results, keep the same snapshot throughout a scan and across repeat runs.
 Ravel preserves the SHA-256 of the archive. Java DB v1 indexes the archive
 type and SHA-1. A single matching record supplies a candidate group, artifact
 and version. The same bytes can be published under different coordinates, so
-a match never replaces an existing identity or establishes the distribution
-source. Missing and ambiguous results leave the archive unidentified.
+a digest alone cannot override a descriptor or establish the distribution
+source. A shaded library may supply the only descriptor inside another JAR.
+When the digest and exact `artifact-version.jar` filename agree on a different
+artifact, Ravel uses that identity and records the foreign descriptor in
+`archive_coordinate_conflict`. A matching JRuby declaration and full path
+retain precedence. Missing and ambiguous results leave the archive unidentified.
 If the filename names the same artifact with a different dotted release
 version, Ravel reports the candidate in `java_db_version_conflict` and
 leaves the version unresolved. Renamed archives can still match by digest.
