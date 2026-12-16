@@ -86,3 +86,35 @@ func TestOCIJavaArchiveUnderSameLayerSymlinkRejected(t *testing.T) {
 		t.Fatalf("Java archive beneath same-layer symlink was accepted: code=%d output=%s", code, output)
 	}
 }
+
+func TestOCIGradleMigrationUsesFinalImageState(t *testing.T) {
+	layout := ociTestLayout(t)
+	const legacy = "app/gradle/dependency-locks/"
+	records := []byte("com.example:sample:1.0.0\ncom.example:absent:2.0.0\n")
+	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{
+		{entries: []ociTestEntry{
+			{name: "app/lib/sample.jar", data: javaFixtureArchive(t, "java-jar-basic", "sample.jar")},
+			{name: legacy + "compileClasspath.lockfile", data: records},
+			{name: legacy + "runtimeClasspath.lockfile", data: records},
+			{name: legacy + "testClasspath.lockfile", data: records},
+		}},
+		{entries: []ociTestEntry{
+			{name: "app/gradle.lockfile", data: []byte("empty=compileClasspath\n")},
+			{name: legacy + ".wh.testClasspath.lockfile"},
+		}},
+	})
+	ociTestIndex(t, layout, image)
+	doc, output, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "com.example:sample" {
+		t.Fatalf("unexpected JAR inventory: code=%d output=%s components=%+v", code, output, doc.Components)
+	}
+	var paths []string
+	for _, evidence := range doc.Components[0].Evidence {
+		if evidence.Collector == "gradle-lock" {
+			paths = append(paths, evidence.InputPath)
+		}
+	}
+	if len(paths) != 1 || !strings.HasSuffix(paths[0], "!/"+legacy+"runtimeClasspath.lockfile") {
+		t.Fatalf("wanted only the surviving runtime lock, got %+v", doc.Components[0].Evidence)
+	}
+}
