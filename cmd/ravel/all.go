@@ -163,7 +163,13 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			} else if manager == "github-actions" {
 				locks, err = workflowFiles(directory)
 			} else if manager == "gradle" {
-				locks, err = gradleLockFiles(directory)
+				var shadowed []string
+				locks, shadowed, err = gradleLockFiles(directory)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "ravel: Gradle:", err)
+					return 1
+				}
+				observed = append(observed, shadowed...)
 			} else {
 				var lock string
 				lock, _, err = selectLock(directory, true, manager)
@@ -495,7 +501,12 @@ func scanDirectories(root string, includeTestVendor bool) ([]string, error) {
 			}
 		}
 		_, _, _, wordpressCandidate := wordpress.InstalledPath(filepath.ToSlash(path))
-		if directory, ok := runtimeversion.ProjectDirectory(root, path); ok {
+		if unified, _ := gradle.Legacy(path); unified != "" {
+			project := filepath.Dir(unified)
+			if rel, err := filepath.Rel(root, project); err == nil && filepath.IsLocal(rel) {
+				dirs[project] = true
+			}
+		} else if directory, ok := runtimeversion.ProjectDirectory(root, path); ok {
 			dirs[directory] = true
 		} else if recursiveCandidate(name) || isWorkflowPath(path) || wordpressCandidate {
 			dirs[filepath.Dir(path)] = true
@@ -734,30 +745,47 @@ func isWorkflowPath(path string) bool {
 }
 
 // Project and buildscript locks describe separate configuration inventories.
-// selectLock chooses one input for a single scan; --all must retain both.
-func gradleLockFiles(directory string) ([]string, error) {
-	var locks []string
+// Keep superseded files separate so neither output can overwrite them.
+func gradleLockFiles(directory string) (active, shadowed []string, err error) {
 	for _, name := range []string{"gradle.lockfile", "buildscript-gradle.lockfile"} {
-		path := filepath.Join(directory, name)
-		info, err := os.Stat(path)
+		file := filepath.Join(directory, name)
+		info, err := os.Stat(file)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if info.Mode().IsRegular() {
-			locks = append(locks, path)
+			active = append(active, file)
 		}
 	}
-	if len(locks) == 0 {
-		lock, _, err := selectLock(directory, true, "gradle")
+	legacy, err := gradle.LegacyFiles(directory)
+	if err != nil {
+		return nil, nil, err
+	}
+	migration := gradle.Migration{}
+	for _, file := range legacy {
+		replaced, err := migration.Superseded(file, os.ReadFile)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		locks = append(locks, lock)
+		if replaced {
+			shadowed = append(shadowed, file)
+		} else {
+			active = append(active, file)
+		}
 	}
-	return locks, nil
+	if len(active) == 0 {
+		for _, name := range []string{"build.gradle", "build.gradle.kts"} {
+			file := filepath.Join(directory, name)
+			if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+				active = append(active, file)
+				break
+			}
+		}
+	}
+	return active, shadowed, nil
 }
 
 func workflowFiles(directory string) ([]string, error) {

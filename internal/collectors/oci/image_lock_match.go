@@ -151,6 +151,11 @@ type imageLockCandidate struct{ lock, component int }
 func imageLockSignature(lock imageLockDocument, c model.Component) string {
 	// Distribution hashes distinguish alternative artifacts, but are never
 	// copied to installed bytes merely because names and versions match.
+	// Gradle configurations describe usage, not distinct artifacts.
+	// Keep their file evidence together without choosing an active configuration.
+	if lock.manager == "gradle" {
+		c.Context = "gradle"
+	}
 	parts := []string{c.PURL, c.Platform, c.Context}
 	licenses, _ := json.Marshal(licensing.Semantic(c.Licenses))
 	parts = append(parts, "licenses="+string(licenses))
@@ -367,9 +372,15 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 		for _, match := range matches {
 			mapped[match.lock][locks[match.lock].doc.Components[match.component].ID] = append(mapped[match.lock][locks[match.lock].doc.Components[match.component].ID], i)
 		}
-		for _, e := range c.Evidence {
-			if e.InputPath != "" {
-				installed.Evidence = append(installed.Evidence, e)
+		evidenceMatches := matches[:1]
+		if lock.manager == "gradle" {
+			evidenceMatches = matches
+		}
+		for _, match := range evidenceMatches {
+			for _, e := range locks[match.lock].doc.Components[match.component].Evidence {
+				if e.InputPath != "" {
+					installed.Evidence = append(installed.Evidence, e)
+				}
 			}
 		}
 		// A public-looking PURL in a lock is still only inferred for these

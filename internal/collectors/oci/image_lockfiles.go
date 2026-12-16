@@ -96,6 +96,9 @@ func imageLockManager(name string) string {
 	case "pixi.lock":
 		return "pixi"
 	}
+	if _, config := gradle.Legacy(name); config != "" {
+		return "gradle"
+	}
 	if base == "Gemfile.lock" || strings.HasPrefix(base, "Gemfile.") && strings.HasSuffix(base, ".lock") {
 		return "bundler"
 	}
@@ -242,6 +245,17 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 			return nil, nil, err
 		}
 	}
+	migration := gradle.Migration{}
+	readGradle := func(file string) ([]byte, error) {
+		state, ok := files[filepath.ToSlash(file)]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		if state.status != "" {
+			return nil, errors.New("unavailable unified Gradle lock")
+		}
+		return state.data, nil
+	}
 	var locks []imageLockDocument
 	records, edges := 0, 0
 	for _, name := range names {
@@ -253,6 +267,17 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 		relative := filepath.FromSlash(name)
 		if !filepath.IsLocal(relative) || path.Clean(name) != name || strings.ContainsAny(name, "\\\x00") {
 			return nil, nil, errors.New("invalid image project path")
+		}
+		scope := path.Dir(name)
+		if manager == "gradle" {
+			if unified, _ := gradle.Legacy(name); unified != "" {
+				// An unavailable unified input already carries a coverage issue.
+				// Do not silently substitute a possibly stale legacy pin.
+				if replaced, err := migration.Superseded(name, readGradle); err != nil || replaced {
+					continue
+				}
+				scope = filepath.ToSlash(filepath.Dir(unified))
+			}
 		}
 		parsed, err := collectImageLock(manager, filepath.Join(root, relative), project, root)
 		if err != nil {
@@ -309,7 +334,6 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 		for i := range parsed.Development {
 			rewrite(&parsed.Development[i].Evidence)
 		}
-		scope := path.Dir(name)
 		if manager == "requirements" {
 			if prefix, _, ok := strings.Cut(name, "/requirements/"); ok {
 				scope = prefix
