@@ -22,6 +22,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Verify Lean proofs and generated graph expectations
+        id: oracle
         run: |
           lean_dir=$(mktemp -d)
           trap 'rm -rf "$lean_dir"' EXIT
@@ -32,7 +33,23 @@ jobs:
           echo "97bee7bda676ca54f4b1cebe323242a08323d75134fecd1ba31cee4db66abb8a  $archive" | sha256sum --check
           tar --zstd -xf "$archive" -C "$lean_dir" --strip-components=1
           PATH="$lean_dir/bin:$PATH" bash scripts/graphmodel/oracle.sh
-      - run: go test -p 2 ./... -count=1
+      - name: Run Go tests
+        id: gotests
+        run: |
+          mkdir "$RUNNER_TEMP/graphs"
+          RAVEL_GRAPH_RESULTS_DIR="$RUNNER_TEMP/graphs" go test -p 2 ./... -count=1
+      - name: Summarize SBOM checks
+        if: always()
+        run: |
+          if [[ "${{ steps.oracle.outcome }}" != success ]]; then
+            echo '## SBOMの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Leanの証明と正解表の再生成が完了していません。セットアップと証明のログを確認してください。' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ steps.gotests.outcome }}" != success ]]; then
+            echo '## SBOMの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
+            echo '正解表の検査は通りました。Goのテスト結果は Run Go tests のログを確認してください。' >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 scripts/benchmark_summary.py "$RUNNER_TEMP/graphs" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: go vet ./...
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Lint workflows and release script

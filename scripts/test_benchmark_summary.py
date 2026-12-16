@@ -1,0 +1,79 @@
+"""Check that summaries distinguish passing scans from missed test edits."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import benchmark_effectiveness as analysis
+import benchmark_faults
+import benchmark_summary as report
+import check_graph_seeds
+
+
+class SummaryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def measurements(self, expanded):
+        for test, label in report.MODES.items():
+            size = 4 if expanded and label != 'Go' else 3
+            (self.root/(test+'.json')).write_text(json.dumps({'graphs': 12, 'packages': size}))
+        (self.root/'TestExportOracle.json').write_text(json.dumps({'assignments': 64, 'orders': 2}))
+        if expanded:
+            edits = [name for name, *_ in check_graph_seeds.model_edits()]
+            (self.root/'edits.json').write_text(json.dumps(edits))
+
+    def test_regular_counts_come_from_completed_tests_and_tables(self):
+        self.measurements(False)
+        for name in ('reach3', 'reach4', 'export2'):
+            (self.root/(name+'.hex')).write_text('01 02\n'+'0'*64+'\n')
+        graphs = report.load_graphs(self.root, expanded=False)
+        text = '\n'.join(report.regular_report(graphs, self.root))
+        self.assertIn(f"{12*len(report.MODES)}件すべて合格", text)
+        self.assertIn('到達判定 128', text)
+        self.assertIn('計 256 出力', text)
+        self.assertNotIn('種類すべて検出', text)
+        (self.root/'TestGoSelection.json').unlink()
+        with self.assertRaises(ValueError):
+            report.load_graphs(self.root, expanded=False)
+
+    def test_incomplete_or_wrong_run_rejected(self):
+        self.measurements(True)
+        with self.assertRaises(ValueError):
+            report.load_graphs(self.root, expanded=False)
+        path = self.root/'edits.json'
+        edits = json.loads(path.read_text())
+        edits[-1] = edits[0]
+        path.write_text(json.dumps(edits))
+        with self.assertRaises(ValueError):
+            report.load_graphs(self.root, expanded=True)
+
+    def test_missed_edit_has_a_name_and_evidence(self):
+        self.assertEqual(set(report.EDIT_LABELS), set(benchmark_faults.FAULTS))
+        self.measurements(True)
+        graphs = report.load_graphs(self.root, expanded=True)
+        source = {'state': 'completed', 'baseline': [{'id': 'a'}], 'faults': []}
+        for name, ordinary, diagnostics in [
+            ('pnpm-dev-scope', ['a'], []), ('npm-direct-only', [], ['a']), ('bun-silent-orphans', [], [])
+        ]:
+            source['faults'].append({'id': name, 'mode': 'test', 'state': 'detected' if ordinary else 'survived',
+                                     'cases': [{'failed_metrics': []}], 'killed_by': ordinary,
+                                     'diagnostic_checks': 1, 'diagnostic_mismatches': diagnostics})
+        summary = analysis.mutation_summary(source)
+        text = '\n'.join(report.mutation_overview(summary, graphs) + analysis.mutation_report(summary))
+        self.assertIn('1 / 3 種類を検出', text)
+        self.assertIn('2 / 3 種類を検出', text)
+        self.assertIn('bun-silent-orphans', text)
+        self.assertIn('同じ変更を生成テストでは検出', text)
+        self.assertIn('0 / 1 | 0 / 1 | **未検出**', text)
+        self.assertNotIn('同じ変更を生成テストでは検出', '\n'.join(report.mutation_overview(summary)))
+        summary['faults'][-1]['id'] = 'classic-dev-scope'
+        self.assertNotIn('同じ変更を生成テストでは検出', '\n'.join(report.mutation_overview(summary, graphs)))
+
+    def test_comparison_only_does_not_claim_zero_detections(self):
+        text = '\n'.join(report.mutation_overview({'state': 'not_run'}))
+        self.assertIn('未検証', text)
+        self.assertNotIn('0 / 0', text)
+        self.assertNotIn('合格', text)

@@ -20,6 +20,7 @@ func TestExportOracle(t *testing.T) {
 			ID: id, Kind: "package", Name: "shared", Version: "1.0.0", PURL: "pkg:npm/shared@1.0.0",
 		})
 	}
+	const orders = 2
 	for mask, expected := range table.values {
 		doc := base
 		wantCDX, wantSPDX := nativeFacts(base, false), nativeFacts(base, true)
@@ -45,7 +46,7 @@ func TestExportOracle(t *testing.T) {
 				wantSPDX.add("edge", spdx[e.from], spdx[e.to])
 			}
 		}
-		for order := range 2 {
+		for order := range orders {
 			if order == 1 {
 				slices.Reverse(doc.Edges)
 			}
@@ -53,5 +54,6 @@ func TestExportOracle(t *testing.T) {
 			checkSPDX(t, mask, doc, false, wantSPDX)
 		}
 	}
-	t.Logf("export assignments=%d orders=2", len(table.values))
+	t.Logf("export assignments=%d orders=%d", len(table.values), orders)
+	recordResult(t, map[string]int{"assignments": len(table.values), "orders": orders})
 }

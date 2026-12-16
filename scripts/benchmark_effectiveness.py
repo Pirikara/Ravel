@@ -14,6 +14,7 @@ import zipfile
 
 import benchmark_corpus as corpus
 import benchmark_faults as faults
+import benchmark_summary as report
 import compare_benchmark as comparison
 
 TOOLS = ('ravel', 'syft', 'trivy')
@@ -324,17 +325,17 @@ def source_fault_evidence(path, cases, catalog_sha256):
 
 def mutation_summary(source):
     seeds = source['faults']
+    fields = ('id', 'mode', 'state', 'killed_by', 'diagnostic_checks', 'diagnostic_mismatches')
     return {'state': source['state'], 'source_commit': source.get('source_commit'),
             'runner_sha256': source.get('runner_sha256'),
-            'operators': len(seeds), 'mode_families': len({f['mode'] for f in seeds}),
+            'baseline_cases': len(source.get('baseline', [])), 'operators': len(seeds), 'mode_families': len({f['mode'] for f in seeds}),
             'detected': sum(bool(f['killed_by']) for f in seeds),
             'coordinate_only_detected': sum(any(metric.startswith('coordinate_') for row in f['cases']
                 for _, metric in row['failed_metrics']) for f in seeds),
             'diagnostic_baseline': source.get('diagnostic_baseline', []),
             'combined_detected': sum(bool(f['killed_by'] or f['diagnostic_mismatches']) for f in seeds),
             'minimum_combined_witnesses': minimum_witnesses(seeds),
-            'faults': [{k: f[k] for k in ['id', 'mode', 'state', 'killed_by', 'diagnostic_checks',
-                                          'diagnostic_mismatches']} for f in seeds]}
+            'faults': [{**{k: f[k] for k in fields}, 'tested_cases': len(f['cases'])} for f in seeds]}
 
 
 def package_comparison_cases(all_cases):
@@ -478,43 +479,44 @@ def evaluate(root, reader, fault_path=None):
 
 def mutation_report(mutation):
     if mutation['state'] != 'completed':
-        return ['ソース改変は未実施。']
-    lines = [
-        f"既存の正解データで {mutation['detected']}/{mutation['operators']} 件、"
-        f"到達性の整合性検査を加えると {mutation['combined_detected']}/{mutation['operators']} 件を検出。",
-        f"整合性検査は単一の npm / Bun 出力 {len(mutation['diagnostic_baseline'])} 件が対象。"
-        "出力した辺と到達不能の診断を照合する。辺自体の正しさは別途検証する。",
-        '', '| シード | 正解データで不一致のケース数 | 診断不一致 / 検査数 |', '| --- | ---: | ---: |']
+        return []
+    lines = ['<details>', '<summary>共有ベンチマークで試した変更と見逃しの内訳</summary>', '',
+             '各列は不一致を検出した入力数と、その検査を実施した入力数です。'
+             '1つでも不一致があれば、その変更を検出できたと判定します。'
+             f"診断の照合は npm と Bun の {len(mutation['diagnostic_baseline'])} 入力が対象です。", '',
+             '| 意図的な変更 | 正解との不一致 | 診断の不一致 | 判定 |', '| --- | ---: | ---: | --- |']
     for fault in mutation['faults']:
         checks = fault['diagnostic_checks']
-        ratio = f"{len(fault['diagnostic_mismatches'])}/{checks}" if checks else '対象外'
-        lines.append(f"| {fault['id']} | {len(fault['killed_by'])} | {ratio} |")
+        ratio = f"{len(fault['diagnostic_mismatches'])} / {checks}" if checks else '対象外'
+        verdict = '正解で検出' if fault['killed_by'] else '診断で検出' if fault['diagnostic_mismatches'] else '**未検出**'
+        label = report.EDIT_LABELS.get(fault['id'], fault['id'])
+        lines.append(f"| {label} | {len(fault['killed_by'])} / {fault['tested_cases']} | {ratio} | {verdict} |")
     witnesses = mutation['minimum_combined_witnesses']
-    lines += ['', f"検出できたシードを各1回以上検出する最小集合は {len(witnesses)} 件。"
-              "この実験での検出だけを保存する。全件評価や因子ペアを保持する高速サブセットとは用途が異なる。",
+    lines += ['', f"今回検出できた変更をすべて再現するには、最少で次の{len(witnesses)}件の入力が必要です。"
+              "この絞り込みは、他の不具合を検出できるかまでは考慮していません。",
               '', *['- '+cid for cid in witnesses]]
-    return lines
+    return lines + ['', '</details>']
 
 
 def write_report(path, result):
     subset = result['fast_subset_proposal']; mutation = result['source_mutation']
-    lines = ['# ベンチマークの評価能力', '',
+    lines = [*report.mutation_overview(mutation, result.get('generated_graphs')), *mutation_report(mutation), '',
+             '## ツール間比較とベンチマークの評価', '',
              f"パッケージ比較の対象は人工fixture {result['authored_cases']}件。"
              f"実イメージ{result['observed_images_excluded']}件、ランタイム宣言専用の人工fixture "
              f"{result['runtime_only_cases_excluded']}件は集計対象外。", '',
              f"- 固定ツール版での観測結果パターン: {len(result['symptom_groups'])}種類。独立欠陥数ではない。",
              f"- 同一正解ファイルのグループ: {len(result['identical_expected_files'])}。入力が異なれば冗長とは断定しない。",
              f"- 同一入力ファイル集合のグループ: {len(result['identical_input_files'])}。",
-             (f"- ソース改変シード: {mutation['detected']}/{mutation['operators']}検出、故障モデル{mutation['mode_families']}種類。"
-              if mutation['state'] == 'completed' else '- ソース改変シード: 未実施。'),
-             f"- 名前・版の指標だけで検出できるシード: {mutation['coordinate_only_detected']}。", '',
+             *([f"- 名前・版の照合だけで検出できた変更は {mutation['coordinate_only_detected']} 種類です。"]
+               if mutation['state'] == 'completed' else []), '',
              '| 座標完全一致率の平均方法 | Ravel | Syft | Trivy |', '| --- | ---: | ---: | ---: |']
     rates = result['coordinate_macro_by_population']['population_weighted']
-    lines.append('| 全populationを均等に集計 | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
+    lines.append('| 各評価対象を均等に集計 | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
     for dimension, title in [('format', '入力形式層ごとの単純平均'), ('ecosystem', 'エコシステムごとの単純平均')]:
         rates = result['coordinate_macro_by_population'][dimension]
         lines.append('| '+title+' | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
-    lines += ['', '各層内は評価対象population単位の完全一致。分類不能も分母に残す。',
+    lines += ['', 'パッケージ名と版の一覧が正解に完全一致した割合です。分類不能も分母に含めます。',
               '取得元アダプターの未対応をツールの不正解と読み替えず、全指標の状態別件数はJSONに保持する。', '',
               '## 高速サブセット案', '',
               f"{len(subset['case_ids'])}/{result['authored_cases']}件。因子モデル外の{len(subset['mandatory_unmodelled_cases'])}件は全保持。",
@@ -530,13 +532,12 @@ def write_report(path, result):
                      +(f"{third['covered']}/{third['full']}" if third else '適用外')+' |')
     lines += ['',
               '## ケース追加順での増分（同一ツール版による事後分析）', '',
-              '| 先頭ケース数 | 形式別の観測パターン | 検出シード | 因子ペア |', '| ---: | ---: | ---: | ---: |']
+              '| 先頭ケース数 | 形式別の観測パターン | 検出した変更 | 因子ペア |', '| ---: | ---: | ---: | ---: |']
     for point in result['catalog_order_gain_curve']:
         if point['cases'] % 100 == 0 or point['cases'] == result['authored_cases']:
-            lines.append('| '+' | '.join(str(point[k]) for k in ['cases', 'observed_outcomes', 'source_seeds_detected', 'factor_pairs'])+' |')
-    lines += ['', 'これは実開発で発見された欠陥数の履歴ではない。ソースシードの追加がなければ、その種類の欠陥検出能力は未検証のまま。', '',
-              '## 検出シード', '']
-    lines += mutation_report(mutation)
+            count = point['source_seeds_detected'] if mutation['state'] == 'completed' else '未実施'
+            lines.append(f"| {point['cases']} | {point['observed_outcomes']} | {count} | {point['factor_pairs']} |")
+    lines += ['', '同じバージョンのツールで、カタログの先頭から順に入力を追加した場合の集計です。']
     lines += ['', '形式別・エコシステム別・評価項目別の全件数、選定ケース、重複候補、増分曲線はresults.jsonに保存。', '', '## 限界', '']
     lines += ['- '+limit for limit in result['limits']]
     path.write_text('\n'.join(lines)+'\n')
@@ -547,9 +548,13 @@ def main():
     parser.add_argument('--corpus', type=Path, required=True)
     parser.add_argument('--comparison', type=Path, help='comparison directory or artifact ZIP')
     parser.add_argument('--source-faults', type=Path)
+    parser.add_argument('--graph-results', type=Path, help='Completed expanded graph and edit measurements')
     parser.add_argument('--artifact-metadata', type=Path, help='trusted GitHub artifact API metadata for the ZIP')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    if args.graph_results and not args.source_faults:
+        parser.error('--graph-results requires --source-faults')
+    graphs = report.load_graphs(args.graph_results, expanded=True) if args.graph_results else None
     if not args.comparison and (not args.source_faults or args.artifact_metadata):
         parser.error('without --comparison, provide --source-faults and omit --artifact-metadata')
     corpus.need(subprocess.check_output(['git', '-C', str(args.corpus), 'rev-parse', 'HEAD'], text=True).strip() == corpus.CORPUS_COMMIT,
@@ -562,13 +567,15 @@ def main():
         digest = corpus.digest(args.corpus/'catalog.json')
         summary = mutation_summary(source_fault_evidence(args.source_faults, cases, digest))
         corpus.dump(args.output/'results.json', {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT,
-            'catalog_sha256': digest, 'analyzer_sha256': corpus.digest(Path(__file__)), 'source_mutation': summary})
-        lines = ['# ソース改変の検出結果', '', *mutation_report(summary)]
+            'catalog_sha256': digest, 'analyzer_sha256': corpus.digest(Path(__file__)), 'source_mutation': summary,
+            'generated_graphs': graphs})
+        lines = [*report.mutation_overview(summary, graphs), *mutation_report(summary)]
         (args.output/'report-ja.md').write_text('\n'.join(lines)+'\n')
         return 0
     reader = Results(args.comparison)
     try:
         result = evaluate(args.corpus.resolve(), reader, args.source_faults)
+        result['generated_graphs'] = graphs
         if args.artifact_metadata:
             artifact = corpus.read_json(args.artifact_metadata)
             corpus.need(args.comparison.is_file() and artifact['digest'] == 'sha256:'+corpus.digest(args.comparison), 'artifact digest mismatch')

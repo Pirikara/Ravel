@@ -72,5 +72,6 @@ func TestGoSelection(t *testing.T) {
 		direct[0] = g[0]
 		direct.check(t, mask, reachable, reachable, spec, doc)
 	}
-	t.Logf("packages=%d graphs=%d", n, 1<<(n*n))
+	t.Logf("packages=%d graphs=%d", n, len(table.values))
+	recordResult(t, map[string]int{"packages": n, "graphs": len(table.values)})
 }
