@@ -151,6 +151,11 @@ Review changes to versions, schemas, normalizations, case selection and DB
 snapshots together through a pull request. These define the experiment;
 changing them can change results without a scanner regression.
 
+For a versionless Yarn root, Trivy must report exactly one direct child of
+the Yarn result scope with the adjacent `package.json` path as its package ID.
+Its name must match the hash-verified root manifest, which must omit the
+version. Unversioned members cannot qualify under this rule.
+
 ## Secondary dependency relations
 
 Each population that requests `dependency_edges` additionally compares directed
