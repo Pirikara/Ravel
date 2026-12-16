@@ -2,8 +2,11 @@
 package graphmodel
 
 import (
+	"encoding/json"
 	"math/bits"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
@@ -127,6 +130,7 @@ func Run(t *testing.T, shape Shape, contract Contract, collect func(Graph) (mode
 		t.Fatalf("enumerated %d graphs, want %d", count, want)
 	}
 	t.Logf("packages=%d graphs=%d", n, count)
+	recordResult(t, map[string]int{"packages": n, "graphs": count})
 }
 
 func (g Graph) check(t *testing.T, mask, inventory, reachable int, spec Contract, doc model.Document) {
@@ -237,4 +241,22 @@ func (g Graph) check(t *testing.T, mask, inventory, reachable int, spec Contract
 		t.Fatalf("mask=%#x: unreachable packages got %b, want %b, adjacency %b", mask, orphans, want, g)
 	}
 	checkProjection(t, mask, doc, false)
+}
+
+// CI collects a separate record per completed test. Packages may run in
+// parallel, so never append to a shared report from a test process.
+func recordResult(t *testing.T, counts map[string]int) {
+	t.Helper()
+	dir := os.Getenv("RAVEL_GRAPH_RESULTS_DIR")
+	if dir == "" {
+		return
+	}
+	name := strings.ReplaceAll(t.Name(), "/", "-")
+	data, err := json.Marshal(counts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
 }

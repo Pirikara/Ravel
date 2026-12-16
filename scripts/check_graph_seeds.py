@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the generated graphs against isolated collector and export edits, without Docker."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -72,7 +73,8 @@ def model_edits():
         yield name, seed, MODELS, test, reason
 
 
-def run():
+def run(output=None):
+    detected = []
     root = Path(__file__).resolve().parents[1]
     # Go resolves overlay keys relative to PWD, including its spelling on macOS.
     env = dict(os.environ, PWD=str(root), RAVEL_GRAPH_EXHAUSTIVE='0')
@@ -94,8 +96,13 @@ def run():
                          re.search(r'mask=0x[0-9a-f]+: '+reason, e.get('Output', ''))]
             if result.returncode != 1 or failed != {None, test.split('/')[0], test} or len(witnesses) != 1:
                 raise RuntimeError(f'{name}: expected one graph counterexample; got\n{result.stdout}{result.stderr}')
+            detected.append(name)
             print(name, witnesses[0], flush=True)
+    if output is not None:
+        output.write_text(json.dumps(detected, indent=2)+'\n')
 
 
 if __name__ == '__main__':
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, help='Save detected edit IDs after a complete run')
+    run(parser.parse_args().output)

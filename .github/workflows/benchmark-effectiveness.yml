@@ -88,13 +88,17 @@ jobs:
       - name: Test the analysis and source fault controls
         run: python3 -m unittest discover -s scripts -p 'test_*benchmark*.py'
       - name: Check bounded package graphs and replay isolated collector edits
+        id: graphs
         if: inputs.source_faults
         env:
           RAVEL_GRAPH_EXHAUSTIVE: '1'
         run: |
-          go test -p 2 -count=1 -v ./scripts/graphmodel ./internal/collectors/gradle
-          python3 scripts/check_graph_seeds.py
+          graphs="$RUNNER_TEMP/benchmark-effectiveness/graphs"
+          mkdir -p "$graphs"
+          RAVEL_GRAPH_RESULTS_DIR="$graphs" go test -p 2 -count=1 -v ./scripts/graphmodel ./internal/collectors/gradle
+          python3 scripts/check_graph_seeds.py --output "$graphs/edits.json"
       - name: Replay bounded source faults offline
+        id: replay
         if: inputs.source_faults
         timeout-minutes: 20
         run: |
@@ -112,7 +116,8 @@ jobs:
               --artifact-metadata "$RUNNER_TEMP/benchmark-effectiveness/comparison-artifact.json")
           fi
           if [[ "${{ inputs.source_faults }}" == true ]]; then
-            extra+=(--source-faults "$RUNNER_TEMP/benchmark-effectiveness/source-faults")
+            extra+=(--source-faults "$RUNNER_TEMP/benchmark-effectiveness/source-faults"
+              --graph-results "$RUNNER_TEMP/benchmark-effectiveness/graphs")
           fi
           python3 scripts/benchmark_effectiveness.py --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
             --output "$RUNNER_TEMP/benchmark-effectiveness/analysis" "${extra[@]}"
@@ -122,7 +127,14 @@ jobs:
           if test -f "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md"; then
             cat "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md" >> "$GITHUB_STEP_SUMMARY"
           else
-            printf 'Effectiveness evaluation did not complete. Invalid builds and scan failures are not killed mutants.\n' >> "$GITHUB_STEP_SUMMARY"
+            echo '## ベンチマークの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
+            if [[ "${{ steps.graphs.outcome }}" == failure ]]; then
+              echo '生成テストまたは意図的な変更の検査で停止しました。Check bounded package graphs のログを確認してください。'
+            elif [[ "${{ steps.replay.outcome }}" == failure ]]; then
+              echo '共有ベンチマークでの再実行に失敗しました。Replay bounded source faults のログを確認してください。'
+            else
+              echo '準備または集計が完了していません。実行ログを確認してください。'
+            fi >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7.0.2
         if: always()

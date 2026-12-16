@@ -10,6 +10,16 @@ gh workflow run benchmark-effectiveness.yml --repo Pirikara/Ravel --ref main \
   -f source_faults=true
 ```
 
+The Japanese Actions summary separates three questions. Did unmodified Ravel
+pass the selected inputs? Did each test suite detect its intentional edits?
+Which edits did the fixed inputs miss even with diagnostic checks? Counts for
+the two suites have different denominators. Expand the tables for individual
+formats and edits. The artifact contains the same report in
+`analysis/report-ja.md` and the measurements in `analysis/results.json`.
+
+Regular CI reports the smaller graph suite and Lean table checks separately.
+It does not run the source edits.
+
 For cross-tool analysis add `-f comparison_run_id="$RUN_ID"`. Use a successful
 run of `benchmark-compare.yml` for the consumer's current corpus
 and output-adapter revision. The workflow verifies the artifact digest, corpus
