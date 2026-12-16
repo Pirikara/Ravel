@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -210,16 +211,13 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 			}
 		}
 	}
-	if len(conditional) > 0 {
-		if len(bom.Compositions) != 1 || bom.Compositions[0].Aggregate != "incomplete" ||
-			len(bom.Compositions[0].Dependencies) != len(conditional) {
-			t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness", mask)
+	if len(conditional) == 0 {
+		if len(bom.Compositions) != 0 {
+			t.Fatalf("mask=%#x: projection cyclonedx-json unexpected completeness annotation", mask)
 		}
-		for _, id := range bom.Compositions[0].Dependencies {
-			if !conditional[id] {
-				t.Fatalf("mask=%#x: projection cyclonedx-json unexpected incomplete ref %q", mask, id)
-			}
-		}
+	} else if len(bom.Compositions) != 1 || bom.Compositions[0].Aggregate != "incomplete" ||
+		!slices.Equal(bom.Compositions[0].Dependencies, slices.Sorted(maps.Keys(conditional))) {
+		t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness: got %v want %v", mask, bom.Compositions, conditional)
 	}
 	for _, d := range bom.Dependencies {
 		if conditional[d.Ref] && len(d.DependsOn) == 0 {

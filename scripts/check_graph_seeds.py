@@ -66,6 +66,8 @@ def model_edits():
          'if false {', 'TestNuGetOccurrences', 'projection spdx-json'),
         ('cdx-drop-conditional', 'export/conditional', 'if e.Condition == "" || isImageLockEdge(e) {',
          'if true {', 'TestExportOracle', 'projection cyclonedx-json'),
+        ('cdx-duplicate-incomplete-source', 'export/conditional', 'slices.Sort(refs)',
+         'slices.Sort(refs); if len(refs) > 1 { refs[1] = refs[0] }', 'TestExportOracle', 'projection cyclonedx-json incorrect completeness'),
         ('spdx-drop-conditional', 'export/spdx', 'if isImageLockEdge(e) {',
          'if e.Condition != "" {', 'TestExportOracle', 'projection spdx-json'),
         ('cdx-duplicate-roles', 'export/cyclonedx', 'children = slices.Compact(children)',
