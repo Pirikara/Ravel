@@ -63,6 +63,10 @@ def model_edits():
          '', 'TestNpmOccurrences', 'projection spdx-json'),
         ('spdx-promote-conditional', 'export/spdx', 'if e.Condition != "" {',
          'if false {', 'TestNuGetOccurrences', 'projection spdx-json'),
+        ('cdx-duplicate-roles', 'export/cyclonedx', 'children = slices.Compact(children)',
+         'children = slices.Clone(children)', 'TestExportOracle', 'projection cyclonedx-json'),
+        ('spdx-duplicate-roles', 'export/spdx', 'if !seen[rel] {',
+         'if true {', 'TestExportOracle', 'projection spdx-json'),
     ]:
         seed = {'file': 'internal/'+source+'.go', 'before': before, 'after': after}
         yield name, seed, MODELS, test, reason

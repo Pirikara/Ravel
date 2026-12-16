@@ -41,8 +41,9 @@ func TestGoSelection(t *testing.T) {
 		}
 	}
 	spec := Contract{Prefix: "example.org/", Version: "v1.0.0", project: "example.org/root", limitation: "transitive_graph_unavailable"}
-	for mask := 0; mask < 1<<(n*n); mask++ {
-		g := topology(n, mask)
+	table := reachability(t, n)
+	for mask := range table.values {
+		g, reachable := table.topology(n, mask)
 		for v := range g {
 			var mod strings.Builder
 			fmt.Fprintf(&mod, "module example.org/%s\n\ngo 1.16\n", Name(v))
@@ -69,7 +70,7 @@ func TestGoSelection(t *testing.T) {
 		// declarations are evidence for edges in this resolver mode.
 		direct := make(Graph, n+1)
 		direct[0] = g[0]
-		direct.check(t, mask, g.reachable()&^1, spec, doc)
+		direct.check(t, mask, reachable, reachable, spec, doc)
 	}
 	t.Logf("packages=%d graphs=%d", n, 1<<(n*n))
 }

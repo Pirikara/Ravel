@@ -14,37 +14,6 @@ var names = [...]string{"root", "alpha", "bravo", "charlie", "delta"}
 // Row 0 is the root. Each row is the bit set of its direct successors.
 type Graph []int
 
-func topology(n, mask int) Graph {
-	g := make(Graph, n+1)
-	for u := range g {
-		for v := 1; v <= n; v++ {
-			if u == v {
-				continue
-			}
-			g[u] |= (mask & 1) << v
-			mask >>= 1
-		}
-	}
-	return g
-}
-
-// Intersect all root-containing closed subsets (Closure.lean). This uses
-// neither the collector's work queue nor its output edges.
-func (g Graph) reachable() int {
-	all := 1<<len(g) - 1
-	result := all
-subsets:
-	for s := 1; s <= all; s += 2 {
-		for u, targets := range g {
-			if s&(1<<u) != 0 && targets&^s != 0 {
-				continue subsets
-			}
-		}
-		result &= s
-	}
-	return result
-}
-
 // Name gives a stable, distinct package name for each vertex.
 func Name(v int) string { return names[v] }
 
@@ -71,7 +40,7 @@ const (
 	fromImports              // at least one explicit import, stale records are possible
 )
 
-func (g Graph) accepts(shape Shape) bool {
+func (g Graph) accepts(shape Shape, reachable int) bool {
 	all := 1<<len(g) - 1
 	switch shape {
 	case allLocks:
@@ -81,7 +50,7 @@ func (g Graph) accepts(shape Shape) bool {
 	case fromImports:
 		return g[0] != 0
 	}
-	if g.reachable() != all {
+	if reachable != all&^1 {
 		return false
 	}
 	switch shape {
@@ -132,9 +101,10 @@ func Run(t *testing.T, shape Shape, contract Contract, collect func(Graph) (mode
 		n = 4
 	}
 	count := 0
-	for mask := 0; mask < 1<<(n*n); mask++ {
-		g := topology(n, mask)
-		if !g.accepts(shape) {
+	table := reachability(t, n)
+	for mask := range table.values {
+		g, reachable := table.topology(n, mask)
+		if !g.accepts(shape, reachable) {
 			continue
 		}
 		doc, err := collect(g)
@@ -143,9 +113,9 @@ func Run(t *testing.T, shape Shape, contract Contract, collect func(Graph) (mode
 		}
 		inventory := (1<<len(g) - 1) &^ 1
 		if shape == fromImports {
-			inventory = g.reachable() &^ 1
+			inventory = reachable
 		}
-		g.check(t, mask, inventory, contract, doc)
+		g.check(t, mask, inventory, reachable, contract, doc)
 		count++
 	}
 	// Guard the size of each bounded space independently of the filters.
@@ -159,7 +129,7 @@ func Run(t *testing.T, shape Shape, contract Contract, collect func(Graph) (mode
 	t.Logf("packages=%d graphs=%d", n, count)
 }
 
-func (g Graph) check(t *testing.T, mask, inventory int, spec Contract, doc model.Document) {
+func (g Graph) check(t *testing.T, mask, inventory, reachable int, spec Contract, doc model.Document) {
 	t.Helper()
 	if spec.Version == "" {
 		spec.Version = "1.0.0"
@@ -262,8 +232,8 @@ func (g Graph) check(t *testing.T, mask, inventory int, spec Contract, doc model
 	if reported != conditional {
 		t.Fatalf("mask=%#x: conditional targets got %b want %b", mask, reported, conditional)
 	}
-	if spec.orphans && orphans != seen&^g.reachable() {
-		want := seen &^ g.reachable()
+	if spec.orphans && orphans != seen&^reachable {
+		want := seen &^ reachable
 		t.Fatalf("mask=%#x: unreachable packages got %b, want %b, adjacency %b", mask, orphans, want, g)
 	}
 	checkProjection(t, mask, doc, false)

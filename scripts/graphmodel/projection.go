@@ -34,6 +34,10 @@ func (f facts) check(t *testing.T, mask int, format string, want facts) {
 	}
 }
 
+func spdxID(id string) string {
+	return fmt.Sprintf("SPDXRef-Package-%x", sha256.Sum256([]byte(id)))
+}
+
 // These models contain flat, unpatched packages, with at most one download
 // URL per occurrence. A conditional declaration is not an unconditional edge.
 func nativeFacts(doc model.Document, spdx bool) facts {
@@ -46,7 +50,7 @@ func nativeFacts(doc model.Document, spdx bool) facts {
 	for _, c := range doc.Components {
 		id := c.ID
 		if spdx {
-			id = fmt.Sprintf("SPDXRef-Package-%x", sha256.Sum256([]byte(c.ID)))
+			id = spdxID(c.ID)
 		}
 		ids[c.ID] = id
 		f.add("package", id, c.Name, c.Version)
@@ -121,11 +125,11 @@ func checkProjection(t *testing.T, mask int, doc model.Document, validate bool) 
 		}
 		nativeFacts(decoded, false).check(t, mask, "ravel-json", nativeFacts(doc, false))
 	}
-	checkCycloneDX(t, mask, doc, validate)
-	checkSPDX(t, mask, doc, validate)
+	checkCycloneDX(t, mask, doc, validate, nativeFacts(doc, false))
+	checkSPDX(t, mask, doc, validate, nativeFacts(doc, true))
 }
 
-func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool) {
+func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, want facts) {
 	t.Helper()
 	var bom struct {
 		Metadata struct {
@@ -151,6 +155,9 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool) {
 	cdx.add("root", bom.Metadata.Component.Ref)
 	refs := map[string]bool{"root": true}
 	for _, c := range bom.Components {
+		if c.Ref == "" || refs[c.Ref] {
+			t.Fatalf("mask=%#x: projection invalid or duplicate CycloneDX ID %q", mask, c.Ref)
+		}
 		refs[c.Ref] = true
 		cdx.add("package", c.Ref, c.Name, c.Version)
 		if c.PURL != "" {
@@ -185,10 +192,10 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool) {
 	if doc.Coverage.GraphState == "complete_for_scope" && len(refs) > 0 {
 		t.Fatalf("mask=%#x: projection missing complete dependency rows %v", mask, refs)
 	}
-	cdx.check(t, mask, "cyclonedx-json", nativeFacts(doc, false))
+	cdx.check(t, mask, "cyclonedx-json", want)
 }
 
-func checkSPDX(t *testing.T, mask int, doc model.Document, validate bool) {
+func checkSPDX(t *testing.T, mask int, doc model.Document, validate bool, want facts) {
 	t.Helper()
 	var out struct {
 		DocumentDescribes []string
@@ -205,8 +212,13 @@ func checkSPDX(t *testing.T, mask int, doc model.Document, validate bool) {
 	if !slices.Equal(out.DocumentDescribes, []string{"SPDXRef-Root"}) {
 		t.Fatalf("mask=%#x: projection invalid SPDX root", mask)
 	}
+	seen := map[string]bool{}
 	for _, p := range out.Packages {
 		id := p.SPDXID
+		if id == "" || seen[id] {
+			t.Fatalf("mask=%#x: projection invalid or duplicate SPDX ID %q", mask, id)
+		}
+		seen[id] = true
 		if id == "SPDXRef-Root" {
 			spdx.add("root", id)
 			continue
@@ -236,5 +248,5 @@ func checkSPDX(t *testing.T, mask int, doc model.Document, validate bool) {
 		}
 		spdx.add("edge", r.SPDXElementID, r.RelatedSPDXElement)
 	}
-	spdx.check(t, mask, "spdx-json", nativeFacts(doc, true))
+	spdx.check(t, mask, "spdx-json", want)
 }
