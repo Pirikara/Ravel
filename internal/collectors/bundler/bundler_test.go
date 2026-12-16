@@ -187,3 +187,124 @@ DEPENDENCIES
 		t.Fatalf("conditional edges leaked into CycloneDX: %s", cdx)
 	}
 }
+
+func TestBundlerPlatformLinksUseBothEndpoints(t *testing.T) {
+	lock := `GEM
+  remote: https://rubygems.org/
+  specs:
+    core (1.0-x86_64-linux)
+      leaf (= 2.0)
+    core (1.0)
+      leaf (= 2.0)
+    leaf (2.0)
+    leaf (2.0-x86_64-linux-gnu)
+    leaf (2.0-x86_64-linux-musl)
+
+PLATFORMS
+  x86_64-linux-musl
+  ruby
+  arm64-darwin
+  x86_64-linux
+  ruby
+
+DEPENDENCIES
+  core
+`
+	doc, err := bundler.Collect(writeLock(t, lock), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]string{"root": "root"}
+	for _, c := range doc.Components {
+		keys[c.ID] = c.Name + "/" + c.Platform
+	}
+	want := map[string]string{
+		"root core/":             "platform=arm64-darwin,ruby",
+		"root core/x86_64-linux": "platform=x86_64-linux,x86_64-linux-musl",
+		"core/ leaf/":            "platform=arm64-darwin,ruby",
+		"core/x86_64-linux leaf/x86_64-linux-gnu":  "platform=x86_64-linux",
+		"core/x86_64-linux leaf/x86_64-linux-musl": "platform=x86_64-linux-musl",
+	}
+	for _, edge := range doc.Edges {
+		key := keys[edge.From] + " " + keys[edge.To]
+		if condition, ok := want[key]; !ok || edge.Condition != condition {
+			t.Fatalf("unexpected link %q: %q", key, edge.Condition)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing links: %v", want)
+	}
+	spdx, err := export.SPDX23(doc)
+	if err != nil || strings.Contains(string(spdx), `"DEPENDS_ON"`) {
+		t.Fatalf("conditional links projected as unconditional: %v %s", err, spdx)
+	}
+}
+
+func TestBundlerVariantSelection(t *testing.T) {
+	for _, tc := range []struct{ name, specs, platform, want, issue string }{
+		{"darwin", "a (1-arm64-darwin)\n    a (1-universal-darwin)", "arm64-darwin-23", "arm64-darwin", ""},
+		{"specific darwin release", "a (1-arm64-darwin)\n    a (1-universal-darwin-23)", "arm64-darwin-23", "universal-darwin-23", ""},
+		{"unversioned darwin", "a (1-arm64-darwin-23)\n    a (1-universal-darwin)", "arm64-darwin", "universal-darwin", ""},
+		{"musl", "a (1-x86_64-linux-gnu)\n    a (1-x86_64-linux-musl)", "x86_64-linux-musl", "x86_64-linux-musl", ""},
+		{"incompatible", "a (1-x86_64-linux-gnu)", "x86_64-linux-musl", "", "unresolved_dependency"},
+		{"no target", "a (1)\n    a (1-java)", "", "", "ambiguous_dependency"},
+		{"different releases", "a (1)\n    a (2-java)", "java", "", "ambiguous_dependency"},
+		{"different sources", "a (1)\n\nGEM\n  remote: https://other.invalid/\n  specs:\n    a (1-java)", "java", "", "ambiguous_dependency"},
+		{"duplicate", "a (1-java)\n    a (1-java)", "java", "", "ambiguous_dependency"},
+		{"tie", "a (1-arm64-darwin-21)\n    a (1-arm64-darwin-22)", "arm64-darwin", "", "ambiguous_dependency"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lock := "GEM\n  remote: https://rubygems.org/\n  specs:\n    " + tc.specs + "\n"
+			if tc.platform != "" {
+				lock += "\nPLATFORMS\n  " + tc.platform + "\n"
+			}
+			doc, err := bundler.Collect(writeLock(t, lock+"\nDEPENDENCIES\n  a\n"), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.issue != "" {
+				for _, problem := range doc.Coverage.Issues {
+					if problem.Code == tc.issue && len(doc.Edges) == 0 && doc.Coverage.GraphState == "partial" {
+						return
+					}
+				}
+			} else if len(doc.Edges) == 1 && doc.Edges[0].Condition == "" {
+				for _, c := range doc.Components {
+					if doc.Edges[0].To == c.ID && c.Platform == tc.want {
+						return
+					}
+				}
+			}
+			t.Fatalf("unexpected selection: %#v %#v", doc.Edges, doc.Coverage)
+		})
+	}
+}
+
+func TestBundlerTieOnlyOmitsAffectedTarget(t *testing.T) {
+	doc, err := bundler.Collect(writeLock(t, `GEM
+  remote: https://rubygems.org/
+  specs:
+    a (1-arm64-darwin-21)
+    a (1-arm64-darwin-22)
+
+PLATFORMS
+  arm64-darwin
+  arm64-darwin-22
+
+DEPENDENCIES
+  a
+`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Edges) != 1 || doc.Edges[0].Condition != "platform=arm64-darwin-22" {
+		t.Fatalf("expected only the exact match: %#v", doc.Edges)
+	}
+	for _, issue := range doc.Coverage.Issues {
+		if issue.Code == "ambiguous_dependency" {
+			return
+		}
+	}
+	t.Fatal("missing ambiguity diagnostic")
+}

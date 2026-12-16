@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'f87a21e56deab5e87264633a1d320ca035457abe'
+CORPUS_COMMIT = '6b6f4d7dfd325dcd93fedd863f36b6890f5d0f90'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -459,7 +459,12 @@ def sorted_values(values):
 def source_selector(ev, case):
     """Canonical logical records; YAML pointers address a decoded document stream."""
     collector,pointer=ev.get('collector'),ev.get('pointer','')
-    if collector=='pnpm-lock' and re.fullmatch(r'/documents/[0-9]+/(?:packages|snapshots)/.+',pointer):
+    if collector == 'bundler-lock':
+        line = ev.get('line')
+        if type(line) is not int or line < 1:
+            return None
+        pointer = f'/lines/{line-1}'
+    elif collector=='pnpm-lock' and re.fullmatch(r'/documents/[0-9]+/(?:packages|snapshots)/.+',pointer):
         pointer=pointer.removeprefix('/documents')
     elif collector=='yarn-berry' and pointer.startswith('/'):
         # A mapping key is one RFC 6901 token, not a synthetic hash or child path.
@@ -511,6 +516,25 @@ def record_dependencies_metric(doc, selected, pop, case):
              'extra':sorted_values(got-want),'unclassified_records':unknown},want==got and not unknown)
 
 
+def bundler_remote_lines(case, pop):
+    # Read only registered, hashed inputs. A remote applies within its own GEM
+    # section, even when another section declares the same URL.
+    result = {}
+    for name in {r['input'] for r in pop['source_records']}:
+        remotes = []
+        gem = specs = False
+        for line, text in enumerate(safe_path(case['home'], name).read_text().splitlines(), 1):
+            if text and not text.startswith(' '):
+                gem, specs, remotes = text == 'GEM', False, []
+            elif gem and text.startswith('  remote: '):
+                remotes.append(line)
+            elif gem and text == '  specs:':
+                specs = True
+            elif specs and len(remotes) == 1 and re.fullmatch(r'    [^ ()]+ \([^()]+\)', text):
+                result[name, f'/lines/{line-1}'] = remotes[0]
+    return result
+
+
 def record_origin_pointer(ev, origin_evidence):
     pointer=ev.get('pointer','');op=origin_evidence.get('pointer','')
     if op==pointer or op.startswith(pointer+'/'):return True
@@ -533,6 +557,7 @@ def source_records_metric(doc, selected, pop, case):
     want_origins = {((gold[r['package']], r['input'], r['pointer']), *expected_origin_key(o))
                     for r in pop['source_records'] for o in r['declared_origins']}
     got, got_origins, unlocated = set(), set(), []
+    remotes = bundler_remote_lines(case, pop) if family == 'gem' else {}
 
     for component in selected:
         located = False
@@ -540,17 +565,20 @@ def source_records_metric(doc, selected, pop, case):
             selector = source_selector(ev, case)
             if selector is None:
                 continue
-            pointer = ev['pointer']
             located = True
             key = coordinate(component, family), *selector
             got.add(key)
             for origin in doc.get('origins', []):
                 oe = origin.get('evidence') or {}
-                op = oe.get('pointer','')
                 if (origin.get('occurrence') != component['id'] or origin.get('status') != 'declared'
                         or origin.get('kind') not in {'declared_registry','download_url','vcs'}
-                        or oe.get('inputPath') != ev.get('inputPath')
-                        or not record_origin_pointer(ev,oe)):
+                        or oe.get('inputPath') != ev.get('inputPath')):
+                    continue
+                if family == 'gem':
+                    if (ev.get('collector') != 'bundler-lock' or oe.get('collector') != 'bundler-lock'
+                            or type(oe.get('line')) is not int or oe['line'] != remotes.get(selector)):
+                        continue
+                elif not record_origin_pointer(ev,oe):
                     continue
                 got_origins.add((key, origin['kind'], origin.get('safeUrl',''), origin.get('revision',''),
                                  origin.get('target','').removeprefix('subdirectory=') if origin.get('target','').startswith('subdirectory=') else ''))
@@ -690,8 +718,9 @@ def score_document(doc, case, scan_root='/input'):
         if 'root_dependencies' in pop.get('metrics', []) and pop.get('ecosystem') not in {'pypi','maven','nuget','golang','cargo','npm','jsr','composer','gem'}:
             unsupported.append('root_dependencies:ecosystem')
         if 'source_records' in pop.get('metrics', []):
-            if pop.get('ecosystem') not in {'npm','cargo','pypi'} or any(
+            if pop.get('ecosystem') not in {'npm','cargo','pypi','gem'} or any(
                     not (pop['ecosystem'] == 'npm' and (r['pointer'].startswith('/packages/') or Path(r['input']).name=='pnpm-lock.yaml' and re.fullmatch(r'/[0-9]+/(packages|snapshots)/.+',r['pointer']) or Path(r['input']).name=='yarn.lock' and re.fullmatch(r'/0/[^/]+',r['pointer'])) or
+                         pop['ecosystem'] == 'gem' and Path(r['input']).name=='Gemfile.lock' and re.fullmatch(r'/lines/(0|[1-9][0-9]*)', r['pointer']) or
                          pop['ecosystem'] == 'cargo' and re.fullmatch(r'/package/[0-9]+', r['pointer']) or
                          pop['ecosystem'] == 'pypi' and Path(r['input']).name in {'uv.lock','poetry.lock','pdm.lock'}
                          and re.fullmatch(r'/package/[0-9]+', r['pointer']))
