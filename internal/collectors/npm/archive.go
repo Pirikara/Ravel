@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -66,7 +67,7 @@ func CollectArchive(file, project string) (model.Document, error) {
 	manifestCount := 0
 	bundled := false
 	var files common.ArchiveFiles
-	payload := map[string]string{}
+	payloadCandidates := map[string]bool{}
 	entryCount := 0
 	for {
 		entry, err := archive.Next()
@@ -83,15 +84,20 @@ func CollectArchive(file, project string) (model.Document, error) {
 		if strings.HasPrefix(entry.Name, "package/node_modules/") {
 			bundled = true
 		}
-		if entry.Typeflag == tar.TypeReg {
-			dir := bundleDir(entry.Name)
-			switch {
-			case entry.Name == "package/npm-shrinkwrap.json" || entry.Name == "package/package-lock.json" || dir != "" && entry.Name == dir+"/package.json":
-				files.Read(entry.Name, entry.Size, archive)
-			case dir != "" && entry.Size > 0:
-				if prev := payload[dir]; prev == "" || entry.Name < prev {
-					payload[dir] = entry.Name
-				}
+		dir := bundleDir(entry.Name)
+		switch {
+		case entry.Name == "package/npm-shrinkwrap.json" || entry.Name == "package/package-lock.json" || dir != "" && entry.Name == dir+"/package.json":
+			files.ReadTar(entry.Name, entry, archive, common.MaxArchiveDescriptors)
+		case dir != "":
+			switch path.Base(entry.Name) {
+			case "package.json", "package-lock.json", "npm-shrinkwrap.json", ".package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb":
+				continue
+			}
+			if _, seen := payloadCandidates[entry.Name]; seen {
+				payloadCandidates[entry.Name] = false
+				files.Partial = true
+			} else {
+				payloadCandidates[entry.Name] = entry.Typeflag == tar.TypeReg && entry.Size > 0
 			}
 		}
 		if entry.Name != "package/package.json" {
@@ -147,6 +153,16 @@ func CollectArchive(file, project string) (model.Document, error) {
 	}
 	doc.Components = append(doc.Components, component)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
+	payload := map[string]string{}
+	for member, valid := range payloadCandidates {
+		if !valid {
+			continue
+		}
+		dir := bundleDir(member)
+		if prev := payload[dir]; prev == "" || member < prev {
+			payload[dir] = member
+		}
+	}
 	addBundles(&doc, files, payload, bundled)
 	common.Finalize(&doc)
 	return doc, nil

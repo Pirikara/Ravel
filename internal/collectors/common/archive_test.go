@@ -1,6 +1,7 @@
 package common
 
 import (
+	"archive/tar"
 	"strings"
 	"testing"
 
@@ -9,16 +10,19 @@ import (
 
 func TestEmbeddedDescriptorLimits(t *testing.T) {
 	var files ArchiveFiles
-	files.Read("dup", 3, strings.NewReader("one"))
-	files.Read("dup", 3, strings.NewReader("two"))
-	files.Read("large", 3<<20, strings.NewReader("x"))
-	files.Read("short", 4, strings.NewReader("two"))
-	files.Read("ok", 2, strings.NewReader("ok"))
+	read := func(name string, size int64, r *strings.Reader) {
+		files.ReadTar(name, &tar.Header{Size: size, Typeflag: tar.TypeReg}, r, MaxArchiveDescriptors)
+	}
+	read("dup", 3, strings.NewReader("one"))
+	read("dup", 3, strings.NewReader("two"))
+	read("large", 3<<20, strings.NewReader("x"))
+	read("short", 4, strings.NewReader("two"))
+	read("ok", 2, strings.NewReader("ok"))
 	if !files.Partial || files.Data["dup"] != nil || files.Data["large"] != nil || files.Data["short"] != nil || string(files.Data["ok"]) != "ok" {
 		t.Fatal(files)
 	}
 	files.total = 16 << 20
-	files.Read("over", 1, strings.NewReader("x"))
+	read("over", 1, strings.NewReader("x"))
 	if files.Data["over"] != nil {
 		t.Fatal("aggregate budget ignored")
 	}

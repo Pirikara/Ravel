@@ -133,7 +133,7 @@ func inspectGem(input io.Reader, file, project, digest string, files *common.Arc
 	case dataCount == 0 || invalidData:
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 	default:
-		name, version, platform, source, homepage, hasDependencies, ok := parseGemMetadata(metadata, &component, metadataPath)
+		name, version, platform, source, homepage, hasDependencies, ok := parseGemMetadata(metadata, &component, metadataPath, &doc)
 		if !ok {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
@@ -189,12 +189,8 @@ func validateGemData(input io.Reader, files *common.ArchiveFiles, budget *int64)
 		if err != nil {
 			return err
 		}
-		if files != nil && h.Typeflag == tar.TypeReg && strings.HasSuffix(h.Name, ".gem") {
-			if len(files.Data) >= 64 {
-				files.Partial = true
-			} else {
-				files.Read("data.tar.gz!/"+h.Name, h.Size, archive)
-			}
+		if files != nil && strings.HasSuffix(h.Name, ".gem") {
+			files.ReadTar("data.tar.gz!/"+h.Name, h, archive, common.MaxNestedPackages)
 		}
 		count++
 		if count > maxGemEntries || limited.N <= 0 {
@@ -210,7 +206,7 @@ func validateGemData(input io.Reader, files *common.ArchiveFiles, budget *int64)
 	return nil
 }
 
-func parseGemMetadata(data []byte, owner *model.Component, member string) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
+func parseGemMetadata(data []byte, owner *model.Component, member string, doc *model.Document) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
 	var document yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&document); err != nil || len(document.Content) != 1 {
@@ -248,12 +244,16 @@ func parseGemMetadata(data []byte, owner *model.Component, member string) (name,
 			return "", "", "", "", "", false, false
 		}
 		hasDependencies = len(dependencies.Content) > 0
+		partial := false
 		for _, dep := range dependencies.Content {
 			name := gemScalar(gemField(dep, "name"))
 			scope := strings.TrimPrefix(gemScalar(gemField(dep, "type")), ":")
-			if name != "" {
-				common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "gem", Name: name, Scope: scope})
+			if !common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "gem", Name: name, Scope: scope}) {
+				partial = true
 			}
+		}
+		if partial {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_inventory_partial"})
 		}
 	}
 	if values := gemField(spec, "metadata"); values != nil {

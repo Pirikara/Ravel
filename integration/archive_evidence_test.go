@@ -14,7 +14,7 @@ func TestArchivePayloadAndReferences(t *testing.T) {
 	const base = stem + "/lib/_vendor/"
 	root := t.TempDir()
 	file := writeSdist(t, root, stem+".tar.gz",
-		sdistMember{stem + "/PKG-INFO", sdistInfo},
+		sdistMember{stem + "/PKG-INFO", strings.Replace(sdistInfo, "external-only", "external-only==2.0.3", 1)},
 		sdistMember{base + "actual-1.0.dist-info/RECORD", "actual/__init__.py,,\n"},
 		sdistMember{base + "actual/__init__.py", "pass\n"},
 		sdistMember{base + "actual-1.0.dist-info/METADATA", "Metadata-Version: 2.2\nName: actual\nVersion: 1.0\n\n"},
@@ -37,7 +37,7 @@ func TestArchivePayloadAndReferences(t *testing.T) {
 			}
 			for _, c := range doc.Components {
 				if c.ID == doc.Edges[0].From {
-					if c.Name != "Example.Core" || len(c.ArchiveReferences) != 3 || c.ArchiveReferences[0].Kind != "locked" || c.ArchiveReferences[1].Name != "actual" {
+					if c.Name != "Example.Core" || len(c.ArchiveReferences) != 3 || c.ArchiveReferences[0].Kind != "locked" || c.ArchiveReferences[1].Name != "actual" || c.ArchiveReferences[2].Requirement != "==2.0.3" {
 						t.Fatal(c)
 					}
 				} else if c.ID != doc.Edges[0].To || c.Name != "actual" || len(c.Hashes) != 0 || len(c.Evidence) != 2 || !strings.HasSuffix(c.Evidence[1].Pointer, "actual/__init__.py") {
@@ -74,6 +74,7 @@ func TestArchiveDiscoveryWithNestedNpmBundles(t *testing.T) {
 		sdistMember{"package/node_modules/@a/lib/node_modules/inner/index.js", "module.exports = 1"},
 		sdistMember{"package/node_modules/@a/lib/node_modules/inner/package.json", `{"name":"inner","version":"3.0.0"}`},
 		sdistMember{"package/node_modules/empty/package.json", `{"name":"empty","version":"4.0.0"}`},
+		sdistMember{"package/node_modules/empty/package-lock.json", `{"lockfileVersion":3,"packages":{}}`},
 		sdistMember{"package/npm-shrinkwrap.json", `{"lockfileVersion":3,"packages":{"node_modules/other":{"version":"5.0.0"}}}`})
 	data, err := exec.Command(executable, "scan", root, "--all", "--recursive", "--include-archives", "--format", "ravel-json").Output()
 	if err != nil {

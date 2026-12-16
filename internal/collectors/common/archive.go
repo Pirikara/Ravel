@@ -1,6 +1,8 @@
 package common
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"cmp"
 	"io"
 	"io/fs"
@@ -19,25 +21,53 @@ type ArchiveFiles struct {
 	Partial bool
 }
 
-func (a *ArchiveFiles) Read(name string, size int64, r io.Reader) {
+const MaxNestedPackages = 64
+const MaxArchiveDescriptors = 4096
+
+// Register paths before checking the file type or budget. Even after reaching
+// the retention limit, a later duplicate invalidates an earlier member.
+func (a *ArchiveFiles) reserve(name string, size int64, regular bool, limit int) bool {
 	if a.Data == nil {
 		a.Data = map[string][]byte{}
 	}
 	if _, ok := a.Data[name]; ok {
 		a.Data[name] = nil
 		a.Partial = true
-		return
+		return false
 	}
-	if !fs.ValidPath(name) || strings.Contains(name, "\\") || len(name) > 1024 || len(a.Data) >= 4096 {
+	if !fs.ValidPath(name) || strings.Contains(name, "\\") || len(name) > 1024 || len(a.Data) >= limit {
 		a.Partial = true
-		return
+		return false
 	}
 	a.Data[name] = nil
-	if size <= 0 || size > 2<<20 || a.total+size > 16<<20 {
+	if !regular || size <= 0 || size > 2<<20 || a.total+size > 16<<20 {
+		a.Partial = true
+		return false
+	}
+	a.total += size
+	return true
+}
+
+func (a *ArchiveFiles) ReadZIP(f *zip.File, limit int) {
+	if !a.reserve(f.Name, int64(f.UncompressedSize64), f.Mode().IsRegular(), limit) {
+		return
+	}
+	r, err := f.Open()
+	if err != nil {
 		a.Partial = true
 		return
 	}
-	a.total += size
+	defer r.Close()
+	a.read(f.Name, int64(f.UncompressedSize64), r)
+}
+
+func (a *ArchiveFiles) ReadTar(name string, h *tar.Header, r io.Reader, limit int) {
+	if a.reserve(name, h.Size, h.Typeflag == tar.TypeReg, limit) {
+		a.read(name, h.Size, r)
+	}
+}
+
+func (a *ArchiveFiles) read(name string, size int64, r io.Reader) {
 	data, err := io.ReadAll(io.LimitReader(r, size+1))
 	if err != nil || int64(len(data)) != size {
 		a.Partial = true

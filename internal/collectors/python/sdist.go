@@ -136,8 +136,8 @@ func readSdistMetadata(stream io.Reader, inventory *archiveInventory) (string, [
 			return "", nil, ErrNotSdist
 		}
 		root = dir
-		if h.Typeflag == tar.TypeReg && inventory.selectMember(p, rel) {
-			inventory.Read(p, h.Size, reader)
+		if inventory.selectMember(p, rel, h.Typeflag == tar.TypeReg) {
+			inventory.ReadTar(p, h, reader, common.MaxArchiveDescriptors)
 		}
 		if rel != "PKG-INFO" {
 			continue

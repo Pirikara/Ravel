@@ -20,7 +20,7 @@ type archiveInventory struct {
 	code map[string]int
 }
 
-func (a *archiveInventory) selectMember(name, rel string) bool {
+func (a *archiveInventory) selectMember(name, rel string, regular bool) bool {
 	if !fs.ValidPath(rel) || strings.Contains(rel, "\\") || len(name) > 1024 {
 		return false
 	}
@@ -38,23 +38,23 @@ func (a *archiveInventory) selectMember(name, rel string) bool {
 		if a.code == nil {
 			a.code = map[string]int{}
 		}
-		a.code[name]++
+		if _, seen := a.code[name]; seen {
+			a.code[name] = 0
+			a.Partial = true
+		} else if regular {
+			a.code[name] = 1
+		} else {
+			a.code[name] = 0
+		}
 	}
 	return false
 }
 
 func (a *archiveInventory) zip(archive *zip.Reader) {
 	for _, f := range archive.File {
-		if !f.Mode().IsRegular() || !a.selectMember(f.Name, f.Name) {
-			continue
+		if a.selectMember(f.Name, f.Name, f.Mode().IsRegular()) {
+			a.ReadZIP(f, common.MaxArchiveDescriptors)
 		}
-		r, err := f.Open()
-		if err != nil {
-			a.Partial = true
-			continue
-		}
-		a.Read(f.Name, int64(f.UncompressedSize64), r)
-		r.Close()
 	}
 }
 
@@ -127,11 +127,15 @@ func recordRequirements(doc *model.Document, c *model.Component, headers []wheel
 		}
 		found = true
 		r, ok := parseInstalledRequirement(h.value)
+		requirement := r.constraint
+		if r.exactVersion != "" {
+			requirement = "==" + r.exactVersion
+		}
 		scope := r.marker
 		if r.extras != "" {
 			scope = "extras=" + r.extras + " " + scope
 		}
-		if !ok || !common.ArchiveRef(c, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "pypi", Name: r.name, Requirement: r.constraint, Scope: strings.TrimSpace(scope)}) {
+		if !ok || !common.ArchiveRef(c, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "pypi", Name: r.name, Requirement: requirement, Scope: strings.TrimSpace(scope)}) {
 			partial = true
 		}
 	}

@@ -170,20 +170,9 @@ func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool)
 	if outer && component.Kind == "package" {
 		var files common.ArchiveFiles
 		for _, f := range archive.File {
-			if !f.Mode().IsRegular() || !strings.EqualFold(path.Ext(f.Name), ".nupkg") {
-				continue
+			if strings.EqualFold(path.Ext(f.Name), ".nupkg") {
+				files.ReadZIP(f, common.MaxNestedPackages)
 			}
-			if len(files.Data) >= 64 {
-				files.Partial = true
-				break
-			}
-			r, err := f.Open()
-			if err != nil {
-				files.Partial = true
-				continue
-			}
-			files.Read(f.Name, int64(f.UncompressedSize64), r)
-			r.Close()
 		}
 		files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
 			z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
