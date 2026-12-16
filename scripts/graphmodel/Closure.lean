@@ -42,4 +42,33 @@ theorem least_fixed_point :
     exact h s ((fixed root).mpr (.inl rfl))
       (fun u w hu e => (fixed w).mpr (.inr ⟨u, hu, e⟩))
 
+-- Use only the edges selected for the output format. An ID shared by two
+-- occurrences would invalidate the lifting step, even for equal coordinates.
+variable {W : Type} (key : V → W)
+
+def projected (a b : W) : Prop :=
+  ∃ u v, key u = a ∧ key v = b ∧ edge u v
+
+theorem projection_iff_path (inj : ∀ a b, key a = key b → a = b) (v : V) :
+    Reach (key root) (projected edge key) (key v) ↔ Reach root edge v := by
+  constructor
+  · have lift : ∀ w, Reach (key root) (projected edge key) w →
+        ∃ u, key u = w ∧ Reach root edge u := by
+      intro w p
+      induction p with
+      | start => exact ⟨root, rfl, .start⟩
+      | step _ e ih =>
+        obtain ⟨x, hx, path⟩ := ih
+        obtain ⟨u, y, hu, hy, move⟩ := e
+        have eq := inj x u (hx.trans hu.symm)
+        subst u
+        exact ⟨y, hy, .step path move⟩
+    intro p
+    obtain ⟨x, hx, path⟩ := lift _ p
+    exact (inj x v hx) ▸ path
+  · intro path
+    induction path with
+    | start => exact .start
+    | step _ e ih => exact .step ih ⟨_, _, rfl, rfl, e⟩
+
 end DependencyGraph
