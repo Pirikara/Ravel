@@ -1,6 +1,8 @@
 package oci
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -33,6 +35,9 @@ func TestGradleImageMigration(t *testing.T) {
 		_, path, _ := strings.Cut(e.InputPath, "!/")
 		if !want[path] {
 			t.Fatalf("unexpected lock evidence: %+v", e)
+		}
+		if e.InputDigest != fmt.Sprintf("sha256:%x", sha256.Sum256(files[path].data)) {
+			t.Fatalf("wrong lock digest for %s: %s", path, e.InputDigest)
 		}
 		delete(want, path)
 	}

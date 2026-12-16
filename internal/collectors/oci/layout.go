@@ -308,6 +308,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	systemBytes, systemLimited := 0, false
 	projectBytes := 0
 	projectLimited := false
+	var omittedGradle omittedGradleLocks
 	rStartupFiles := map[string]databaseState{}
 	javaArchives := map[string]javaArchiveState{}
 	goBinaries := map[string]goBinaryState{}
@@ -333,7 +334,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	var nodeRuntimeHeader *nodeRuntimeHeaderState
 	for i, layer := range choice.layers {
 		relevantPaths := map[string]bool{}
-		for name := range systemFiles {
+		markProjectPath := func(name string) {
 			for current := name; ; current = path.Dir(current) {
 				relevantPaths[current] = true
 				if current == "." {
@@ -341,13 +342,14 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				}
 			}
 		}
+		for name := range systemFiles {
+			markProjectPath(name)
+		}
+		for name := range omittedGradle.names {
+			markProjectPath(name)
+		}
 		for name := range projectFiles {
-			for current := name; ; current = path.Dir(current) {
-				relevantPaths[current] = true
-				if current == "." {
-					break
-				}
-			}
+			markProjectPath(name)
 		}
 		for _, name := range startupPaths {
 			for current := name; ; current = path.Dir(current) {
@@ -523,6 +525,11 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 					delete(systemFiles, name)
 				}
 			}
+			for name := range omittedGradle.names {
+				if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
+					delete(omittedGradle.names, name)
+				}
+			}
 			for name, state := range projectFiles {
 				if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
 					projectBytes -= len(state.data)
@@ -676,6 +683,10 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			systemFiles[name] = state
 		}
 		projectLimited = projectLimited || change.projectLimited
+		omittedGradle.overflow = omittedGradle.overflow || change.omittedGradle.overflow
+		for name := range change.omittedGradle.names {
+			omittedGradle.record(name)
+		}
 		projectNames := make([]string, 0, len(change.projectFiles))
 		for name := range change.projectFiles {
 			projectNames = append(projectNames, name)
@@ -685,6 +696,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			state := change.projectFiles[name]
 			projectBytes -= len(projectFiles[name].data)
 			if _, exists := projectFiles[name]; !exists && len(projectFiles) >= maxImageProjectFiles {
+				omittedGradle.record(name)
 				projectLimited = true
 				continue
 			}
@@ -695,6 +707,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			projectBytes += len(state.data)
 			state.layer = layer.Digest
 			projectFiles[name] = state
+			delete(omittedGradle.names, name)
 		}
 		for name, target := range change.nodeLinks {
 			if target == "" {
@@ -1051,6 +1064,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "composer_package_manifest_scan_limited"})
 	}
 	if projectLimited {
+		omittedGradle.suppressUncertainFallbacks(projectFiles)
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
 	}
 	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && len(nodeRuntimeBinaries) == 0 && nodeRuntimeHeader == nil && bunBinary == nil && len(denoBinaries) == 0 && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
@@ -1919,6 +1933,7 @@ type layerChange struct {
 	systemLimited            bool
 	projectFiles             map[string]imageProjectFile
 	projectLimited           bool
+	omittedGradle            omittedGradleLocks
 	files                    map[string]databaseChange
 	osReleases               map[string]osReleaseChange
 	dpkgNodeLists            map[string]dpkgNodeFileListState
@@ -2164,6 +2179,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 				return layerChange{}, "", fmt.Errorf("duplicate OCI project file: %s", name)
 			}
 			if len(change.projectFiles) >= maxImageProjectFiles {
+				change.omittedGradle.record(name)
 				change.projectLimited = true
 				continue
 			}
