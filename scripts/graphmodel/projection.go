@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -84,9 +85,18 @@ func nativeFacts(doc model.Document, spdx bool) facts {
 		}
 	}
 	seen := map[[2]string]bool{}
+	conditions := map[[4]string]bool{}
 	for _, e := range doc.Edges {
+		if e.Condition != "" {
+			key := [4]string{ids[e.From], ids[e.To], e.Kind, e.Condition}
+			if !conditions[key] {
+				f.add("conditional", key[0], key[1], key[2], key[3])
+				conditions[key] = true
+			}
+			continue
+		}
 		pair := [2]string{e.From, e.To}
-		if e.Condition == "" && !seen[pair] {
+		if !seen[pair] {
 			f.add("edge", ids[e.From], ids[e.To])
 			seen[pair] = true
 		}
@@ -134,7 +144,8 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 	var bom struct {
 		Metadata struct {
 			Component struct {
-				Ref string `json:"bom-ref"`
+				Ref        string `json:"bom-ref"`
+				Properties []struct{ Name, Value string }
 			}
 		}
 		Components []struct {
@@ -143,6 +154,10 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 			Hashes              []model.Hash
 			Properties          []struct{ Name, Value string }
 			ExternalReferences  []struct{ Type, URL string }
+		}
+		Compositions []struct {
+			Aggregate    string
+			Dependencies []string
 		}
 		Dependencies []struct {
 			Ref       string
@@ -153,12 +168,28 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 	decode(t, mask, "cyclonedx-json", raw, err, &bom, validate)
 	var cdx facts
 	cdx.add("root", bom.Metadata.Component.Ref)
+	conditional := map[string]bool{}
+	readConditional := func(from string, properties []struct{ Name, Value string }) {
+		for _, p := range properties {
+			if p.Name != "ravel:conditionalEdge" {
+				continue
+			}
+			var detail struct{ To, Kind, Condition string }
+			if err := json.Unmarshal([]byte(p.Value), &detail); err != nil || detail.Condition == "" {
+				t.Fatalf("mask=%#x: projection cyclonedx-json invalid conditional edge %q", mask, p.Value)
+			}
+			cdx.add("conditional", from, detail.To, detail.Kind, detail.Condition)
+			conditional[from] = true
+		}
+	}
+	readConditional(bom.Metadata.Component.Ref, bom.Metadata.Component.Properties)
 	refs := map[string]bool{"root": true}
 	for _, c := range bom.Components {
 		if c.Ref == "" || refs[c.Ref] {
 			t.Fatalf("mask=%#x: projection invalid or duplicate CycloneDX ID %q", mask, c.Ref)
 		}
 		refs[c.Ref] = true
+		readConditional(c.Ref, c.Properties)
 		cdx.add("package", c.Ref, c.Name, c.Version)
 		if c.PURL != "" {
 			cdx.add("purl", c.Ref, c.PURL)
@@ -180,7 +211,18 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 			}
 		}
 	}
+	if len(conditional) == 0 {
+		if len(bom.Compositions) != 0 {
+			t.Fatalf("mask=%#x: projection cyclonedx-json unexpected completeness annotation", mask)
+		}
+	} else if len(bom.Compositions) != 1 || bom.Compositions[0].Aggregate != "incomplete" ||
+		!slices.Equal(bom.Compositions[0].Dependencies, slices.Sorted(maps.Keys(conditional))) {
+		t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness: got %v want %v", mask, bom.Compositions, conditional)
+	}
 	for _, d := range bom.Dependencies {
+		if conditional[d.Ref] && len(d.DependsOn) == 0 {
+			t.Fatalf("mask=%#x: projection cyclonedx-json conditional source reported as a leaf", mask)
+		}
 		if !refs[d.Ref] {
 			t.Fatalf("mask=%#x: projection duplicate or unknown ref %q", mask, d.Ref)
 		}
@@ -188,6 +230,9 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 		for _, to := range d.DependsOn {
 			cdx.add("edge", d.Ref, to)
 		}
+	}
+	for id := range conditional {
+		delete(refs, id)
 	}
 	if doc.Coverage.GraphState == "complete_for_scope" && len(refs) > 0 {
 		t.Fatalf("mask=%#x: projection missing complete dependency rows %v", mask, refs)
@@ -204,7 +249,7 @@ func checkSPDX(t *testing.T, mask int, doc model.Document, validate bool, want f
 			ExternalRefs                                            []struct{ ReferenceType, ReferenceLocator string }
 			Checksums                                               []struct{ Algorithm, ChecksumValue string }
 		}
-		Relationships []struct{ SPDXElementID, RelatedSPDXElement, RelationshipType string }
+		Relationships []struct{ SPDXElementID, RelatedSPDXElement, RelationshipType, Comment string }
 	}
 	raw, err := export.SPDX23(doc)
 	decode(t, mask, "spdx-json", raw, err, &out, validate)
@@ -243,6 +288,15 @@ func checkSPDX(t *testing.T, mask int, doc model.Document, validate bool, want f
 		}
 	}
 	for _, r := range out.Relationships {
+		if r.RelationshipType == "OTHER" {
+			value, ok := strings.CutPrefix(r.Comment, "ravel:conditionalEdge=")
+			var detail struct{ Kind, Condition string }
+			if !ok || json.Unmarshal([]byte(value), &detail) != nil || detail.Condition == "" {
+				t.Fatalf("mask=%#x: projection spdx-json invalid conditional edge %q", mask, r.Comment)
+			}
+			spdx.add("conditional", r.SPDXElementID, r.RelatedSPDXElement, detail.Kind, detail.Condition)
+			continue
+		}
 		if r.RelationshipType != "DEPENDS_ON" {
 			t.Fatalf("mask=%#x: projection unexpected relationship %+v", mask, r)
 		}

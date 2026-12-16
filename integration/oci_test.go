@@ -869,15 +869,7 @@ func TestOCIPythonInstalledRequirements(t *testing.T) {
 				t.Fatal("CycloneDX omitted definite Python dependencies")
 			}
 		} else {
-			var spdx struct {
-				Relationships []json.RawMessage `json:"relationships"`
-			}
-			if err := json.Unmarshal(out, &spdx); err != nil {
-				t.Fatal(err)
-			}
-			if len(spdx.Relationships) != 10 {
-				t.Fatalf("conditional Python edges entered SPDX: got %d relationships, want 10", len(spdx.Relationships))
-			}
+			checkSPDXLinks(t, out, doc, 10)
 		}
 	}
 }
@@ -1174,15 +1166,7 @@ func TestOCINodeInstalledDependencies(t *testing.T) {
 				t.Fatal("CycloneDX omitted definite Node dependencies")
 			}
 		} else {
-			var spdx struct {
-				Relationships []json.RawMessage `json:"relationships"`
-			}
-			if err := json.Unmarshal(data, &spdx); err != nil {
-				t.Fatal(err)
-			}
-			if len(spdx.Relationships) != 10 {
-				t.Fatalf("conditional Node edges entered SPDX: got %d relationships, want 10", len(spdx.Relationships))
-			}
+			checkSPDXLinks(t, data, doc, 10)
 		}
 	}
 }

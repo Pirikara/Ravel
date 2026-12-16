@@ -93,6 +93,13 @@ jobs:
             --output "$RUNNER_TEMP/ravel-benchmark-results" \
             --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" \
             --timeout-seconds "$BENCHMARK_TIMEOUT"
+      - name: Check CycloneDX and SPDX exports against the scored scans
+        env:
+          RAVEL_BENCHMARK_RESULTS_DIR: ${{ runner.temp }}/ravel-benchmark-results
+          CGO_ENABLED: '0'
+        run: |
+          go test -count=1 -p 2 ./integration -run '^TestBenchmarkExports$'
+          cat "$RAVEL_BENCHMARK_RESULTS_DIR/exports.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the benchmark summary
         if: always()
         run: |

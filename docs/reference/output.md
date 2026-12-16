@@ -2,8 +2,8 @@
 
 | Output | Use it for | Retained detail |
 | --- | --- | --- |
-| `cyclonedx-json` (default) | A standard CycloneDX 1.7 SBOM | Packages and unconditional dependencies; some provenance details as supported by the format. |
-| `spdx-json` | A standard SPDX 2.3 SBOM | Packages, source-qualified PURLs when established, source information/download locations, and unconditional dependencies. |
+| `cyclonedx-json` (default) | A standard CycloneDX 1.7 SBOM | Packages, unconditional dependencies, conditional edge properties and selected provenance. |
+| `spdx-json` | A standard SPDX 2.3 SBOM | Packages, source-qualified PURLs when established, source information/download locations, unconditional dependencies and conditional `OTHER` relationships. |
 | `ravel-json` | Investigation, `explain`, `graph`, `diff`, `merge`, and `enrich` | Evidence, conditional edges, origin and development records, and scan coverage. |
 | `--report FILE` | Checking the result of any output format | Scan issues and `outputLosses` for the chosen format. |
 
@@ -14,6 +14,50 @@
 - `unknown`: The input did not establish a graph or origin for that dimension.
 
 `--strict` writes the requested output and then exits with code **3** if any scan coverage issue remains. A normal successful scan exits **0**; scan or input failures exit **1**, and invalid usage exits **2**. `outputLosses` describe conversion to the chosen format and do not by themselves trigger strict mode.
+
+## Conditional relationships
+
+A lock can describe several targets at once. For example, a gem may depend
+on a different build of a library on Linux and macOS. Ravel keeps the
+condition on each link without selecting a host.
+
+- **CycloneDX 1.7** places a `ravel:conditionalEdge` property on the source
+  component, including `metadata.component` for root links. Its value is a
+  JSON string with `to` (a local `bom-ref`), `kind` and `condition`. Sources
+  with conditional links appear in an `incomplete` dependency composition.
+  A source with only conditional dependencies has no empty `dependsOn` row.
+- **SPDX 2.3** uses an `OTHER` relationship between the source and target
+  SPDX IDs. Its comment starts with `ravel:conditionalEdge=` followed by a
+  JSON object with `kind` and `condition`.
+
+To inspect the conditional links in a CycloneDX file, including those inside
+nested components, run
+
+```sh
+jq '.. | objects | select(has("bom-ref")) | . as $owner |
+    .properties[]? | select(.name == "ravel:conditionalEdge") |
+    (.value | fromjson) + {from: $owner["bom-ref"]}' sbom.cdx.json
+```
+
+For SPDX, read the endpoints from the relationship itself.
+
+```sh
+jq '.relationships[]? | select(.relationshipType == "OTHER") |
+    select((.comment // "") | startswith("ravel:conditionalEdge=")) |
+    (.comment | ltrimstr("ravel:conditionalEdge=") | fromjson) +
+    {from: .spdxElementId, to: .relatedSpdxElement}' sbom.spdx.json
+```
+
+These annotations use a Ravel convention. Readers that only follow
+`dependsOn` or `DEPENDS_ON` see unconditional dependencies. An unconditional
+declaration and a conditional one can coexist for the same pair. Identical
+conditional links with the same role and condition share one annotation.
+Use Ravel JSON for declaration-level evidence. Correlations with an image
+lockfile retain their separate `ravel:lockfileDependency` annotations.
+
+The coverage report counts source declarations under
+`conditional_edges_annotated`, including image lock correlations. Earlier
+versions reported dropped declarations under `conditional_edges_omitted`.
 
 ## Coverage report example
 

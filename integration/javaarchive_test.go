@@ -123,7 +123,7 @@ func TestJavaArchiveCLI(t *testing.T) {
 						for _, r := range sbom.Relationships {
 							counts[r.Type]++
 						}
-						if counts["CONTAINS"] != 2 || counts["DEPENDS_ON"] != 2 || len(sbom.Relationships) != 4 {
+						if counts["CONTAINS"] != 2 || counts["DEPENDS_ON"] != 2 || counts["OTHER"] != 1 || len(sbom.Relationships) != 5 {
 							t.Fatalf("provided WAR JAR became unconditional in SPDX: %d links", len(sbom.Relationships))
 						}
 					}

@@ -136,7 +136,9 @@ Each graph also goes through both JSON exporters. The tests read the serialized
 CycloneDX and SPDX documents and compare packages by occurrence ID. They check
 names, versions, PURLs, hashes, declared registries, download URLs and the exact
 set of unconditional dependency pairs. Two declarations can share a target.
-A conditional edge alone must never establish an unconditional dependency.
+The tests compare both endpoints, role and condition of each conditional
+annotation. A conditional edge alone must never establish an unconditional
+dependency.
 The checks cover flat, unpatched inventories with at most one download URL per
 occurrence. They verify preservation of the specified fields, with platform
 checked in CycloneDX. They do not validate every possible export field.
@@ -159,11 +161,12 @@ The 260 successful parses in these focused checks also go through the embedded
 Ravel, CycloneDX and SPDX schemas. Native JSON must retain conditional edges,
 source records and graph diagnostics.
 
-The manual workflow checks 32 isolated source edits with Go overlays against
+The manual workflow checks 35 isolated source edits with Go overlays against
 the smaller suite. Six exercise lost edges and diagnostics in npm and Bun,
 15 misclassify a package dependency as direct, and one removes the Go graph
-limitation. Four more change dependency matching or conditions. Six alter
-exported identifiers, hashes, locations, conditional edges or deduplication.
+limitation. Four more change dependency matching or conditions. Nine alter
+exported identifiers, hashes, locations, conditional edges, completeness
+annotations or deduplication.
 Each edit must trigger its expected assertion after a passing baseline. These
 checks do not change the ten source edits scored against fixed cases.
 

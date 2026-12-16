@@ -123,12 +123,12 @@ func TestConanLockDiscoveryAndExports(t *testing.T) {
 			}
 		} else {
 			var spdx struct {
-				Packages      []any `json:"packages"`
-				Relationships []any `json:"relationships"`
+				Packages []any `json:"packages"`
 			}
-			if err := json.Unmarshal(out, &spdx); err != nil || len(spdx.Packages) != 4 || len(spdx.Relationships) != 2 {
+			if err := json.Unmarshal(out, &spdx); err != nil || len(spdx.Packages) != 4 {
 				t.Fatalf("Conan SPDX graph: %v %#v", err, spdx)
 			}
+			checkSPDXLinks(t, out, scanConanFixture(t, "conan-v1"), 2)
 		}
 	}
 }

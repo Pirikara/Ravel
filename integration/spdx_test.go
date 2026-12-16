@@ -97,11 +97,6 @@ func TestSPDX23AllFixtures(t *testing.T) {
 						Locator string `json:"referenceLocator"`
 					} `json:"externalRefs"`
 				} `json:"packages"`
-				Relationships []struct {
-					From string `json:"spdxElementId"`
-					Type string `json:"relationshipType"`
-					To   string `json:"relatedSpdxElement"`
-				} `json:"relationships"`
 			}
 			if err := json.Unmarshal(spdxBytes, &output); err != nil {
 				t.Fatal(err)
@@ -183,24 +178,7 @@ func TestSPDX23AllFixtures(t *testing.T) {
 					t.Fatal("SPDX lost npm patch context or treated base tarball hash as patched package checksum")
 				}
 			}
-			unconditional := map[string]bool{}
-			for _, edge := range doc.Edges {
-				if edge.Condition == "" {
-					unconditional[edge.From+"\x00"+edge.To] = true
-				}
-			}
-			if len(output.Relationships) != len(unconditional) {
-				t.Fatalf("conditional edges exported or unconditional edges lost: got %d, want %d", len(output.Relationships), len(unconditional))
-			}
-			for _, rel := range output.Relationships {
-				wantType := "DEPENDS_ON"
-				if name == "wordpress-source" {
-					wantType = "CONTAINS"
-				}
-				if rel.Type != wantType || !ids[rel.From] || !ids[rel.To] {
-					t.Fatalf("invalid SPDX relationship: %+v", rel)
-				}
-			}
+			checkSPDXLinks(t, spdxBytes, doc, -1)
 			if (name == "npm-v3" || name == "npm-v1-optional" || name == "npm-v1-sources" || name == "bun-v2-private" || name == "bun-v2-git-url" || name == "cocoapods-git" || name == "pipenv-sources" || name == "pdm-sources" || name == "deno-remote-unlinked") && (strings.Contains(string(spdxBytes), "hidden") || strings.Contains(string(spdxBytes), "secret")) {
 				t.Fatal("credential leaked into SPDX output")
 			}
@@ -243,4 +221,62 @@ func TestSPDXReproducibleTimestampAndInvalidEpoch(t *testing.T) {
 	if _, err := os.Stat(invalid); !os.IsNotExist(err) {
 		t.Fatal("invalid SOURCE_DATE_EPOCH wrote an SPDX document")
 	}
+}
+
+// Check the complete set, including the direction, role and condition of
+// each annotation. A bare count cannot detect a swap between two targets.
+func checkSPDXLinks(t *testing.T, data []byte, doc model.Document, unconditional int) {
+	t.Helper()
+	var out struct {
+		Relationships []struct{ SPDXElementID, RelatedSPDXElement, RelationshipType, Comment string }
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{"root": "SPDXRef-Root"}
+	for _, c := range doc.Components {
+		hash := sha256.Sum256([]byte(c.ID))
+		ids[c.ID] = "SPDXRef-Package-" + hex.EncodeToString(hash[:])
+	}
+	type link struct{ from, to, relation, kind, condition string }
+	want := map[link]bool{}
+	for _, e := range doc.Edges {
+		if imageLockCorrelation(e) {
+			continue
+		}
+		key := link{from: ids[e.From], to: ids[e.To], relation: "DEPENDS_ON"}
+		if e.Condition != "" {
+			key.relation, key.kind, key.condition = "OTHER", e.Kind, e.Condition
+		} else if e.Kind == "observed" || e.Kind == "contains" {
+			key.relation = "CONTAINS"
+		}
+		want[key] = true
+	}
+	n := 0
+	for _, r := range out.Relationships {
+		key := link{from: r.SPDXElementID, to: r.RelatedSPDXElement, relation: r.RelationshipType}
+		if key.relation == "OTHER" {
+			value, ok := strings.CutPrefix(r.Comment, "ravel:conditionalEdge=")
+			var detail struct{ Kind, Condition string }
+			if !ok || json.Unmarshal([]byte(value), &detail) != nil || detail.Condition == "" {
+				t.Fatalf("invalid conditional relationship: %+v", r)
+			}
+			key.kind, key.condition = detail.Kind, detail.Condition
+		} else {
+			n++
+		}
+		if key.from == "" || key.to == "" || !want[key] {
+			t.Fatalf("unexpected SPDX relationship: %+v", key)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 || unconditional >= 0 && n != unconditional {
+		t.Fatalf("missing SPDX relationships %v, unconditional count %d (expected %d)", want, n, unconditional)
+	}
+}
+
+// Correlations have their own existing annotation format and are verified
+// by the image lockfile integration tests.
+func imageLockCorrelation(e model.Edge) bool {
+	return e.Evidence.Method == "image-lockfile-correlation" && strings.Contains(e.Condition, "lockfile_installation=unverified")
 }
