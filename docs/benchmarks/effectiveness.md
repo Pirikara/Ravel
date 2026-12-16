@@ -82,7 +82,7 @@ factor pairs and keeps contract and diagnostic detections separate.
 
 ## Generated graph checks
 
-The regular Go tests exercise 4,557 generated inputs across 18 collector modes.
+The regular Go tests exercise 4,557 graph inputs across 18 collector modes.
 The manual workflow expands this to 541,712 inputs. Both enumerate assignments
 within explicit bounds. The same topology can appear in multiple formats. These
 counts are separate from the shared corpus and are not statistical samples.
@@ -117,19 +117,51 @@ The reachability oracle intersects all root-containing sets closed under the
   the number of Go processes.
 - Installed databases distinguish installation edges from dependency edges.
   The generators use unambiguous package names and ordinary requirements.
-  Virtual providers, version conflicts and alternative requirements are outside
-  this model.
 
-The manual workflow checks 22 isolated source edits with Go overlays against
+### Occurrence identity and export checks
+
+Each graph also goes through both JSON exporters. The tests read the serialized
+CycloneDX and SPDX documents and compare packages by occurrence ID. They check
+names, versions, PURLs, hashes, declared registries, download URLs and the exact
+set of unconditional dependency pairs. Two declarations can share a target.
+A conditional edge alone must never establish an unconditional dependency.
+The checks cover flat, unpatched inventories with at most one download URL per
+occurrence. They verify preservation of the specified fields, with platform
+checked in CycloneDX. They do not validate every possible export field.
+
+A separate suite generates 129 scenarios in two record orders each. Both orders
+must satisfy the same expectations derived from the input factors. IDs, input
+digests and evidence line numbers may vary. These tests run in both modes.
+
+| Input | Scenarios | What changes |
+| --- | ---: | --- |
+| npm | 96 | Two nested copies of one package. Vary version, download host, integrity, alias, optional role and selector (exact, compatible range or conflict). Include contradictory metadata to test evidence retention. |
+| NuGet | 8 | Two frameworks. Vary requested version, ID casing and whether the second target contains its dependency. |
+| uv | 9 | Cross OS, architecture and Python markers with base, extra and dependency group declarations. Preserve conditions without evaluating them on the host. |
+| dpkg | 8 | Vary the epoch of a virtual provide, provider architecture and installed fallback. |
+| APK | 8 | Cross four advertised versions (absent, below, equal, above) with a second provider present or absent. |
+
+Eight more inputs distinguish zero dependencies, empty bytes, truncated JSON
+and unsupported lock versions in npm and NuGet. Six must return an error.
+The 260 successful parses in these focused checks also go through the embedded
+Ravel, CycloneDX and SPDX schemas. Native JSON must retain conditional edges,
+source records and graph diagnostics.
+
+The manual workflow checks 30 isolated source edits with Go overlays against
 the smaller suite. Six exercise lost edges and diagnostics in npm and Bun,
 15 misclassify a package dependency as direct, and one removes the Go graph
-limitation. Each edit must trigger its expected assertion after a passing baseline.
-These checks do not change the ten source edits scored against fixed cases.
+limitation. Four more change dependency matching or conditions. Four alter
+exported identifiers, hashes, locations or conditional edges. Each edit must
+trigger its expected assertion after a passing baseline. These checks do not
+change the ten source edits scored against fixed cases.
 
 `Closure.lean` proves that the intersection equals path reachability and is the
-least fixed point of adding the root to the successors of a set. The proof covers
-arbitrary graphs. The executable checks cover only the stated finite model.
-Neither verifies the Go source by proof or models installation.
+least fixed point of adding the root to the successors of a set. It also proves
+that mapping a graph through an injective ID function preserves and reflects
+reachability. For exports this applies to the graph after selecting unconditional
+edges. The proof covers arbitrary graphs under these assumptions. The executable
+checks exercise the bounded inputs above. Neither proves the Go implementation
+correct or models installation.
 
 ```sh
 mise exec -- go test -count=1 ./scripts/graphmodel ./internal/collectors/gradle

@@ -197,7 +197,7 @@ func (g Graph) check(t *testing.T, mask, inventory int, spec Contract, doc model
 	got := make(Graph, len(g))
 	hasProjectEdge := false
 	for _, e := range doc.Edges {
-		if spec.project != "" && e.From == "root" && e.To == project && e.Kind == "project" && !hasProjectEdge {
+		if spec.project != "" && e.From == "root" && e.To == project && e.Kind == "project" && e.Condition == "" && !hasProjectEdge {
 			hasProjectEdge = true
 			continue
 		}
@@ -213,8 +213,12 @@ func (g Graph) check(t *testing.T, mask, inventory int, spec Contract, doc model
 		if e.Kind != kind {
 			t.Fatalf("mask=%#x: edge kind %s -> %s got %s, want %s", mask, Name(u), Name(v), e.Kind, kind)
 		}
-		if u != 0 && spec.transitiveCondition != "" && e.Condition != spec.transitiveCondition {
-			t.Fatalf("mask=%#x: expected %s on edge %+v", mask, spec.transitiveCondition, e)
+		condition := ""
+		if u != 0 {
+			condition = spec.transitiveCondition
+		}
+		if e.Condition != condition {
+			t.Fatalf("mask=%#x: expected condition %q on edge %+v", mask, condition, e)
 		}
 		got[u] |= 1 << v
 	}
@@ -262,4 +266,5 @@ func (g Graph) check(t *testing.T, mask, inventory int, spec Contract, doc model
 		want := seen &^ g.reachable()
 		t.Fatalf("mask=%#x: unreachable packages got %b, want %b, adjacency %b", mask, orphans, want, g)
 	}
+	checkProjection(t, mask, doc, false)
 }

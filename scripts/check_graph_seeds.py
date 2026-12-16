@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the generated graphs against isolated collector edits, without Docker."""
+"""Check the generated graphs against isolated collector and export edits, without Docker."""
 import json
 import os
 from pathlib import Path
@@ -47,6 +47,25 @@ def model_edits():
                'before': 'doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"})',
                'after': ''}
     yield 'go-silent-incomplete', omitted, MODELS, 'TestGoSelection', 'missing graph limitation'
+
+    for name, source, before, after, test, reason in [
+        ('npm-ignore-alias-range', 'collectors/npm/requirements', 'return matchesNpmRange(constraint, target)',
+         'return true, true', 'TestNpmOccurrences', 'projection resolution'),
+        ('nuget-ignore-case-folding', 'collectors/nuget/nuget', 'ids[strings.ToLower(depName)]',
+         'ids[depName]', 'TestNuGetOccurrences', 'projection resolution'),
+        ('dpkg-use-provider-version', 'collectors/dpkg/dpkg', 'consider(provider.index, provider.version)',
+         'consider(provider.index, packages[provider.index].version)', 'TestVirtualProviders/dpkg', 'diagnostics'),
+        ('uv-drop-marker', 'collectors/python/python', 'n.resolution, dep.Marker, filtered',
+         'n.resolution, filtered', 'TestUVConditions', 'diagnostics'),
+        ('cdx-drop-purl', 'export/cyclonedx', 'PURL: c.PURL,', '', 'TestNpmOccurrences', 'projection cyclonedx-json'),
+        ('cdx-drop-hash', 'export/cyclonedx', 'Hashes: c.Hashes,', '', 'TestNpmOccurrences', 'projection cyclonedx-json'),
+        ('spdx-drop-download', 'export/spdx', 'item.DownloadLocation = packageDownloadLocation(origins[c.ID], c)',
+         '', 'TestNpmOccurrences', 'projection spdx-json'),
+        ('spdx-promote-conditional', 'export/spdx', 'if e.Condition != "" {',
+         'if false {', 'TestNuGetOccurrences', 'projection spdx-json'),
+    ]:
+        seed = {'file': 'internal/'+source+'.go', 'before': before, 'after': after}
+        yield name, seed, MODELS, test, reason
 
 
 def run():
