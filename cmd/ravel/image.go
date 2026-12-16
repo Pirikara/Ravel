@@ -27,11 +27,15 @@ func runScanImage(reference, platform, format, output, reportPath string, strict
 		return 2
 	}
 	var doc model.Document
+	var an oci.Analyzer
+	if len(options) > 0 {
+		an.Java = options[0].javaIndex
+	}
 	var err error
 	if docker {
-		doc, err = oci.CollectDockerReferenceWithCache(reference, platform, cache)
+		doc, err = an.CollectDockerReferenceWithCache(reference, platform, cache)
 	} else {
-		doc, err = oci.CollectReferenceWithCache(reference, platform, cache)
+		doc, err = an.CollectReferenceWithCache(reference, platform, cache)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)

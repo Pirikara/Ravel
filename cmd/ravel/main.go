@@ -94,7 +94,7 @@ func buildVersion() string {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: ravel version")
 	fmt.Fprintln(os.Stderr, "       ravel aws --network allow [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
-	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
+	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--java-db FILE] [--git-ref REF --network allow] [--git-submodules] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
 	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
@@ -323,6 +323,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	gitSubmodules := fs.Bool("git-submodules", false, "fetch pinned submodules up to three levels in a remote Git scan")
 	document := documentFlags(fs, "scan")
 	document.result = result
+	fs.StringVar(&document.javaDB, "java-db", "", "path to a local Trivy Java DB v1 SQLite file")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -344,6 +345,19 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	if *imageSource != "registry" && *imageSource != "docker" {
 		fmt.Fprintln(os.Stderr, "ravel: --image-source must be registry or docker")
 		return 2
+	}
+	if document.javaDB != "" {
+		if samePath(*output, document.javaDB) || (*report != "" && samePath(*report, document.javaDB)) {
+			fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite the Java DB")
+			return 2
+		}
+		index, err := javaarchive.OpenIndex(document.javaDB)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ravel: --java-db:", err)
+			return 1
+		}
+		defer index.Close()
+		document.javaIndex = index
 	}
 	if *manager == "kubernetes" {
 		if *all || *resolve || *allowExec || *imageSource != "registry" || *configuration != "runtimeClasspath" || *includeTestVendor || *includeBinaries || *includeArchives || *gitRef != "" || *gitSubmodules {
@@ -591,13 +605,13 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		fmt.Fprintln(os.Stderr, "ravel: Swift packages without Package.resolved require --resolve --allow-exec")
 		return 2
 	case selected == "java-archive":
-		doc, err = javaarchive.Collect(lock, project)
+		doc, err = document.javaIndex.Collect(lock, project)
 	case selected == "deb-archive":
 		doc, err = dpkg.CollectArchive(lock, project)
 	case selected == "rpm-archive":
 		doc, err = rpm.CollectArchive(lock, project)
 	case selected == "ruby-gem":
-		doc, err = bundler.CollectArchive(lock, project)
+		doc, err = bundler.CollectArchiveWithIndex(lock, project, document.javaIndex)
 	case selected == "python-sdist":
 		doc, err = python.CollectSdist(lock, project)
 	case selected == "python-egg":
@@ -616,14 +630,15 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		doc = common.NewDocument(path, filepath.Base(scope), "runtime", nil)
 		doc.Coverage.GraphState, doc.Coverage.OriginState = "unknown", "unknown"
 	case selected == "oci":
+		an := oci.Analyzer{Java: document.javaIndex}
 		cache := imageAnalysisCache(*cacheDir, *noCache)
 		if info.IsDir() {
-			doc, err = oci.CollectWithCache(filepath.Dir(lock), project, *platform, cache)
+			doc, err = an.CollectWithCache(filepath.Dir(lock), project, *platform, cache)
 		} else {
-			doc, err = oci.CollectArchiveWithCache(lock, project, *platform, cache)
+			doc, err = an.CollectArchiveWithCache(lock, project, *platform, cache)
 		}
 	default:
-		doc, err = collectStatic(selected, lock, project)
+		doc, err = collectStatic(selected, lock, project, document.javaIndex)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)

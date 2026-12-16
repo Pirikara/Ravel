@@ -148,6 +148,9 @@ func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
 	if options.IncludeBinaries {
 		args = append(args, "--include-binaries")
 	}
+	if options.Document.javaDB != "" {
+		args = append(args, "--java-db", options.Document.javaDB)
+	}
 	if options.IncludeArchives {
 		args = append(args, "--include-archives")
 	}

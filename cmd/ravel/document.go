@@ -5,11 +5,14 @@ import (
 	"flag"
 	"fmt"
 
+	"github.com/Pirikara/Ravel/internal/collectors/javaarchive"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/sbommeta"
 )
 
 type documentOptions struct {
+	javaDB       string
+	javaIndex    *javaarchive.Index
 	result       *model.Document
 	Author       string
 	Email        string
