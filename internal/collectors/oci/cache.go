@@ -278,16 +278,12 @@ func archiveContentDigest(name string) (string, error) {
 // CollectArchiveWithCache hashes archive bytes even on a hit. Names, sizes and
 // modification times alone never establish that an input is unchanged.
 func CollectArchiveWithCache(archive, project, platform string, cache *AnalysisCache) (model.Document, error) {
-	return Analyzer{}.CollectArchiveWithCache(archive, project, platform, cache)
+	return collectCachedArchive(archive, project, platform, archive, cache)
 }
 
-func (an Analyzer) CollectArchiveWithCache(archive, project, platform string, cache *AnalysisCache) (model.Document, error) {
-	return an.collectCachedArchive(archive, project, platform, archive, cache)
-}
-
-func (an Analyzer) collectCachedArchive(archive, project, platform, source string, cache *AnalysisCache) (model.Document, error) {
-	if an.cache(cache) == nil {
-		return an.CollectArchive(archive, project, platform)
+func collectCachedArchive(archive, project, platform, source string, cache *AnalysisCache) (model.Document, error) {
+	if cache == nil {
+		return CollectArchive(archive, project, platform)
 	}
 	digest, err := archiveContentDigest(archive)
 	if err != nil {
@@ -298,7 +294,7 @@ func (an Analyzer) collectCachedArchive(archive, project, platform, source strin
 		entry.hit()
 		return doc, nil
 	}
-	doc, err := an.CollectArchive(archive, project, platform)
+	doc, err := CollectArchive(archive, project, platform)
 	if err != nil {
 		return model.Document{}, err
 	}

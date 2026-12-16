@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/Pirikara/Ravel/internal/collectors/kubernetes"
-	"github.com/Pirikara/Ravel/internal/collectors/oci"
 )
 
 func runScanKubernetes(path, platform, network, format, output, report string, strict, recursive, noCache, progress bool, cacheDir string, document documentOptions) int {
@@ -49,7 +48,7 @@ func runScanKubernetes(path, platform, network, format, output, report string, s
 			}
 		}
 	}
-	plan, err := kubernetes.Read(path, recursive, document.MetadataFile, document.javaDB)
+	plan, err := kubernetes.Read(path, recursive, document.MetadataFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
@@ -60,7 +59,7 @@ func runScanKubernetes(path, platform, network, format, output, report string, s
 			return 2
 		}
 	}
-	doc, err := kubernetes.CollectWithAnalyzer(plan, platform, imageAnalysisCache(cacheDir, noCache), oci.Analyzer{Java: document.javaIndex})
+	doc, err := kubernetes.Collect(plan, platform, imageAnalysisCache(cacheDir, noCache))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1

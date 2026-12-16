@@ -2,7 +2,6 @@ package model
 
 // Evidence methods for Java archive identities.
 const (
-	JavaDBMatch       = "java-db-sha1"
 	JavaManifestMatch = "java-manifest-filename"
 	JavaPOMMatch      = "java-pom-filename"
 )

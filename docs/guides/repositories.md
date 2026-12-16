@@ -36,7 +36,7 @@ ravel scan app.jar --format ravel-json
 ravel scan image.oci.tar --format cyclonedx-json
 ```
 
-The default scan needs no database. If an archive lacks Maven properties,
+Java archive scans run locally without a database. If an archive lacks Maven properties,
 Ravel checks a single embedded Maven POM against its directory and release
 filename. It can also match the filename to the main section of
 `META-INF/MANIFEST.MF`. Per-entry attributes do not describe the whole JAR.
@@ -54,51 +54,6 @@ both fields and its SHA-256. The PURL stays empty and coverage reports
 `artifact_identity_unresolved`. A JAR inside a Ruby gem or NuGet package
 can have a Maven PURL while its observed location remains local. This
 does not establish which repository supplied the bytes.
-
-### Identify Java archives by digest
-
-Use `--java-db FILE` to look up missing Maven coordinates in a local
-[Trivy Java DB](https://github.com/aquasecurity/trivy-java-db) v1 SQLite
-snapshot. Ravel opens the file read-only and performs the lookup offline.
-It never launches Trivy or downloads the index. Without the flag, archive
-scans use only the supplied inputs.
-
-If you already have a snapshot, start with the second command. The first
-command is an optional way to obtain one using Trivy.
-
-```sh
-trivy image --cache-dir "$HOME/.cache/trivy" --download-java-db-only
-db="$HOME/.cache/trivy/java-db/trivy-java.db"
-ravel scan app.jar --java-db "$db" --format ravel-json
-ravel scan . --all --recursive --include-archives --java-db "$db"
-ravel scan image.oci.tar --java-db "$db"
-```
-
-The lookup covers JARs and WARs, including supported nested JARs, Java
-payloads in RubyGems and NuGet packages, and archives in container images.
-Image scans bypass the analysis cache when the flag is set. For reproducible
-results, keep the same snapshot throughout a scan and across repeat runs.
-
-Ravel preserves the SHA-256 of the archive. Java DB v1 indexes the archive
-type and SHA-1. A single matching record supplies a candidate group, artifact
-and version. The same bytes can be published under different coordinates, so
-a digest alone cannot override a descriptor or establish the distribution
-source. A shaded library may supply the only descriptor inside another JAR.
-When the digest and exact `artifact-version.jar` filename agree on a different
-artifact, Ravel uses that identity and records the foreign descriptor in
-`archive_coordinate_conflict`. A matching JRuby declaration and full path
-retain precedence. Missing or ambiguous database rows leave any existing
-identity intact.
-If the filename names the same artifact with a different dotted release
-version, Ravel reports the candidate in `java_db_version_conflict` and
-discards the database match. The version remains unresolved unless another
-accepted source, such as an embedded Maven descriptor, supplies it.
-Renamed archives can still match by digest.
-
-Look for `java-db-sha1` in the component's Ravel JSON evidence, the CycloneDX
-`ravel:identityMethod` property or the SPDX package comment. Missing or
-incompatible database files fail the scan. Check coverage for
-`java_db_lookup_failed` and `java_db_ambiguous` if individual lookups fail.
 
 ### What an archive contains
 

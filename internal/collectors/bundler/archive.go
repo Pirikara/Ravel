@@ -30,10 +30,6 @@ const maxGemUnpackedBytes = 512 << 20
 // CollectArchive observes a RubyGems archive. A .gem file does not prove
 // which registry served it, so its package identity has no RubyGems PURL.
 func CollectArchive(file, project string) (model.Document, error) {
-	return CollectArchiveWithIndex(file, project, nil)
-}
-
-func CollectArchiveWithIndex(file, project string, idx *javaarchive.Index) (model.Document, error) {
 	input, err := os.Open(file)
 	if err != nil {
 		return model.Document{}, err
@@ -60,7 +56,7 @@ func CollectArchiveWithIndex(file, project string, idx *javaarchive.Index) (mode
 	if err != nil {
 		return model.Document{}, err
 	}
-	files.jars.Append(&doc, idx)
+	files.jars.Append(&doc)
 	files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
 		return inspectGem(bytes.NewReader(data), file, project, fmt.Sprintf("%x", sha256.Sum256(data)), nil, &budget)
 	})

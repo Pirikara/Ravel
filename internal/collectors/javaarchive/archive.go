@@ -3,12 +3,10 @@ package javaarchive
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
-	"hash"
 	"io"
 	"os"
 	"path"
@@ -34,10 +32,6 @@ type coordinate struct {
 // Collect inventories the submitted archive and physically bundled Java
 // libraries. It does not infer dependencies from filenames or shaded classes.
 func Collect(file, project string) (model.Document, error) {
-	return (*Index)(nil).Collect(file, project)
-}
-
-func (idx *Index) Collect(file, project string) (model.Document, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return model.Document{}, err
@@ -58,29 +52,15 @@ func (idx *Index) Collect(file, project string) (model.Document, error) {
 		return model.Document{}, err
 	}
 	hasher := sha256.New()
-	var output io.Writer = hasher
-	var legacy hash.Hash
-	if idx != nil {
-		legacy = sha1.New()
-		output = io.MultiWriter(hasher, legacy)
-	}
-	if _, err := io.Copy(output, f); err != nil {
+	if _, err := io.Copy(hasher, f); err != nil {
 		return model.Document{}, err
 	}
 	wholeHash := hex.EncodeToString(hasher.Sum(nil))
-	var key []byte
-	if legacy != nil {
-		key = legacy.Sum(nil)
-	}
-	return idx.collectArchive(archive, wholeHash, file, project, key)
+	return collectArchive(archive, wholeHash, file, project)
 }
 
 // CollectBytes inspects an archive already read from a bounded OCI layer entry.
 func CollectBytes(data []byte, source, project string) (model.Document, error) {
-	return (*Index)(nil).CollectBytes(data, source, project)
-}
-
-func (idx *Index) CollectBytes(data []byte, source, project string) (model.Document, error) {
 	if len(data) == 0 || len(data) > MaxInstalledArchiveBytes {
 		return model.Document{}, fmt.Errorf("Java archive is empty or exceeds installed archive size limit")
 	}
@@ -89,14 +69,10 @@ func (idx *Index) CollectBytes(data []byte, source, project string) (model.Docum
 		return model.Document{}, fmt.Errorf("invalid Java archive: %w", err)
 	}
 	hash := sha256.Sum256(data)
-	var key [sha1.Size]byte
-	if idx != nil {
-		key = sha1.Sum(data)
-	}
-	return idx.collectArchive(archive, hex.EncodeToString(hash[:]), source, project, key[:])
+	return collectArchive(archive, hex.EncodeToString(hash[:]), source, project)
 }
 
-func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project string, key []byte) (model.Document, error) {
+func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model.Document, error) {
 	if len(archive.File) > maxArchiveEntries {
 		return model.Document{}, fmt.Errorf("Java archive has too many entries")
 	}
@@ -114,7 +90,7 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 	outerEvidence := artifactEvidence(file, wholeHash, "/", "java-archive")
 	outer := model.Component{ID: outerRef, Kind: "application", Name: outerName, Hashes: []model.Hash{{Alg: "SHA-256", Content: wholeHash}}, Evidence: []model.Evidence{outerEvidence}}
 	manifestBudget := metadataBudget(8 << 20)
-	idx.populate(&doc, &outer, archive, outerName, "", key, outerCoord, outerAmbiguous, &manifestBudget)
+	populate(&doc, &outer, archive, outerName, "", outerCoord, outerAmbiguous, &manifestBudget)
 	doc.Components = append(doc.Components, outer)
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: outerRef, Kind: "direct", Evidence: outerEvidence})
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: outer.Name})
@@ -160,16 +136,12 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_archive_metadata", Name: name})
 		}
 		componentName := path.Base(name)
-		var memberKey [sha1.Size]byte
-		if idx != nil {
-			memberKey = sha1.Sum(content)
-		}
 		digest := sha256.Sum256(content)
 		hash := hex.EncodeToString(digest[:])
 		ref := "java-archive:" + common.ID(file+"|"+name+"|"+hash)
 		ev := artifactEvidence(file, wholeHash, "/"+name, "java-archive")
 		component := model.Component{ID: ref, Kind: "package", Name: componentName, Hashes: []model.Hash{{Alg: "SHA-256", Content: hash}}, Evidence: []model.Evidence{ev}}
-		idx.populate(&doc, &component, nested, name, name+"/", memberKey[:], coord, ambiguous, &manifestBudget)
+		populate(&doc, &component, nested, name, name+"/", coord, ambiguous, &manifestBudget)
 		doc.Components = append(doc.Components, component)
 		// Classpath visibility can be conditional even though the JAR is always present.
 		doc.Edges = append(doc.Edges, model.Edge{From: outerRef, To: ref, Kind: "contains", Evidence: ev})

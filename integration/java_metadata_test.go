@@ -2,12 +2,42 @@ package integration_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestJavaUnidentifiedArchiveRetainsEvidence(t *testing.T) {
+	jar := embeddedZIP(t, gemTestEntry{"example/Leaf.class", []byte("fixture")})
+	digest := sha256.Sum256(jar)
+	dir := t.TempDir()
+	name := "leaf-1.2.3.jar"
+	file := filepath.Join(dir, name)
+	qualityWrite(t, file, jar)
+	for _, scan := range []struct {
+		target string
+		args   []string
+	}{
+		{file, nil},
+		{dir, []string{"--all", "--recursive", "--include-archives"}},
+	} {
+		doc, output, code := ociTestScan(t, scan.target, scan.args...)
+		if code != 0 || len(doc.Components) != 1 || !hasArchiveIssue(doc, "artifact_identity_unresolved") {
+			t.Fatal(doc, output)
+		}
+		c := doc.Components[0]
+		if c.Name != name || c.Version != "" || c.PURL != "" || len(c.Hashes) != 1 || c.Hashes[0].Alg != "SHA-256" || c.Hashes[0].Content != hex.EncodeToString(digest[:]) {
+			t.Fatal(c)
+		}
+		if len(c.Evidence) != 1 || filepath.Base(c.Evidence[0].InputPath) != name || c.Evidence[0].Method != "artifact-inspection" {
+			t.Fatal(c.Evidence)
+		}
+	}
+}
 
 func TestJavaLocalMetadata(t *testing.T) {
 	const base = "Manifest-Version: 1.0\r\nImplementation-Title: leaf\r\nImplementation-Version: 2.4\r\n"
@@ -124,22 +154,18 @@ func TestJavaMetadataContainers(t *testing.T) {
 	}
 }
 
-func TestJavaEmbeddedPOMPrecedence(t *testing.T) {
+func TestJavaEmbeddedPOM(t *testing.T) {
 	jar := embeddedZIP(t, gemTestEntry{"META-INF/maven/org.example/leaf/pom.xml", []byte("<project><groupId>org.example</groupId><artifactId>leaf</artifactId><version>2.4</version></project>")})
 	file := filepath.Join(t.TempDir(), "host.nupkg")
 	qualityWrite(t, file, embeddedZIP(t, gemTestEntry{"host.nuspec", []byte("<package><metadata><id>host</id><version>1.0</version></metadata></package>")}, gemTestEntry{"lib/leaf-2.4.jar", jar}))
-	for _, flags := range [][]string{nil, {"--java-db", javaIndexFixture(t, jar)}} {
-		doc, out, code := ociTestScan(t, file, flags...)
-		if code != 0 || len(doc.Components) != 2 {
-			t.Fatal(doc, out)
-		}
-		for _, c := range doc.Components {
-			if c.Name == "host" {
-				continue
-			}
-			if c.PURL != "pkg:maven/org.example/leaf@2.4" || len(c.Evidence) != 2 || c.Evidence[1].Method != "java-pom-filename" {
-				t.Fatal(c)
-			}
+	doc, out, code := ociTestScan(t, file)
+	if code != 0 || len(doc.Components) != 2 {
+		t.Fatal(doc, out)
+	}
+	for _, c := range doc.Components {
+		if c.PURL == "pkg:maven/org.example/leaf@2.4" && len(c.Evidence) == 2 && c.Evidence[1].Method == "java-pom-filename" {
+			return
 		}
 	}
+	t.Fatal(doc)
 }

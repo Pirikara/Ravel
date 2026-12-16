@@ -31,10 +31,6 @@ func CollectReference(reference, requestedPlatform string) (model.Document, erro
 // CollectReferenceWithCache resolves the registry reference on every call,
 // including authentication, before looking up its immutable selected manifest.
 func CollectReferenceWithCache(reference, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
-	return Analyzer{}.CollectReferenceWithCache(reference, requestedPlatform, cache)
-}
-
-func (an Analyzer) CollectReferenceWithCache(reference, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
 	platform, err := referencePlatform(requestedPlatform)
 	if err != nil {
 		return model.Document{}, err
@@ -53,7 +49,7 @@ func (an Analyzer) CollectReferenceWithCache(reference, requestedPlatform string
 	if err != nil {
 		return model.Document{}, fmt.Errorf("fetch image %s: %w", ref.Name(), err)
 	}
-	return an.collectRegistryImage(img, ref, platform, cache)
+	return collectRegistryImage(img, ref, platform, cache)
 }
 
 // CollectDeploymentImage scans a manifest identified by the deployment. For an
@@ -100,10 +96,10 @@ func CollectDeploymentImage(ctx context.Context, reference, requestedPlatform st
 	if !platformName.MatchString(selected) || requestedPlatform != "" && !matchesPlatform(requestedPlatform, selected) {
 		return model.Document{}, errors.New("image platform disagrees with deployment")
 	}
-	return Analyzer{}.collectRegistryImage(img, ref, platform, cache)
+	return collectRegistryImage(img, ref, platform, cache)
 }
 
-func (an Analyzer) collectRegistryImage(img v1.Image, ref name.Reference, platform v1.Platform, cache *AnalysisCache) (model.Document, error) {
+func collectRegistryImage(img v1.Image, ref name.Reference, platform v1.Platform, cache *AnalysisCache) (model.Document, error) {
 	rawManifest, err := img.RawManifest()
 	if err != nil {
 		return model.Document{}, err
@@ -138,7 +134,7 @@ func (an Analyzer) collectRegistryImage(img v1.Image, ref name.Reference, platfo
 	}
 	project := path.Base(ref.Context().RepositoryStr())
 	source := ref.Context().Name() + "@" + digest.String()
-	entry := an.cache(cache).entry("registry", digest.String(), project, selectedPlatform, source)
+	entry := cache.entry("registry", digest.String(), project, selectedPlatform, source)
 	if doc, ok := entry.load(); ok {
 		entry.hit()
 		return doc, nil
@@ -155,7 +151,7 @@ func (an Analyzer) collectRegistryImage(img v1.Image, ref name.Reference, platfo
 	if err := imageLayout.AppendImage(img, layout.WithPlatform(platform)); err != nil {
 		return model.Document{}, fmt.Errorf("download image %s: %w", ref.Name(), err)
 	}
-	doc, err := an.CollectWithCache(temp, project, selectedPlatform, nil)
+	doc, err := Collect(temp, project, selectedPlatform)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -174,10 +170,6 @@ func CollectDockerReference(reference, requestedPlatform string) (model.Document
 // CollectDockerReferenceWithCache still asks Docker to save the current image;
 // a mutable daemon tag is never used as a content identity.
 func CollectDockerReferenceWithCache(reference, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
-	return Analyzer{}.CollectDockerReferenceWithCache(reference, requestedPlatform, cache)
-}
-
-func (an Analyzer) CollectDockerReferenceWithCache(reference, requestedPlatform string, cache *AnalysisCache) (model.Document, error) {
 	if _, err := referencePlatform(requestedPlatform); err != nil {
 		return model.Document{}, err
 	}
@@ -205,7 +197,7 @@ func (an Analyzer) CollectDockerReferenceWithCache(reference, requestedPlatform 
 	if closeErr != nil {
 		return model.Document{}, closeErr
 	}
-	doc, err := an.collectCachedArchive(temp.Name(), path.Base(ref.Context().RepositoryStr()), requestedPlatform, "docker:"+reference, cache)
+	doc, err := collectCachedArchive(temp.Name(), path.Base(ref.Context().RepositoryStr()), requestedPlatform, "docker:"+reference, cache)
 	if err != nil {
 		return model.Document{}, err
 	}
