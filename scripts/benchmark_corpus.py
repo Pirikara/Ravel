@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'd8b1b617fe792ceb4cd30920e5084c61bcef60e4'
+CORPUS_COMMIT = '69e744a8dfe006889e0d779db5ae701b1bfd4b94'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',

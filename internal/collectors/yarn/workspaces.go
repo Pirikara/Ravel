@@ -178,16 +178,12 @@ func classicWorkspaceTarget(doc *model.Document, workspaces []classicWorkspace, 
 		issue("ambiguous_dependency")
 		return "", false
 	}
-	version, err := semver.StrictNewVersion(candidates[0].manifest.Version)
-	if err != nil {
+	version := candidates[0].manifest.Version
+	if _, err := semver.StrictNewVersion(version); err != nil {
 		issue("workspace_version_unresolved")
 		return "", false
 	}
-	constraint, err := semver.NewConstraint(required)
-	if err != nil { // Non-semver locators are not Yarn Classic workspace links.
-		return "", true
-	}
-	if constraint.Check(version) {
+	if matches, verified := common.NodeRange(required, version); verified && matches {
 		return candidates[0].ref, true
 	}
 	return "", true // Yarn installs the registry version for an incompatible range.

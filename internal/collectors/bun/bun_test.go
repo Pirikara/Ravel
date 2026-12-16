@@ -91,3 +91,11 @@ func TestFlatOverrideRequiresVerifiedLockedTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestPrereleaseOnAnotherMinorIsNotSelected(t *testing.T) {
+	doc := collectLock(t, `{"lockfileVersion":1,"workspaces":{"":{"dependencies":{"leaf":">= 1.2.0-alpha"}}},
+    "packages":{"leaf":["leaf@1.3.0-alpha"]}}`)
+	if len(doc.Components) != 1 || len(doc.Edges) != 0 || doc.Coverage.GraphState != "partial" {
+		t.Fatalf("mismatched prerelease selected: %+v", doc)
+	}
+}

@@ -407,15 +407,7 @@ func matchesBunRequirement(required string, entry item) (matches, verified bool)
 	if entry.version == "" {
 		return true, false
 	}
-	version, err := semver.StrictNewVersion(entry.version)
-	if err != nil {
-		return true, false
-	}
-	constraint, err := semver.NewConstraint(required)
-	if err != nil {
-		return true, false
-	}
-	return constraint.Check(version), true
+	return common.NodeRange(required, entry.version)
 }
 
 func splitIdentifier(s string) (string, string, bool) {

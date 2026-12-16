@@ -4,7 +4,7 @@ import (
 	"path"
 	"strings"
 
-	semver "github.com/Masterminds/semver/v3"
+	"github.com/Pirikara/Ravel/internal/collectors/common"
 )
 
 func matchesNpmRequirementAt(required string, target *item, location string) (bool, bool) {
@@ -50,13 +50,5 @@ func matchesNpmRequirement(required string, target *item) (matches, verified boo
 }
 
 func matchesNpmRange(required string, target *item) (matches, verified bool) {
-	wanted, err := semver.NewConstraint(required)
-	if err != nil {
-		return true, false
-	}
-	selected, err := semver.StrictNewVersion(target.data.Version)
-	if err != nil {
-		return true, false
-	}
-	return wanted.Check(selected), true
+	return common.NodeRange(required, target.data.Version)
 }
