@@ -122,7 +122,7 @@ download sizes, offline use, and CI exit codes.
 | **SPDX 2.3** · `spdx-json` | SPDX-compatible inventory workflows |
 | **Ravel JSON** · `ravel-json` | Evidence inspection, conditional relationships, diffing, and merging |
 
-Choose a format with `--format` and save coverage separately with `--report`. Standard exports carry the relationships Ravel can assert unconditionally; native JSON retains the conditional graph.
+Choose a format with `--format` and save coverage separately with `--report`. Both standard exports preserve conditional links as [Ravel annotations](docs/reference/output.md#conditional-relationships). Tools that only read `dependsOn` or `DEPENDS_ON` see the unconditional graph.
 
 Recorded source URLs describe declarations or installation metadata. Inferred package identities and unresolved provenance remain distinguishable. See [source identity and provenance limits](docs/reference/limitations.md#package-identity-and-sources) before treating a registry URL as proof of acquisition.
 

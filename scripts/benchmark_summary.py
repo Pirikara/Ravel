@@ -79,7 +79,7 @@ def graph_details(graphs):
     n = graphs['export']['assignments']
     orders = graphs['export']['orders']
     return lines + ['', f'出力専用の検査は {n:,} 通り × {orders} 順序 × 2 形式で計 {n*orders*2:,} 出力です。'
-                    '条件付きの宣言しかない依存先は無条件の関係として出さず、'
+                    '条件付きの関係は依存元・依存先・種類・条件を注記として保持し、'
                     '無条件の宣言が複数あっても同じ依存先は一度だけ出します。', '', '</details>']
 
 

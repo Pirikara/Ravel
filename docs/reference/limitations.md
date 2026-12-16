@@ -32,7 +32,7 @@ Find the format in the [supported input matrix](supported-inputs.md), then use t
 
 - **Static data has boundaries.** SwiftPM pins and Gradle lockfiles do not contain complete dependency graphs. Go `go.mod` lists declared modules without proving the selected build list, and Go vendor data and Pub lockfiles do not establish every transitive edge. Maven POMs are not effective POMs: only same-POM version/scope management defaults are applied, while parent models and imported BOMs require resolution; and Poetry/Composer manifest freshness is not verified.
 
-- **Some choices remain conditional.** Python markers and extras, npm peers, NuGet target frameworks, Cargo features and targets, and CocoaPods targets can require an environment or target selection. These edges remain in Ravel JSON and are omitted from unconditional standard-format dependency lists.
+- **Some choices remain conditional.** Python markers and extras, npm peers, NuGet target frameworks, Cargo features and targets, and CocoaPods targets can require an environment or target selection. Readers must understand [Ravel annotations](output.md#conditional-relationships) to recover these links from CycloneDX and SPDX. Ravel JSON retains the original declarations.
 
 - **Some input versions are unsupported.** Binary `bun.lockb` is rejected; create a text `bun.lock` with Bun before scanning. Unknown lockfile versions and unparsed features are reported or rejected rather than silently guessed.
 

@@ -37,6 +37,8 @@ func TestExportOracle(t *testing.T) {
 				edge := model.Edge{From: ids[e.from], To: ids[e.to], Kind: role}
 				if role == "optional" {
 					edge.Condition = "optional"
+					wantCDX.add("conditional", ids[e.from], ids[e.to], "optional", "optional")
+					wantSPDX.add("conditional", spdx[e.from], spdx[e.to], "optional", "optional")
 					doc.Coverage.GraphState = "partial"
 				}
 				doc.Edges = append(doc.Edges, edge)

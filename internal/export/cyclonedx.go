@@ -66,12 +66,13 @@ type dependency struct {
 }
 
 type bom struct {
-	BomFormat    string       `json:"bomFormat"`
-	SpecVersion  string       `json:"specVersion"`
-	Version      int          `json:"version"`
-	Metadata     any          `json:"metadata"`
-	Components   []component  `json:"components"`
-	Dependencies []dependency `json:"dependencies,omitempty"`
+	Compositions []composition `json:"compositions,omitempty"`
+	BomFormat    string        `json:"bomFormat"`
+	SpecVersion  string        `json:"specVersion"`
+	Version      int           `json:"version"`
+	Metadata     any           `json:"metadata"`
+	Components   []component   `json:"components"`
+	Dependencies []dependency  `json:"dependencies,omitempty"`
 }
 
 func CycloneDX(doc model.Document) ([]byte, error) {
@@ -202,6 +203,10 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		item.Properties = append(item.Properties, archiveAnnotations(c)...)
 		out.Components = append(out.Components, item)
 	}
+	conditional, err := annotateConditionalEdges(doc, &root, &out)
+	if err != nil {
+		return nil, err
+	}
 	edges := map[string][]string{}
 	for _, e := range doc.Edges {
 		if e.Condition != "" || e.Kind == "observed" || e.Kind == "contains" {
@@ -215,7 +220,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 	}
 	for _, ref := range refs {
 		children := edges[ref]
-		if len(children) == 0 && doc.Coverage.GraphState != "complete_for_scope" {
+		if len(children) == 0 && (conditional[ref] || doc.Coverage.GraphState != "complete_for_scope") {
 			continue
 		}
 		sort.Strings(children)
@@ -227,7 +232,6 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		}
 		out.Dependencies = append(out.Dependencies, dependency{Ref: ref, DependsOn: children})
 	}
-	var err error
 	root, out.Components, err = nestContainedComponents(root, out.Components, doc.Edges)
 	if err != nil {
 		return nil, err

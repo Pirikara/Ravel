@@ -23,17 +23,14 @@ func Losses(doc model.Document, format string) []Loss {
 			losses = append(losses, Loss{Code: code, Count: count})
 		}
 	}
-	conditional, edgeKinds, annotatedEdges := 0, 0, 0
+	edgeKinds, annotatedEdges := 0, 0
 	for _, edge := range doc.Edges {
-		if isImageLockEdge(edge) {
+		if edge.Condition != "" {
 			annotatedEdges++
-		} else if edge.Condition != "" {
-			conditional++
 		} else if edge.Kind != "" && edge.Kind != "contains" {
 			edgeKinds++
 		}
 	}
-	add("conditional_edges_omitted", conditional)
 	add("conditional_edges_annotated", annotatedEdges)
 	add("edge_kinds_omitted", edgeKinds)
 	evidence := 0

@@ -43,9 +43,10 @@ type spdxPackage struct {
 }
 
 type spdxRelationship struct {
-	From string `json:"spdxElementId"`
-	Type string `json:"relationshipType"`
-	To   string `json:"relatedSpdxElement"`
+	Comment string `json:"comment,omitempty"`
+	From    string `json:"spdxElementId"`
+	Type    string `json:"relationshipType"`
+	To      string `json:"relatedSpdxElement"`
 }
 
 type spdxDocument struct {
@@ -66,8 +67,8 @@ type spdxCreationInfo struct {
 	Creators []string `json:"creators"`
 }
 
-// SPDX23 exports selected package occurrences and unconditional dependency edges.
-// Ravel JSON remains the source for evidence, conditional edges, and coverage.
+// SPDX23 keeps conditional links separate from DEPENDS_ON and CONTAINS.
+// Ravel JSON remains the source for declaration evidence and scan coverage.
 func SPDX23(doc model.Document) ([]byte, error) {
 	metadata, err := sbommeta.ForExport(doc)
 	if err != nil {
@@ -248,7 +249,7 @@ func SPDX23(doc model.Document) ([]byte, error) {
 	}
 	seen := map[spdxRelationship]bool{}
 	for _, e := range doc.Edges {
-		if e.Condition != "" {
+		if isImageLockEdge(e) {
 			continue
 		}
 		from, okFrom := ids[e.From]
@@ -261,6 +262,10 @@ func SPDX23(doc model.Document) ([]byte, error) {
 			relType = "CONTAINS"
 		}
 		rel := spdxRelationship{From: from, Type: relType, To: to}
+		if e.Condition != "" {
+			rel.Type = "OTHER"
+			rel.Comment = conditionalEdgeName + "=" + conditionalValue(e, "")
+		}
 		if !seen[rel] {
 			out.Relationships = append(out.Relationships, rel)
 			seen[rel] = true
@@ -270,6 +275,9 @@ func SPDX23(doc model.Document) ([]byte, error) {
 		a, b := out.Relationships[i], out.Relationships[j]
 		if a.From != b.From {
 			return a.From < b.From
+		}
+		if a.To == b.To && a.Type == b.Type {
+			return a.Comment < b.Comment
 		}
 		if a.To == b.To {
 			return a.Type < b.Type

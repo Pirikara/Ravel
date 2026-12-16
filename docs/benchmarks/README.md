@@ -180,6 +180,22 @@ Bundler declared roots. Gemfile groups cannot be inferred from Gemfile.lock.
 Two Bundler cases also compare spec lines, their own registry evidence and
 same-target links across native variants and generic Ruby fallback.
 
+## Export checks
+
+After a successful run the workflow checks the SHA-256 of each scored Ravel
+JSON document and passes it through both exporters. It validates the schemas
+and compares unconditional dependency pairs and conditional links by endpoint,
+role and condition. The check measures preservation of the scanned graph.
+It does not independently establish that each native declaration is correct.
+The image lock correlation format has separate integration tests.
+
+To replay the conversion checks against an extracted workflow artifact, run
+
+```sh
+RAVEL_BENCHMARK_RESULTS_DIR="$PWD/ravel-benchmark-results" \
+  go test -count=1 ./integration -run '^TestBenchmarkExports$'
+```
+
 ## What is scored
 
 The adapter in [scripts/benchmark_corpus.py](../../scripts/benchmark_corpus.py)

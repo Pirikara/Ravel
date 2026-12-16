@@ -24,6 +24,6 @@ A Ravel JSON document keeps these records separate:
 
 Ravel records hashes for observed archive bytes and checks available lockfile integrity data. It removes credentials, URL queries, and fragments before storing URLs. For selected lockfile ecosystems, an inferred PURL identifies the package coordinate even when the source registry is unknown. `purlBasis: ecosystem_inferred` marks that distinction; the origin remains unresolved.
 
-CycloneDX and SPDX exports include only dependency edges that are unconditional for the scanned scope. **Ravel JSON retains conditional edges and their evidence**. The coverage report lists any information lost in the requested export separately from scan issues.
+CycloneDX and SPDX preserve [conditional relationships](output.md#conditional-relationships) separately from their unconditional dependency lists. **Ravel JSON retains the evidence for each declaration**. The coverage report lists any information lost in the requested export separately from scan issues.
 
 For a file in a container image, CycloneDX records its installed path in `component.evidence.occurrences[].location` when the component location and SHA-256 match the evidence file. For example, a rustc installation points to its launcher there. Ravel JSON also identifies the rustup manifest and linked compiler driver used to verify the release.
