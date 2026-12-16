@@ -3,6 +3,7 @@ package common
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"cmp"
 	"io"
 	"io/fs"
@@ -16,9 +17,12 @@ import (
 // ArchiveFiles retains only selected regular members, with a shared budget
 // across the whole archive. A duplicate path cannot identify a package.
 type ArchiveFiles struct {
-	Data    map[string][]byte
-	total   int64
-	Partial bool
+	Data map[string][]byte
+	// PayloadBudget allows a single binary to consume the whole budget.
+	// Metadata defaults to 2 MiB per file and 16 MiB in aggregate.
+	PayloadBudget int64
+	total         int64
+	Partial       bool
 }
 
 const MaxNestedPackages = 64
@@ -40,7 +44,12 @@ func (a *ArchiveFiles) reserve(name string, size int64, regular bool, limit int)
 		return false
 	}
 	a.Data[name] = nil
-	if !regular || size <= 0 || size > 2<<20 || a.total+size > 16<<20 {
+	maximum, budget := int64(2<<20), int64(16<<20)
+	if a.PayloadBudget > 0 {
+		budget = min(a.PayloadBudget, 64<<20)
+		maximum = budget
+	}
+	if !regular || size <= 0 || size > maximum || size > budget-a.total {
 		a.Partial = true
 		return false
 	}
@@ -68,12 +77,15 @@ func (a *ArchiveFiles) ReadTar(name string, h *tar.Header, r io.Reader, limit in
 }
 
 func (a *ArchiveFiles) read(name string, size int64, r io.Reader) {
-	data, err := io.ReadAll(io.LimitReader(r, size+1))
-	if err != nil || int64(len(data)) != size {
+	// Read through EOF to verify ZIP checksums and reject size mismatches.
+	// Leave room for the final read without growing a large buffer.
+	data := bytes.NewBuffer(make([]byte, 0, size+bytes.MinRead))
+	n, err := data.ReadFrom(io.LimitReader(r, size+1))
+	if err != nil || n != size {
 		a.Partial = true
 		return
 	}
-	a.Data[name] = data
+	a.Data[name] = data.Bytes()
 }
 
 func Bundle(doc *model.Document, parent string, c model.Component) {

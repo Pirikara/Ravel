@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
+	"github.com/Pirikara/Ravel/internal/collectors/javaarchive"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/safeurl"
 )
@@ -48,12 +50,13 @@ func CollectArchive(file, project string) (model.Document, error) {
 	if _, err := input.Seek(0, io.SeekStart); err != nil {
 		return model.Document{}, err
 	}
-	var files common.ArchiveFiles
+	var files gemPayload
 	budget := int64(maxGemUnpackedBytes)
 	doc, err := inspectGem(input, file, project, digest, &files, &budget)
 	if err != nil {
 		return model.Document{}, err
 	}
+	files.jars.Append(&doc)
 	files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
 		return inspectGem(bytes.NewReader(data), file, project, fmt.Sprintf("%x", sha256.Sum256(data)), nil, &budget)
 	})
@@ -61,7 +64,12 @@ func CollectArchive(file, project string) (model.Document, error) {
 	return doc, nil
 }
 
-func inspectGem(input io.Reader, file, project, digest string, files *common.ArchiveFiles, budget *int64) (model.Document, error) {
+type gemPayload struct {
+	common.ArchiveFiles
+	jars javaarchive.Embedded
+}
+
+func inspectGem(input io.Reader, file, project, digest string, files *gemPayload, budget *int64) (model.Document, error) {
 	limited := &io.LimitedReader{R: input, N: maxGemBytes + 1}
 	archive := tar.NewReader(limited)
 	var metadata []byte
@@ -171,7 +179,7 @@ func inspectGem(input io.Reader, file, project, digest string, files *common.Arc
 	return doc, nil
 }
 
-func validateGemData(input io.Reader, files *common.ArchiveFiles, budget *int64) error {
+func validateGemData(input io.Reader, files *gemPayload, budget *int64) error {
 	compressed, err := gzip.NewReader(input)
 	if err != nil {
 		return err
@@ -189,6 +197,9 @@ func validateGemData(input io.Reader, files *common.ArchiveFiles, budget *int64)
 		if err != nil {
 			return err
 		}
+		if files != nil {
+			files.jars.ReadTar("data.tar.gz!/"+h.Name, h, archive)
+		}
 		if files != nil && strings.HasSuffix(h.Name, ".gem") {
 			files.ReadTar("data.tar.gz!/"+h.Name, h, archive, common.MaxNestedPackages)
 		}
@@ -205,6 +216,10 @@ func validateGemData(input io.Reader, files *common.ArchiveFiles, budget *int64)
 	}
 	return nil
 }
+
+// JRuby jar-dependencies supports both "group:artifact, version" and
+// "group, artifact, version". Only literal coordinates can corroborate a file.
+var jarRequirement = regexp.MustCompile(`^jar\s+([[:alnum:]_-]+(?:\.[[:alnum:]_-]+)*)\s*[:,]\s*([[:alnum:]_-][[:alnum:]_.-]*)\s*,\s*([[:alnum:]][[:alnum:]_.+-]*)$`)
 
 func parseGemMetadata(data []byte, owner *model.Component, member string, doc *model.Document) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
 	var document yaml.Node
@@ -254,6 +269,22 @@ func parseGemMetadata(data []byte, owner *model.Component, member string, doc *m
 		}
 		if partial {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_inventory_partial"})
+		}
+	}
+	if reqs := gemField(spec, "requirements"); reqs != nil && reqs.Kind == yaml.SequenceNode {
+		partial := false
+		for _, item := range reqs.Content {
+			line := strings.TrimSpace(gemScalar(item))
+			if !strings.HasPrefix(line, "jar ") && !strings.HasPrefix(line, "jar\t") {
+				continue
+			}
+			fields := jarRequirement.FindStringSubmatch(line)
+			if fields == nil || !common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "maven", Name: fields[1] + ":" + fields[2], Requirement: fields[3], Scope: "jar"}) {
+				partial = true
+			}
+		}
+		if partial {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_inventory_partial", Scope: member})
 		}
 	}
 	if values := gemField(spec, "metadata"); values != nil {

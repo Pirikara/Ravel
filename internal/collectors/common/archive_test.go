@@ -28,6 +28,19 @@ func TestEmbeddedDescriptorLimits(t *testing.T) {
 	}
 }
 
+func TestPayloadBudget(t *testing.T) {
+	files := ArchiveFiles{PayloadBudget: 64 << 20}
+	if !files.reserve("one.jar", 22<<20, true, 64) || !files.reserve("two.jar", 22<<20, true, 64) || files.reserve("three.jar", 22<<20, true, 64) || !files.Partial {
+		t.Fatal("binary budget must span all members")
+	}
+	var invalid ArchiveFiles
+	invalid.ReadTar("short", &tar.Header{Typeflag: tar.TypeReg, Size: 4}, strings.NewReader("abc"), 64)
+	invalid.ReadTar("long", &tar.Header{Typeflag: tar.TypeReg, Size: 3}, strings.NewReader("abcd"), 64)
+	if !invalid.Partial || invalid.Data["long"] != nil || invalid.Data["short"] != nil {
+		t.Fatal(invalid)
+	}
+}
+
 func TestNestedPackageOccurrenceIdentity(t *testing.T) {
 	doc := NewDocument("input", "sample", "nuget-archive", nil)
 	doc.Components = []model.Component{{ID: "outer", Kind: "package", Evidence: []model.Evidence{{InputPath: "input", InputDigest: "digest"}}}}

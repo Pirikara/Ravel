@@ -169,12 +169,15 @@ func TestGemArchiveAndBundlerLockRemainDistinct(t *testing.T) {
 }
 
 func gemTestContents(t *testing.T) []byte {
+	return gemTestPayload(t, "lib/sample.rb", []byte("module Sample; end\n"))
+}
+
+func gemTestPayload(t *testing.T, name string, data []byte) []byte {
 	t.Helper()
 	var output bytes.Buffer
 	compressed := gzip.NewWriter(&output)
 	archive := tar.NewWriter(compressed)
-	data := []byte("module Sample; end\n")
-	if err := archive.WriteHeader(&tar.Header{Name: "lib/sample.rb", Mode: 0o644, Size: int64(len(data))}); err != nil {
+	if err := archive.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data))}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := archive.Write(data); err != nil {
