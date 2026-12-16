@@ -122,6 +122,46 @@ class EffectivenessTests(unittest.TestCase):
 
 
 class SourceFaultTests(unittest.TestCase):
+    def test_current_collector_seeds_still_apply(self):
+        repo = Path(__file__).resolve().parents[1]
+        for name, seed in faults.FAULTS.items():
+            with self.subTest(seed=name):
+                original = (repo/seed['file']).read_text()
+                self.assertNotEqual(faults.apply_fault(original, seed), original)
+
+    def test_diagnostics_preserve_orphan_multiplicity_and_direction(self):
+        issue = {'code': 'unreachable_graph', 'name': 'lib'}
+        doc = {'coverage': {'manager': 'npm', 'issues': [issue, issue]},
+               'components': [{'id': x, 'name': 'lib'} for x in 'abcd'],
+               'edges': [{'from': u, 'to': v} for u, v in
+                         [('root', 'a'), ('a', 'b'), ('b', 'a'), ('c', 'b'), ('c', 'd'), ('d', 'c')]]}
+        self.assertFalse(analysis.orphan_mismatch(doc))
+        doc['coverage']['issues'].pop()
+        self.assertTrue(analysis.orphan_mismatch(doc))
+        doc['edges'].append({'from': 'b', 'to': 'c'})
+        self.assertTrue(analysis.orphan_mismatch(doc))
+        doc['coverage'] = {'manager': 'bun', 'issues': [dict(issue, name='workspace dependencies')]}
+        self.assertFalse(analysis.orphan_mismatch(doc))
+        doc['coverage']['manager'] = 'multi'
+        self.assertIsNone(analysis.orphan_mismatch(doc))
+
+    def test_invalid_graph_is_not_a_detection(self):
+        for ids in [['a', 'a'], ['root'], ['a']]:
+            doc = {'coverage': {'manager': 'bun', 'issues': []},
+                   'components': [{'id': x, 'name': 'lib'} for x in ids],
+                   'edges': [{'from': 'root', 'to': 'missing'}]}
+            with self.assertRaises(corpus.CorpusError):
+                analysis.orphan_mismatch(doc)
+
+    def test_minimum_witnesses_beats_largest_first_and_excludes_survivors(self):
+        # a detects four, but taking a first requires both b and c afterwards.
+        seeds = [{'killed_by': list(ids), 'diagnostic_mismatches': []}
+                 for ids in ['ab', 'ab', 'ac', 'ac', 'b', '']]
+        seeds.append({'killed_by': [], 'diagnostic_mismatches': ['c', 'd']})
+        self.assertEqual(analysis.minimum_witnesses(seeds), ['b', 'c'])
+        self.assertEqual(analysis.minimum_witnesses([]), [])
+        self.assertEqual(analysis.minimum_witnesses([seeds[-1]]), ['c'])
+
     def test_source_edits_must_match_once(self):
         seed = {'before': 'normal', 'after': 'wrong'}
         self.assertEqual(faults.apply_fault('use normal value', seed), 'use wrong value')
