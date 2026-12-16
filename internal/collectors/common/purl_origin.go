@@ -241,6 +241,11 @@ func qualifyOriginPURLs(doc *model.Document) {
 					unrepresentedVCS = true
 				}
 			case "local":
+				// An archive member's location describes containment. It
+				// doesn't invalidate Maven coordinates found inside the JAR.
+				if p.Type == "maven" && o.Evidence.Collector == "java-archive" && o.Evidence.Method == "artifact-inspection" {
+					continue
+				}
 				local = true
 			}
 		}

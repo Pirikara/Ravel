@@ -136,8 +136,8 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		}
 		applyCycloneDXEntities(&item, c.Supplier, c.Manufacturer)
 		applyCycloneDXLicenses(&item, c.Licenses)
-		if javaDBMatch(c) {
-			item.Properties = append(item.Properties, property{Name: "ravel:identityMethod", Value: model.JavaDBMatch})
+		if method := javaIdentityMethod(c); method != "" {
+			item.Properties = append(item.Properties, property{Name: "ravel:identityMethod", Value: method})
 		}
 		if c.PURLBasis != "" {
 			item.Properties = append(item.Properties, property{Name: "ravel:purlBasis", Value: c.PURLBasis})
@@ -248,11 +248,12 @@ func archiveAnnotations(c model.Component) []property {
 	return annotations
 }
 
-func javaDBMatch(c model.Component) bool {
+func javaIdentityMethod(c model.Component) string {
 	for _, ev := range c.Evidence {
-		if ev.Method == model.JavaDBMatch {
-			return true
+		switch ev.Method {
+		case model.JavaDBMatch, model.JavaPOMMatch, model.JavaManifestMatch:
+			return ev.Method
 		}
 	}
-	return false
+	return ""
 }

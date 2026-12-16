@@ -1,7 +1,11 @@
 package model
 
-// JavaDBMatch identifies coordinates supplied by the local Java digest index.
-const JavaDBMatch = "java-db-sha1"
+// Evidence methods for Java archive identities.
+const (
+	JavaDBMatch       = "java-db-sha1"
+	JavaManifestMatch = "java-manifest-filename"
+	JavaPOMMatch      = "java-pom-filename"
+)
 
 type Evidence struct {
 	Collector   string `json:"collector"`
