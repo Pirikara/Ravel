@@ -123,3 +123,23 @@ func TestJavaMetadataContainers(t *testing.T) {
 		}
 	}
 }
+
+func TestJavaEmbeddedPOMPrecedence(t *testing.T) {
+	jar := embeddedZIP(t, gemTestEntry{"META-INF/maven/org.example/leaf/pom.xml", []byte("<project><groupId>org.example</groupId><artifactId>leaf</artifactId><version>2.4</version></project>")})
+	file := filepath.Join(t.TempDir(), "host.nupkg")
+	qualityWrite(t, file, embeddedZIP(t, gemTestEntry{"host.nuspec", []byte("<package><metadata><id>host</id><version>1.0</version></metadata></package>")}, gemTestEntry{"lib/leaf-2.4.jar", jar}))
+	for _, flags := range [][]string{nil, {"--java-db", javaIndexFixture(t, jar)}} {
+		doc, out, code := ociTestScan(t, file, flags...)
+		if code != 0 || len(doc.Components) != 2 {
+			t.Fatal(doc, out)
+		}
+		for _, c := range doc.Components {
+			if c.Name == "host" {
+				continue
+			}
+			if c.PURL != "pkg:maven/org.example/leaf@2.4" || len(c.Evidence) != 2 || c.Evidence[1].Method != "java-pom-filename" {
+				t.Fatal(c)
+			}
+		}
+	}
+}

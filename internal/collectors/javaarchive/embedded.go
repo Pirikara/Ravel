@@ -69,7 +69,7 @@ func declaredJAR(refs []model.ArchiveReference, name string) (*coordinate, strin
 func javaMember(f *zip.File) bool {
 	return f.Mode().IsRegular() && (strings.EqualFold(f.Name, "META-INF/MANIFEST.MF") ||
 		strings.HasSuffix(f.Name, ".class") ||
-		(strings.HasPrefix(f.Name, "META-INF/maven/") && strings.HasSuffix(f.Name, "/pom.properties")))
+		(strings.HasPrefix(f.Name, "META-INF/maven/") && (strings.HasSuffix(f.Name, "/pom.properties") || strings.HasSuffix(f.Name, "/pom.xml"))))
 }
 
 // Reserve the expanded sizes before reading any descriptors. A partial
