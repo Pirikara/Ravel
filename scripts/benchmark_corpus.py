@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = '69e744a8dfe006889e0d779db5ae701b1bfd4b94'
+CORPUS_COMMIT = 'f87a21e56deab5e87264633a1d320ca035457abe'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -276,10 +276,15 @@ def load_corpus(root):
                     need(isinstance(member, dict) and set(member) == {'package','input','configurations'},
                          'invalid configuration membership fields')
                     need(member['package'] in ids and member['input'] in inputs
-                         and member['input'] in pop['evidence']
-                         and Path(member['input']).name in {'gradle.lockfile','buildscript-gradle.lockfile'},
-                         'unregistered configuration membership')
+                         and member['input'] in pop['evidence'], 'unregistered configuration membership')
+                    source = Path(member['input'])
                     names = member['configurations']
+                    if source.parent.parts[-2:] == ('gradle', 'dependency-locks'):
+                        need(source.suffix == '.lockfile' and names == [source.stem.removeprefix('buildscript-')],
+                             'configuration does not match legacy lock filename')
+                    else:
+                        need(source.name in {'gradle.lockfile','buildscript-gradle.lockfile'},
+                             'unsupported configuration input')
                     need(isinstance(names, list) and 0 < len(names) <= 32
                          and all(isinstance(n,str) and n and not re.search(r'[\s,=]',n) for n in names)
                          and len(names) == len(set(names)), 'invalid configuration names')

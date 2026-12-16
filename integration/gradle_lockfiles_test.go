@@ -85,3 +85,83 @@ func TestAllGradleRetainsProjectAndBuildscriptLockInventories(t *testing.T) {
 		t.Fatalf("buildscript lock changed: %v", err)
 	}
 }
+
+func TestGradleLegacyMigration(t *testing.T) {
+	project := t.TempDir()
+	const locks = "gradle/dependency-locks/"
+	for name, data := range map[string]string{
+		"gradle.lockfile":                              "example:core:2.0=compileClasspath, testCompileClasspath\nempty=annotationProcessor,classpath\n",
+		locks + "compileClasspath.lockfile":            "example:obsolete:1\n",
+		locks + "testCompileClasspath.lockfile":        "example:obsolete:1\n",
+		locks + "annotationProcessor.lockfile":         "example:obsolete:1\n",
+		locks + "runtimeClasspath.lockfile":            "# header\r\nexample:core:3.0\r\n",
+		locks + "buildscript-classpath.lockfile":       "example:plugin:1\n",
+		"child/" + locks + "compileClasspath.lockfile": "example:child:1\n",
+		"child/runtimeClasspath.lockfile":              "example:unrelated:1\n",
+	} {
+		file := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "result.json")
+	scan := func(input string, args ...string) model.Document {
+		t.Helper()
+		output, code := mavenScan(t, input, append(args, "--output", out, "--format", "ravel-json")...)
+		if code != 0 {
+			t.Fatalf("exit %d: %s", code, output)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc model.Document
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	for _, args := range [][]string{nil, {"--manager", "gradle"}, {"--all"}, {"--all", "--recursive"}} {
+		doc := scan(project, args...)
+		want := map[string]string{
+			"gradle.lockfile":                        "example:core:2.0 configurations=compileClasspath,testCompileClasspath",
+			locks + "runtimeClasspath.lockfile":      "example:core:3.0 configurations=runtimeClasspath",
+			locks + "buildscript-classpath.lockfile": "example:plugin:1 configurations=classpath",
+		}
+		if len(args) > 1 && args[1] == "--recursive" {
+			want["child/"+locks+"compileClasspath.lockfile"] = "example:child:1 configurations=compileClasspath"
+		}
+		for _, c := range doc.Components {
+			if len(c.Evidence) != 1 {
+				t.Fatalf("unexpected evidence: %+v", c)
+			}
+			rel, err := filepath.Rel(project, c.Evidence[0].InputPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := filepath.ToSlash(rel)
+			if want[name] != c.Name+":"+c.Version+" "+c.Context {
+				t.Fatalf("%v: unexpected record: %+v", args, c)
+			}
+			delete(want, name)
+		}
+		if len(want) > 0 || len(doc.Edges)+len(doc.Origins) > 0 {
+			t.Fatalf("%v: missing %v or invented graph/origin", args, want)
+		}
+	}
+	shadowed := filepath.Join(project, locks, "compileClasspath.lockfile")
+	if doc := scan(shadowed); len(doc.Components) != 1 || doc.Components[0].Name != "example:obsolete" {
+		t.Fatal("explicit file did not retain its own inventory")
+	}
+	if doc := scan(filepath.Join(project, "child")); len(doc.Components) != 1 || doc.Components[0].Name != "example:child" {
+		t.Fatal("legacy-only project not discovered")
+	}
+	for _, args := range [][]string{nil, {"--all"}} {
+		if _, code := mavenScan(t, project, append(args, "--output", shadowed)...); code != 2 {
+			t.Fatalf("shadowed file not protected, exit %d", code)
+		}
+	}
+}

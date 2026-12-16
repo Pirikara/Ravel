@@ -448,6 +448,9 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	project := filepath.Base(path)
 	if !info.IsDir() {
 		project = filepath.Base(filepath.Dir(path))
+		if unified, _ := gradle.Legacy(path); unified != "" {
+			project = filepath.Base(filepath.Dir(unified))
+		}
 		if filepath.Base(path) == "project.assets.json" && project == "obj" {
 			project = filepath.Base(filepath.Dir(filepath.Dir(path)))
 		}
@@ -506,9 +509,13 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		}
 		lock = candidate
 	}
-	if selected == "gradle" && *resolve && (filepath.Base(lock) == "gradle.lockfile" || filepath.Base(lock) == "buildscript-gradle.lockfile") {
+	if selected == "gradle" && *resolve && strings.HasSuffix(lock, ".lockfile") {
+		base := filepath.Dir(lock)
+		if unified, _ := gradle.Legacy(lock); unified != "" {
+			base = filepath.Dir(unified)
+		}
 		for _, name := range []string{"build.gradle", "build.gradle.kts"} {
-			candidate := filepath.Join(filepath.Dir(lock), name)
+			candidate := filepath.Join(base, name)
 			if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
 				lock = candidate
 				break
@@ -542,8 +549,22 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	if selected == "maven" {
 		protected = append(protected, filepath.Join(filepath.Dir(lock), "pom.xml"), filepath.Join(filepath.Dir(lock), "dependency-tree.json"))
 	}
+	var gradleFiles []string
 	if selected == "gradle" {
 		base := filepath.Dir(lock)
+		if unified, _ := gradle.Legacy(lock); unified != "" {
+			base = filepath.Dir(unified)
+		}
+		if info.IsDir() {
+			var shadowed []string
+			gradleFiles, shadowed, err = gradleLockFiles(path)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "ravel: Gradle:", err)
+				return 1
+			}
+			protected = append(protected, gradleFiles...)
+			protected = append(protected, shadowed...)
+		}
 		protected = append(protected, filepath.Join(base, "build.gradle"), filepath.Join(base, "build.gradle.kts"), filepath.Join(base, "gradle.lockfile"), filepath.Join(base, "buildscript-gradle.lockfile"))
 	}
 	if selected == "cargo" {
@@ -581,6 +602,17 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		doc, err = deno.CollectResolved(lock, project, *network == "allow")
 	case selected == "go" && filepath.Base(lock) == "go.mod":
 		doc, err = gomod.CollectManifest(lock, project)
+	case selected == "gradle" && len(gradleFiles) > 1:
+		var inputs []model.Document
+		for _, file := range gradleFiles {
+			input, collectErr := gradle.Collect(file, project)
+			if collectErr != nil {
+				fmt.Fprintln(os.Stderr, "ravel: Gradle:", collectErr)
+				return 1
+			}
+			inputs = append(inputs, input)
+		}
+		doc, err = merge.Documents(project, inputs)
 	case selected == "gradle" && (filepath.Base(lock) == "build.gradle" || filepath.Base(lock) == "build.gradle.kts"):
 		fmt.Fprintln(os.Stderr, "ravel: Gradle projects without lockfile require --resolve --allow-exec")
 		return 2
@@ -897,6 +929,9 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			}
 		}
 		selected := managerForFile(filepath.Base(input))
+		if unified, _ := gradle.Legacy(input); unified != "" {
+			selected = "gradle"
+		}
 		if selected == "" && requested == "auto" {
 			if _, ok := runtimeversion.ProjectDirectory("", input); ok {
 				selected = "runtime"
@@ -984,18 +1019,12 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		}
 	}
 	if wants("gradle") && candidates["gradle"] == "" {
-		candidate := filepath.Join(input, "buildscript-gradle.lockfile")
-		if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
-			candidates["gradle"] = candidate
+		files, _, err := gradleLockFiles(input)
+		if err != nil {
+			return "", "", err
 		}
-	}
-	if wants("gradle") && candidates["gradle"] == "" {
-		for _, name := range []string{"build.gradle", "build.gradle.kts"} {
-			candidate := filepath.Join(input, name)
-			if stat, err := os.Stat(candidate); err == nil && !stat.IsDir() {
-				candidates["gradle"] = candidate
-				break
-			}
+		if len(files) > 0 {
+			candidates["gradle"] = files[0]
 		}
 	}
 	if wants("maven") && candidates["maven"] == "" {

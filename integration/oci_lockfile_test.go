@@ -453,3 +453,45 @@ func TestOCIImageLockfileNearestProjectDoesNotFallBackOnConflict(t *testing.T) {
 		t.Fatalf("broader project used after nearest source conflict: %d %s", code, output)
 	}
 }
+
+func TestOCIGradleLimitedUnifiedLock(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		separateLayer, unrelated bool
+	}{
+		{"same-layer", false, false}, {"later-layer", true, false}, {"unrelated", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []ociTestEntry{
+				{name: "app/lib/sample.jar", data: javaFixtureArchive(t, "java-jar-basic", "sample.jar")},
+				{name: "app/gradle/dependency-locks/runtimeClasspath.lockfile", data: []byte("com.example:sample:1.0.0\n")},
+			}
+			for i := 0; i < 255; i++ {
+				entries = append(entries, ociTestEntry{name: fmt.Sprintf("misc/%03d/package.json", i), data: []byte("{}")})
+			}
+			last := ociTestEntry{name: "app/gradle.lockfile", data: []byte("empty=runtimeClasspath\n")}
+			if tc.unrelated {
+				last.name = "other/gradle.lockfile"
+			}
+			layers := []ociTestLayer{{entries: entries}}
+			if tc.separateLayer {
+				layers = append(layers, ociTestLayer{entries: []ociTestEntry{last}})
+			} else {
+				layers[0].entries = append(entries, last)
+			}
+			layout := ociTestLayout(t)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != 1 || !dotnetIssue(doc, "image_lockfile_scan_limited") {
+				t.Fatalf("unexpected scan: %d %s", code, output)
+			}
+			found := false
+			for _, e := range doc.Components[0].Evidence {
+				found = found || e.Collector == "gradle-lock"
+			}
+			if found != tc.unrelated {
+				t.Fatalf("unexpected legacy evidence: %+v", doc.Components[0].Evidence)
+			}
+		})
+	}
+}

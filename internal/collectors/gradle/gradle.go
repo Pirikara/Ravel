@@ -12,7 +12,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-// Collect reads Gradle's single-file dependency lock format. It contains a
+// Collect reads a unified or per-configuration Gradle lock. It contains a
 // selected module inventory per configuration, not dependency relationships.
 func Collect(file, project string) (model.Document, error) {
 	data, err := os.ReadFile(file)
@@ -21,6 +21,8 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "gradle", data)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"}, model.Issue{Code: "missing_direct_dependencies"})
+	_, legacy := Legacy(file)
+	evidence := common.NewEvidenceSource(file, "gradle-lock", data)
 	seen := map[string]bool{}
 	sawEntry := false
 	for index, raw := range strings.Split(string(data), "\n") {
@@ -28,9 +30,12 @@ func Collect(file, project string) (model.Document, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		key, rawConfigs, ok := strings.Cut(line, "=")
-		if !ok {
+		key, rawConfigs, hasConfigs := strings.Cut(line, "=")
+		if hasConfigs != (legacy == "") {
 			return model.Document{}, fmt.Errorf("invalid Gradle lockfile line %d", index+1)
+		}
+		if legacy != "" {
+			rawConfigs = legacy
 		}
 		sawEntry = true
 		configs := []string{}
@@ -43,7 +48,7 @@ func Collect(file, project string) (model.Document, error) {
 				configs = append(configs, config)
 			}
 		}
-		if key == "empty" {
+		if legacy == "" && key == "empty" {
 			continue
 		}
 		if len(configs) == 0 {
@@ -60,7 +65,7 @@ func Collect(file, project string) (model.Document, error) {
 		sort.Strings(configs)
 		configs = unique(configs)
 		ref := "gradle:" + common.ID(key)
-		ev := common.Evidence(file, "gradle-lock", fmt.Sprintf("/line/%d", index+1), data)
+		ev := evidence.At(fmt.Sprintf("/line/%d", index+1))
 		ev.Line = index + 1
 		doc.Components = append(doc.Components, model.Component{
 			ID: ref, Kind: "package", Name: parts[0] + ":" + parts[1], Version: parts[2],
@@ -70,7 +75,7 @@ func Collect(file, project string) (model.Document, error) {
 		})
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: parts[0] + ":" + parts[1]})
 	}
-	if !sawEntry {
+	if !sawEntry && legacy == "" {
 		return model.Document{}, fmt.Errorf("Gradle lockfile has no lock entries")
 	}
 	common.Finalize(&doc)

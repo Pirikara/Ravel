@@ -86,7 +86,9 @@ def format_stratum(case):
     for ref in case['descriptor']['target']['files']:
         path = Path(ref['path'])
         name = path.name
-        if name in fixed:
+        if path.parent.parts[-2:] == ('gradle', 'dependency-locks') and path.suffix == '.lockfile':
+            formats.add('gradle-legacy-lock')
+        elif name in fixed:
             formats.add(fixed[name])
         elif name in {'shard.lock', 'pixi.lock'}:
             raw = corpus.checked_file(case['home'], ref).read_text()

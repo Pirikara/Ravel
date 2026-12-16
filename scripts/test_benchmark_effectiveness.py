@@ -16,6 +16,7 @@ class EffectivenessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             for path, contents, expected in [
+                ('gradle/dependency-locks/compileClasspath.lockfile', '', 'gradle-legacy-lock'),
                 ('shard.lock', 'version: 1.0', 'shards-v1'),
                 ('shard.lock', 'version: 2.0', 'shards-v2'),
                 ('pixi.lock', 'version: 7', 'pixi-v7'),
