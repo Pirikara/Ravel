@@ -26,10 +26,11 @@ func platformRank(artifact, target string) int {
 	}
 	if (cpu == tc || cpu == "universal") && darwinPlatform(os) && darwinPlatform(tos) &&
 		(os == "darwin" || tos == "darwin" || os == tos) {
-		if cpu == tc {
+		// A matching Darwin release outranks CPU specificity.
+		if os == tos {
 			return 4
 		}
-		if os == tos {
+		if cpu == tc {
 			return 3
 		}
 		return 2
@@ -58,6 +59,7 @@ func selectVariants(entries []*entry, targets []string) (map[string]*entry, bool
 		seen[e.component.Platform] = true
 	}
 	selected := make(map[string]*entry)
+	unique := true
 	for _, target := range targets {
 		best := 0
 		for _, e := range entries {
@@ -69,10 +71,12 @@ func selectVariants(entries []*entry, targets []string) (map[string]*entry, bool
 			}
 		}
 		if best > 0 && selected[target] == nil {
-			return nil, false
+			// Omit this target only. A tie on an unversioned target
+			// cannot invalidate an exact match on another target.
+			unique = false
 		}
 	}
-	return selected, true
+	return selected, unique
 }
 
 func lockedTargets(platforms []string) []string {
@@ -84,10 +88,7 @@ func lockedTargets(platforms []string) []string {
 // Both endpoints must be selected on the same target. In particular, a
 // generic owner may be shadowed by a native sibling of the same release.
 func matchingTargets(owner *entry, candidates []*entry, byName map[string][]*entry, targets []string) (map[*entry][]string, bool) {
-	children, ok := selectVariants(candidates, targets)
-	if !ok {
-		return nil, false
-	}
+	children, unique := selectVariants(candidates, targets)
 	var parents map[string]*entry
 	if owner != nil {
 		var siblings []*entry
@@ -96,10 +97,9 @@ func matchingTargets(owner *entry, candidates []*entry, byName map[string][]*ent
 				siblings = append(siblings, other)
 			}
 		}
-		parents, ok = selectVariants(siblings, targets)
-		if !ok {
-			return nil, false
-		}
+		var parentsUnique bool
+		parents, parentsUnique = selectVariants(siblings, targets)
+		unique = unique && parentsUnique
 	}
 	active := make(map[*entry][]string)
 	for _, target := range targets {
@@ -107,5 +107,5 @@ func matchingTargets(owner *entry, candidates []*entry, byName map[string][]*ent
 			active[child] = append(active[child], target)
 		}
 	}
-	return active, true
+	return active, unique
 }

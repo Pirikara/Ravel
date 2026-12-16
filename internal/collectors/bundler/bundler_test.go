@@ -244,6 +244,8 @@ DEPENDENCIES
 func TestBundlerVariantSelection(t *testing.T) {
 	for _, tc := range []struct{ name, specs, platform, want, issue string }{
 		{"darwin", "a (1-arm64-darwin)\n    a (1-universal-darwin)", "arm64-darwin-23", "arm64-darwin", ""},
+		{"specific darwin release", "a (1-arm64-darwin)\n    a (1-universal-darwin-23)", "arm64-darwin-23", "universal-darwin-23", ""},
+		{"unversioned darwin", "a (1-arm64-darwin-23)\n    a (1-universal-darwin)", "arm64-darwin", "universal-darwin", ""},
 		{"musl", "a (1-x86_64-linux-gnu)\n    a (1-x86_64-linux-musl)", "x86_64-linux-musl", "x86_64-linux-musl", ""},
 		{"incompatible", "a (1-x86_64-linux-gnu)", "x86_64-linux-musl", "", "unresolved_dependency"},
 		{"no target", "a (1)\n    a (1-java)", "", "", "ambiguous_dependency"},
@@ -277,4 +279,32 @@ func TestBundlerVariantSelection(t *testing.T) {
 			t.Fatalf("unexpected selection: %#v %#v", doc.Edges, doc.Coverage)
 		})
 	}
+}
+
+func TestBundlerTieOnlyOmitsAffectedTarget(t *testing.T) {
+	doc, err := bundler.Collect(writeLock(t, `GEM
+  remote: https://rubygems.org/
+  specs:
+    a (1-arm64-darwin-21)
+    a (1-arm64-darwin-22)
+
+PLATFORMS
+  arm64-darwin
+  arm64-darwin-22
+
+DEPENDENCIES
+  a
+`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Edges) != 1 || doc.Edges[0].Condition != "platform=arm64-darwin-22" {
+		t.Fatalf("expected only the exact match: %#v", doc.Edges)
+	}
+	for _, issue := range doc.Coverage.Issues {
+		if issue.Code == "ambiguous_dependency" {
+			return
+		}
+	}
+	t.Fatal("missing ambiguity diagnostic")
 }

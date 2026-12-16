@@ -282,9 +282,7 @@ func Collect(path, project string) (model.Document, error) {
 		active, ok := matchingTargets(owner, filtered, byName, targets)
 		if !ok {
 			report("ambiguous_dependency")
-			return
-		}
-		if len(active) == 0 {
+		} else if len(active) == 0 {
 			report("unresolved_dependency")
 		}
 		for _, child := range filtered {
