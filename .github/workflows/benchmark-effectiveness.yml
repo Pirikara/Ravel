@@ -100,6 +100,7 @@ jobs:
         run: |
           set -o pipefail
           export TMPDIR="$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/benchmark-effectiveness"
           python3 scripts/benchmark_faults.py --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
             --output "$RUNNER_TEMP/benchmark-effectiveness/source-faults" \
             2>&1 | tee "$RUNNER_TEMP/benchmark-effectiveness/source-faults.log"
