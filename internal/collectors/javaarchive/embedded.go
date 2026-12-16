@@ -101,6 +101,7 @@ func (a *Embedded) Append(doc *model.Document, idx *Index) {
 		return
 	}
 	budget := metadataBudget(8 << 20)
+	manifestBudget := metadataBudget(8 << 20)
 	outer := parent.Evidence[0]
 	digest := strings.TrimPrefix(outer.InputDigest, "sha256:")
 	for _, name := range slices.Sorted(maps.Keys(a.files.Data)) {
@@ -142,21 +143,14 @@ func (a *Embedded) Append(doc *model.Document, idx *Index) {
 			proof.Pointer = "/" + member + "/requirements"
 			c.Evidence = append(c.Evidence, proof)
 		}
-		if declared == nil && !multiple && idx != nil && err == nil {
-			key := sha1.Sum(raw)
-			var matched bool
-			coord, matched = idx.resolve(doc, key[:], name, coord)
-			if matched {
-				matchEvidence(&c, key[:])
-			}
+		resolver := idx
+		var key [sha1.Size]byte
+		if declared != nil || multiple || err != nil {
+			resolver = nil
+		} else if idx != nil {
+			key = sha1.Sum(raw)
 		}
-		if coord != nil {
-			c.Kind, c.Name, c.Version = "package", coord.group+":"+coord.artifact, coord.version
-			setCoordinatePURL(&c, coord)
-			addPOMMetadata(doc, archive, *coord, &c, outer.InputPath, digest, name+"!/")
-		} else {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "artifact_identity_unresolved", Name: name})
-		}
+		resolver.populate(doc, &c, archive, name, name+"!/", key[:], coord, ambiguous || multiple || err != nil, &manifestBudget)
 		common.Bundle(doc, parent.ID, c)
 	}
 	if a.files.Partial {

@@ -108,12 +108,20 @@ func contradictsVersion(name string, c coordinate) bool {
 	return ok && version != c.version && !strings.HasPrefix(version, c.version+"-") && releaseName.MatchString(version)
 }
 
+type indexDecision uint8
+
+const (
+	indexUnused indexDecision = iota
+	indexMatched
+	indexConflict
+)
+
 // Only displace a foreign descriptor if the digest and exact release
 // filename agree on another artifact. A digest alone cannot distinguish
 // identical bytes published under multiple coordinates.
-func (idx *Index) resolve(doc *model.Document, key []byte, name string, descriptor *coordinate) (*coordinate, bool) {
+func (idx *Index) resolve(doc *model.Document, key []byte, name string, descriptor *coordinate) (*coordinate, indexDecision) {
 	if idx == nil {
-		return descriptor, false
+		return descriptor, indexUnused
 	}
 	kind := "jar"
 	if strings.EqualFold(filepath.Ext(name), ".war") {
@@ -126,18 +134,18 @@ func (idx *Index) resolve(doc *model.Document, key []byte, name string, descript
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_ambiguous", Name: name})
 	} else if c != nil && contradictsVersion(name, *c) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "java_db_version_conflict", Name: name, Scope: c.group + ":" + c.artifact + "@" + c.version})
-		return descriptor, false
+		return descriptor, indexConflict
 	}
 	if c == nil {
-		return descriptor, false
+		return descriptor, indexUnused
 	}
 	if descriptor != nil {
 		if c.artifact == descriptor.artifact || filepath.Base(name) != c.artifact+"-"+c.version+"."+kind {
-			return descriptor, false
+			return descriptor, indexUnused
 		}
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_coordinate_conflict", Name: name, Scope: descriptor.group + ":" + descriptor.artifact + "@" + descriptor.version})
 	}
-	return c, true
+	return c, indexMatched
 }
 
 func matchEvidence(c *model.Component, key []byte) {

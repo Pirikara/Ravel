@@ -29,6 +29,32 @@ An archive without root distribution metadata is ignored during discovery.
 The limits are 512 MiB each for compressed and expanded data, 10,000 entries
 and 2 MiB for the metadata file.
 
+### Identify Java archives offline
+
+```sh
+ravel scan app.jar --format ravel-json
+ravel scan image.oci.tar --format cyclonedx-json
+```
+
+The default scan needs no database. If an archive lacks Maven properties,
+Ravel checks a single embedded Maven POM against its directory and release
+filename. It can also match the filename to the main section of
+`META-INF/MANIFEST.MF`. Per-entry attributes do not describe the whole JAR.
+
+The identity methods `java-pom-filename` and `java-manifest-filename` mark
+these inferences in Ravel JSON evidence, CycloneDX properties and SPDX
+comments. A Maven group needs additional evidence, such as a matching
+native-image configuration path or a vendor ID with a matching artifact
+title. Ravel also recognizes Kotlin and Groovy 3 release conventions when
+their archive markers and manifest fields agree. Renaming a JAR can remove
+that evidence.
+
+If only the artifact name and version are supported, the component keeps
+both fields and its SHA-256. The PURL stays empty and coverage reports
+`artifact_identity_unresolved`. A JAR inside a Ruby gem or NuGet package
+can have a Maven PURL while its observed location remains local. This
+does not establish which repository supplied the bytes.
+
 ### Identify Java archives by digest
 
 Use `--java-db FILE` to look up missing Maven coordinates in a local

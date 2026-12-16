@@ -110,27 +110,14 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_archive_metadata", Name: filepath.Base(file)})
 	}
 	outerName := filepath.Base(file)
-	outerVersion := ""
-	outerCoord, fromIndex := idx.resolve(&doc, key, outerName, outerCoord)
-	if outerCoord != nil {
-		outerName = outerCoord.group + ":" + outerCoord.artifact
-		outerVersion = outerCoord.version
-	} else {
-		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "artifact_identity_unresolved", Name: outerName})
-	}
 	outerRef := "java-archive:" + common.ID("outer|"+file+"|"+wholeHash)
 	outerEvidence := artifactEvidence(file, wholeHash, "/", "java-archive")
-	outer := model.Component{ID: outerRef, Kind: "application", Name: outerName, Version: outerVersion, Hashes: []model.Hash{{Alg: "SHA-256", Content: wholeHash}}, Evidence: []model.Evidence{outerEvidence}}
-	if fromIndex {
-		matchEvidence(&outer, key)
-	}
-	setCoordinatePURL(&outer, outerCoord)
+	outer := model.Component{ID: outerRef, Kind: "application", Name: outerName, Hashes: []model.Hash{{Alg: "SHA-256", Content: wholeHash}}, Evidence: []model.Evidence{outerEvidence}}
+	manifestBudget := metadataBudget(8 << 20)
+	idx.populate(&doc, &outer, archive, outerName, "", key, outerCoord, outerAmbiguous, &manifestBudget)
 	doc.Components = append(doc.Components, outer)
-	if outerCoord != nil {
-		addPOMMetadata(&doc, archive, *outerCoord, &doc.Components[0], file, wholeHash, "")
-	}
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: outerRef, Kind: "direct", Evidence: outerEvidence})
-	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: outerName})
+	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: outer.Name})
 	nestedCounts := map[string]int{}
 	for _, entry := range archive.File {
 		if _, ok := nestedJARCondition(entry.Name); ok {
@@ -173,38 +160,24 @@ func (idx *Index) collectArchive(archive *zip.Reader, wholeHash, file, project s
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_archive_metadata", Name: name})
 		}
 		componentName := path.Base(name)
-		version := ""
 		var memberKey [sha1.Size]byte
 		if idx != nil {
 			memberKey = sha1.Sum(content)
-		}
-		coord, fromIndex := idx.resolve(&doc, memberKey[:], name, coord)
-		if coord != nil {
-			componentName = coord.group + ":" + coord.artifact
-			version = coord.version
-		} else {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "artifact_identity_unresolved", Name: name})
 		}
 		digest := sha256.Sum256(content)
 		hash := hex.EncodeToString(digest[:])
 		ref := "java-archive:" + common.ID(file+"|"+name+"|"+hash)
 		ev := artifactEvidence(file, wholeHash, "/"+name, "java-archive")
-		component := model.Component{ID: ref, Kind: "package", Name: componentName, Version: version, Hashes: []model.Hash{{Alg: "SHA-256", Content: hash}}, Evidence: []model.Evidence{ev}}
-		if fromIndex {
-			matchEvidence(&component, memberKey[:])
-		}
-		setCoordinatePURL(&component, coord)
+		component := model.Component{ID: ref, Kind: "package", Name: componentName, Hashes: []model.Hash{{Alg: "SHA-256", Content: hash}}, Evidence: []model.Evidence{ev}}
+		idx.populate(&doc, &component, nested, name, name+"/", memberKey[:], coord, ambiguous, &manifestBudget)
 		doc.Components = append(doc.Components, component)
-		if coord != nil {
-			addPOMMetadata(&doc, nested, *coord, &doc.Components[len(doc.Components)-1], file, wholeHash, name+"/")
-		}
 		// Classpath visibility can be conditional even though the JAR is always present.
 		doc.Edges = append(doc.Edges, model.Edge{From: outerRef, To: ref, Kind: "contains", Evidence: ev})
 		doc.Edges = append(doc.Edges, model.Edge{From: outerRef, To: ref, Kind: "depends_on", Condition: condition, Evidence: ev})
 		if condition != "" {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: componentName})
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: component.Name})
 		}
-		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: componentName})
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: component.Name})
 	}
 	common.Finalize(&doc)
 	return doc, nil

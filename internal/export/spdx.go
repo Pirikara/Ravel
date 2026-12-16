@@ -188,11 +188,11 @@ func SPDX23(doc model.Document) ([]byte, error) {
 			}
 			item.Comment += "Ravel context: " + c.Context
 		}
-		if javaDBMatch(c) {
+		if method := javaIdentityMethod(c); method != "" {
 			if item.Comment != "" {
 				item.Comment += "; "
 			}
-			item.Comment += "Ravel identity method: " + model.JavaDBMatch
+			item.Comment += "Ravel identity method: " + method
 		}
 		if c.PURLBasis != "" {
 			if item.Comment != "" {
