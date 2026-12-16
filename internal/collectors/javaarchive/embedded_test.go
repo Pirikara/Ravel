@@ -1,6 +1,7 @@
 package javaarchive
 
 import (
+	"archive/zip"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
@@ -22,5 +23,19 @@ func TestDeclaredJARRequiresFullUnambiguousLayout(t *testing.T) {
 	other.Name = "lib.example:leaf"
 	if got, _, amb := declaredJAR(append(refs, other), name); got != nil || !amb {
 		t.Fatal("overlapping Maven suffixes")
+	}
+}
+
+func TestSharedMetadataBudget(t *testing.T) {
+	archive := func(size uint64) *zip.Reader {
+		return &zip.Reader{File: []*zip.File{
+			{FileHeader: zip.FileHeader{Name: "META-INF/maven/example/leaf/pom.properties", UncompressedSize64: size}},
+			{FileHeader: zip.FileHeader{Name: "META-INF/maven/example/leaf/pom.xml", UncompressedSize64: 1}},
+			{FileHeader: zip.FileHeader{Name: "example.class", UncompressedSize64: 100}},
+		}}
+	}
+	remaining := metadataBudget(12)
+	if !remaining.reserve(archive(5)) || remaining != 6 || remaining.reserve(archive(6)) || remaining != 6 || !remaining.reserve(archive(5)) || remaining != 0 {
+		t.Fatal("metadata budget must span JARs and reserve complete sets only")
 	}
 }

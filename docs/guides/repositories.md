@@ -67,7 +67,10 @@ view and does not evaluate markers, build profiles or platform selection.
 For Python, npm, NuGet and gem payloads the additional member buffer is
 limited to 2 MiB per member and 16 MiB total. At most 64 nested NuGet or gem
 archives are considered. Embedded JARs have a separate 64 MiB total budget
-and a limit of 64 paths per outer package. Check `archive_inventory_partial`
+and a limit of 64 paths per outer package. Ravel reserves up to 8 MiB for
+expanded Maven metadata across these JARs. When a set of descriptors exceeds
+the remaining allowance, Ravel records the JAR as a hashed file.
+Check `archive_inventory_partial`
 for incomplete evidence or limits.
 
 Recursive scans keep valid inputs when a scan entrypoint beneath `test/` or `tests/` cannot be parsed. A root requirements file that includes a malformed file under a test directory still fails the scan. The report records `collector_skipped_invalid_input` with its path, marks coverage partial, and fails under `--strict`. Selecting the invalid file explicitly still fails.

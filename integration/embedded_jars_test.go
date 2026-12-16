@@ -15,32 +15,33 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-func TestEmbeddedJARs(t *testing.T) {
-	zipBytes := func(entries ...gemTestEntry) []byte {
-		t.Helper()
-		var buf bytes.Buffer
-		w := zip.NewWriter(&buf)
-		for _, entry := range entries {
-			f, err := w.Create(entry.name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = f.Write(entry.data); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := w.Close(); err != nil {
+func embeddedZIP(t *testing.T, entries ...gemTestEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for _, entry := range entries {
+		f, err := w.Create(entry.name)
+		if err != nil {
 			t.Fatal(err)
 		}
-		return buf.Bytes()
+		if _, err = f.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
 	}
-	leaf := zipBytes(gemTestEntry{"META-INF/maven/example/leaf/pom.properties", []byte("groupId=example\nartifactId=leaf\nversion=2.0\n")})
-	unknown := zipBytes(gemTestEntry{"META-INF/MANIFEST.MF", []byte("Manifest-Version: 1.0\r\n\r\n")})
-	contents := zipBytes(
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestEmbeddedJARs(t *testing.T) {
+	leaf := embeddedZIP(t, gemTestEntry{"META-INF/maven/example/leaf/pom.properties", []byte("groupId=example\nartifactId=leaf\nversion=2.0\n")})
+	unknown := embeddedZIP(t, gemTestEntry{"META-INF/MANIFEST.MF", []byte("Manifest-Version: 1.0\r\n\r\n")})
+	contents := embeddedZIP(t,
 		gemTestEntry{"host.nuspec", []byte("<package><metadata><id>host</id><version>1.0</version></metadata></package>")},
 		gemTestEntry{"one/leaf.jar", leaf}, gemTestEntry{"two/leaf.JAR", leaf}, gemTestEntry{"opaque.jar", unknown},
 		gemTestEntry{"duplicate.jar", leaf}, gemTestEntry{"duplicate.jar", unknown},
-		gemTestEntry{"invalid.jar", []byte("text")}, gemTestEntry{"zipped.jar", zipBytes(gemTestEntry{"README", []byte("unrelated")})})
+		gemTestEntry{"invalid.jar", []byte("text")}, gemTestEntry{"zipped.jar", embeddedZIP(t, gemTestEntry{"README", []byte("unrelated")})})
 	file := filepath.Join(t.TempDir(), "host.nupkg")
 	if err := os.WriteFile(file, contents, 0600); err != nil {
 		t.Fatal(err)
@@ -105,6 +106,33 @@ func TestEmbeddedJARs(t *testing.T) {
 			}
 		} else if strings.Count(string(data), `"CONTAINS"`) != 3 {
 			t.Fatal(string(data))
+		}
+	}
+}
+
+func TestGemEmbeddedJARConflict(t *testing.T) {
+	const member = "lib/org/example/bridge/2.0/bridge-2.0.jar"
+	raw := embeddedZIP(t, gemTestEntry{"META-INF/maven/example/foreign/pom.properties", []byte("groupId=example\nartifactId=foreign\nversion=1.0\n")})
+	metadata := []byte("--- !ruby/object:Gem::Specification\nname: sample\nversion: 1.0.0\nrequirements:\n- jar org.example, bridge, 2.0\n- jar org.example:missing, 3.0\n")
+	file := writeGemTestArchive(t, []gemTestEntry{{"metadata", metadata}, {"data.tar.gz", gemTestPayload(t, member, raw)}})
+	data, err := exec.Command(executable, "scan", file, "--format", "ravel-json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc model.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !hasArchiveIssue(doc, "archive_coordinate_conflict") || len(doc.Components) != 2 || len(doc.Edges) != 1 || doc.Edges[0].Kind != "contains" {
+		t.Fatal(string(data))
+	}
+	for _, c := range doc.Components {
+		if c.ID == doc.Edges[0].From {
+			if c.Name != "sample" || len(c.ArchiveReferences) != 2 {
+				t.Fatal(c)
+			}
+		} else if c.ID != doc.Edges[0].To || c.Name != "org.example:bridge" || c.Version != "2.0" || c.Hashes[0].Content != fmt.Sprintf("%x", sha256.Sum256(raw)) || c.Evidence[0].Pointer != "/data.tar.gz!/"+member {
+			t.Fatal(c)
 		}
 	}
 }

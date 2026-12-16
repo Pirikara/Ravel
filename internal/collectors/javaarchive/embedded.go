@@ -71,6 +71,25 @@ func javaMember(f *zip.File) bool {
 		(strings.HasPrefix(f.Name, "META-INF/maven/") && strings.HasSuffix(f.Name, "/pom.properties")))
 }
 
+// Reserve the expanded sizes before reading any descriptors. A partial
+// set of properties could make a shaded JAR appear unambiguous.
+type metadataBudget uint64
+
+func (b *metadataBudget) reserve(archive *zip.Reader) bool {
+	remaining := *b
+	for _, f := range archive.File {
+		if !strings.HasPrefix(f.Name, "META-INF/maven/") || (path.Base(f.Name) != "pom.properties" && path.Base(f.Name) != "pom.xml") {
+			continue
+		}
+		if f.UncompressedSize64 > uint64(remaining) {
+			return false
+		}
+		remaining -= metadataBudget(f.UncompressedSize64)
+	}
+	*b = remaining
+	return true
+}
+
 // Append records containment beneath the outer package before document sorting.
 func (a *Embedded) Append(doc *model.Document) {
 	if len(doc.Components) == 0 || len(doc.Components[0].Evidence) == 0 {
@@ -80,6 +99,7 @@ func (a *Embedded) Append(doc *model.Document) {
 	if parent.Kind != "package" {
 		return
 	}
+	budget := metadataBudget(8 << 20)
 	outer := parent.Evidence[0]
 	digest := strings.TrimPrefix(outer.InputDigest, "sha256:")
 	for _, name := range slices.Sorted(maps.Keys(a.files.Data)) {
@@ -96,6 +116,12 @@ func (a *Embedded) Append(doc *model.Document) {
 		sha := hex.EncodeToString(hash[:])
 		ev := artifactEvidence(outer.InputPath, digest, "/"+name, "java-archive")
 		c := model.Component{ID: "java-archive:" + common.ID(parent.ID+"|"+name+"|"+sha), Kind: "file", Name: path.Base(name), Hashes: []model.Hash{{Alg: "SHA-256", Content: sha}}, Evidence: []model.Evidence{ev}}
+		if !budget.reserve(archive) {
+			a.files.Partial = true
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "artifact_identity_unresolved", Name: name})
+			common.Bundle(doc, parent.ID, c)
+			continue
+		}
 		coord, ambiguous, err := identify(archive)
 		if err != nil {
 			a.files.Partial = true
