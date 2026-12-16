@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
+	"github.com/Pirikara/Ravel/internal/collectors/javaarchive"
 	"github.com/Pirikara/Ravel/internal/licensing"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/safeurl"
@@ -169,11 +170,14 @@ func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
 	if outer && component.Kind == "package" {
 		var files common.ArchiveFiles
+		var jars javaarchive.Embedded
 		for _, f := range archive.File {
+			jars.ReadZIP(f)
 			if strings.EqualFold(path.Ext(f.Name), ".nupkg") {
 				files.ReadZIP(f, common.MaxNestedPackages)
 			}
 		}
+		jars.Append(&doc)
 		files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
 			z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			if err != nil {

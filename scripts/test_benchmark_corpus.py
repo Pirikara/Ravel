@@ -46,6 +46,23 @@ class ScoringTests(unittest.TestCase):
         leaf['archiveReferences'] = host.pop('archiveReferences')
         self.assertEqual(score([host,leaf],case,edges=[edge])['status'], 'mismatch')
 
+    def test_embedded_jars_preserve_paths_hashes_and_multiplicity(self):
+        case = case_for([dict(id='p1', name='host', version='1.0')], ['embedded_jars'],
+                        family='nuget', lifecycle='artifact')
+        case['expected']['populations'][0]['embedded_jars'] = [
+            dict(owner='p1', path=f'{k}/a.jar', name='a.jar', version=None, sha256='a'*64) for k in 'xy']
+        host = package('host','host',family='nuget',collector='nuget-archive')
+        children = [dict(package(k,'a.jar','',family='',collector='java-archive'),
+                         kind='file', hashes=[dict(alg='SHA-256',content='a'*64)]) for k in 'xy']
+        edges = [{'from':'host','to':k,'kind':'contains','evidence':{'pointer':f'/{k}/a.jar'}} for k in 'xy']
+        def result(links):
+            return score([host,*children],case,edges=links)['status']
+        self.assertEqual(result(edges), 'passed')
+        for bad in [edges[:1], edges+edges[:1], [edges[0],dict(edges[1], evidence=edges[0]['evidence'])]]:
+            self.assertEqual(result(bad), 'mismatch')
+        children[0]['hashes'][0]['content'] = 'b'*64
+        self.assertEqual(result(edges), 'mismatch')
+
     def test_nuget_mixed_project_and_restore_evidence(self):
         gold = [{'id': 'a', 'name': 'tools', 'version': '1.0'}]
         declared = case_for(gold, family='nuget', lifecycle='declared')

@@ -41,8 +41,16 @@ WAR, but its runtime relationship is conditional.
 | --- | --- |
 | Python source distribution, wheel or zipped egg | Matching `.dist-info/METADATA` under `vendor/` or `_vendor/` plus a sibling `RECORD` listing an actual Python module or extension. This checks presence, without authenticating the file. |
 | npm tarball | A package manifest and payload in `package/node_modules/`. Nested packages retain their immediate parent. |
-| NuGet or RubyGems | An identifiable nested `.nupkg` or a `.gem` inside `data.tar.gz`. Inspection stops at one embedded archive level. |
+| NuGet or RubyGems | A nested `.nupkg` in NuGet, a nested `.gem` in RubyGems, or a JAR in either payload. Inspection stops at one embedded archive level. |
 | JAR or WAR | JAR files under `BOOT-INF/lib/`, `WEB-INF/lib/` and `WEB-INF/lib-provided/`. |
+
+For a JAR inside a gem or NuGet package, Ravel records the member path and
+SHA-256. A single Maven identity in `pom.properties` can identify the library.
+A literal JRuby `jar` requirement matching the complete Maven path takes
+precedence over a conflicting descriptor from a bundled library. Check
+`archive_coordinate_conflict` for the conflicting coordinate. With insufficient
+evidence, Ravel keeps the file and reports `artifact_identity_unresolved`.
+A declaration alone cannot establish that a JAR shipped.
 
 Inspect a component's `archiveReferences` to see what its metadata records.
 Each entry includes a member path, ecosystem and name. A `declared` entry
@@ -58,7 +66,8 @@ and direct dependencies in matching embedded Maven POMs. This is a static
 view and does not evaluate markers, build profiles or platform selection.
 For Python, npm, NuGet and gem payloads the additional member buffer is
 limited to 2 MiB per member and 16 MiB total. At most 64 nested NuGet or gem
-archives are considered. Check coverage issues such as `archive_inventory_partial`
+archives are considered. Embedded JARs have a separate 16 MiB total budget
+and a limit of 64 paths per outer package. Check `archive_inventory_partial`
 for incomplete evidence or limits.
 
 Recursive scans keep valid inputs when a scan entrypoint beneath `test/` or `tests/` cannot be parsed. A root requirements file that includes a malformed file under a test directory still fails the scan. The report records `collector_skipped_invalid_input` with its path, marks coverage partial, and fails under `--strict`. Selecting the invalid file explicitly still fails.

@@ -19,8 +19,8 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = '11420d73d49063c956e348a24a5fb9bc9f3937a7'
-METRICS = {'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
+CORPUS_COMMIT = 'd2405dd598bc5bfba73bab9ef6c7cf0c07e04f2d'
+METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
            'configuration_memberships'}
@@ -241,13 +241,18 @@ def load_corpus(root):
                     need(edge['scope']!='go' or edge.get('name')=='direct', 'invalid Go root scope')
                     need(edge['scope']!='maven' or edge.get('name') in {'compile','runtime','test','provided','system'}, 'invalid Maven scope')
                     need(isinstance(edge.get('name'),str) and (not edge['name'] if edge['scope']=='base' else bool(edge['name'])), 'invalid root scope')
-            for field in ('containment_edges', 'archive_references'):
+            for field in ('containment_edges', 'archive_references', 'embedded_jars'):
+                need((field in pop) == (field in pop['metrics']), 'inconsistent archive metric')
                 if field not in pop['metrics']:
                     continue
                 need(pop['closed_world'] and pop['lifecycle'] == 'artifact' and isinstance(pop.get(field), list),
                      'invalid archive metric scope')
                 for entry in pop[field]:
-                    if field == 'containment_edges':
+                    if field == 'embedded_jars':
+                        need(entry['owner'] in ids and entry['name'] and entry['path'].lower().endswith('.jar')
+                             and re.fullmatch('[0-9a-f]{64}', entry['sha256'])
+                             and (entry['version'] or entry['version'] is None), 'invalid embedded JAR')
+                    elif field == 'containment_edges':
                         need(entry['from'] in ids and entry['to'] in ids and entry['from'] != entry['to'],
                              'invalid containment endpoints')
                     else:
@@ -726,6 +731,25 @@ def score_document(doc, case, scan_root='/input'):
                    and e.get('from') in pairs and e.get('to') in pairs}
             metrics['containment_edges'] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
+            passed &= got == want
+        if 'embedded_jars' in pop['metrics']:
+            want = Counter((gold_by_id[r['owner']], r['path'], r['sha256'], r['name'], r['version'],
+                            'package' if r['version'] else 'file') for r in pop['embedded_jars'])
+            got = Counter()
+            children = {c['id']:c for c in doc['components']}
+            for edge in doc['edges']:
+                if edge.get('kind') != 'contains' or edge['from'] not in pairs or edge.get('condition'):
+                    continue
+                proof = edge.get('evidence', {})
+                path = proof.get('pointer', '').removeprefix('/')
+                if not path.lower().endswith('.jar') and proof.get('collector') != 'java-archive':
+                    continue
+                child = children.get(edge['to'], {})
+                hashes = [h['content'] for h in child.get('hashes', []) if h['alg'] == 'SHA-256']
+                got[pairs[edge['from']], path, hashes[0] if len(hashes)==1 else '', child.get('name'),
+                    child.get('version') or None, child.get('kind')] += 1
+            metrics['embedded_jars'] = {'expected': want.total(), 'matched': (want & got).total(),
+                'missing': sorted_values((want-got).elements()), 'extra': sorted_values((got-want).elements())}
             passed &= got == want
         if 'archive_references' in pop['metrics']:
             def reference(owner, record):

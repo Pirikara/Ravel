@@ -16,9 +16,10 @@ import (
 // ArchiveFiles retains only selected regular members, with a shared budget
 // across the whole archive. A duplicate path cannot identify a package.
 type ArchiveFiles struct {
-	Data    map[string][]byte
-	total   int64
-	Partial bool
+	Data           map[string][]byte
+	MaxMemberBytes int64 // Defaults to 2 MiB. The aggregate limit always applies.
+	total          int64
+	Partial        bool
 }
 
 const MaxNestedPackages = 64
@@ -40,7 +41,11 @@ func (a *ArchiveFiles) reserve(name string, size int64, regular bool, limit int)
 		return false
 	}
 	a.Data[name] = nil
-	if !regular || size <= 0 || size > 2<<20 || a.total+size > 16<<20 {
+	maximum := a.MaxMemberBytes
+	if maximum == 0 {
+		maximum = 2 << 20
+	}
+	if !regular || size <= 0 || size > maximum || size > (16<<20)-a.total {
 		a.Partial = true
 		return false
 	}
