@@ -159,6 +159,47 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual(result['status'],'mismatch')
         self.assertEqual(len(result['metrics']['root_dependencies']['unclassified_scopes']),1)
 
+    def test_bundler_requires_same_section_evidence_and_same_target_pairs(self):
+        registry = 'https://gems.example.invalid/'
+        name = 'input/Gemfile.lock'
+        text = (f'GEM\n  remote: {registry}\n  specs:\n    core (1.0)\n      leaf\n    core (1.0-java)\n      leaf\n'
+                f'\nGEM\n  remote: {registry}\n  specs:\n    leaf (1.0)\n    leaf (1.0-java)\n'
+                '\nPLATFORMS\n  java\n  ruby\n\nDEPENDENCIES\n  core\n')
+        case = case_for([{'id':k, 'name':k, 'version':'1.0'} for k in ('core','leaf')],
+                        ['source_records','record_dependencies'], family='gem', lifecycle='resolved-declaration')
+        case['descriptor'] = {'target': {'directory':'input'}}
+        pop = case['expected']['populations'][0]
+        pop['source_records'] = []
+        components, origins = [], []
+        def ref(line):
+            return {'input':name, 'pointer':f'/lines/{line-1}'}
+        for line, key, remote in [(4,'core',2),(6,'core',2),(12,'leaf',10),(13,'leaf',10)]:
+            component = package(str(line), key, family='gem', collector='bundler-lock', path=name)
+            evidence = component['evidence'][0]
+            evidence['line'] = line
+            components.append(component)
+            origins.append({'occurrence':str(line), 'kind':'declared_registry', 'status':'declared',
+                            'safeUrl':registry, 'evidence':dict(evidence, line=remote)})
+            pop['source_records'].append(dict(ref(line), package=key,
+                                              declared_origins=[{'kind':'declared_registry','url':registry}]))
+        pop['record_dependencies'] = [{'from':ref(a),'to':ref(b)} for a,b in [(4,12),(6,13)]]
+        edges = [{'from':'4','to':'12','kind':'depends_on'}, {'from':'6','to':'13','kind':'depends_on'}]
+        with tempfile.TemporaryDirectory() as directory:
+            case['home'] = Path(directory)
+            (case['home']/'input').mkdir()
+            (case['home']/name).write_text(text)
+            def status():
+                return score(components,case,edges=edges,origins=origins)['status']
+            self.assertEqual(status(), 'passed')
+            edges[0]['to'], edges[1]['to'] = '13','12'
+            self.assertEqual(status(), 'mismatch')
+            edges[0]['to'], edges[1]['to'] = '12','13'
+            origins[2]['evidence']['line'] = 2
+            self.assertEqual(status(), 'mismatch')
+            origins[2]['evidence']['line'] = 10
+            del components[0]['evidence'][0]['line']
+            self.assertEqual(status(), 'mismatch')
+
     def test_python_lock_record_sources_are_not_coordinate_wide(self):
         c,components,origins=self.source_record_case()
         pop=c['expected']['populations'][0];pop['ecosystem']='pypi'

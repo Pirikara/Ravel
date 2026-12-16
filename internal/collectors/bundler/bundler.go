@@ -159,7 +159,9 @@ func Collect(path, project string) (model.Document, error) {
 			}
 		}
 		if section == "PLATFORMS" && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
-			platforms = append(platforms, strings.TrimSpace(line))
+			if target := strings.TrimSpace(line); target != "" {
+				platforms = append(platforms, target)
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -221,61 +223,85 @@ func Collect(path, project string) (model.Document, error) {
 		}
 		doc.Origins = append(doc.Origins, origin)
 	}
-	resolve := func(dep dependency) string {
-		matches := byName[dep.name]
-		filtered := make([]*entry, 0, len(matches))
-		for _, candidate := range matches {
-			if compatible, _ := literalGemConstraintMatch(dep.constraint, candidate.component.Version); compatible {
-				filtered = append(filtered, candidate)
-			}
-		}
-		if len(matches) > 0 && len(filtered) == 0 {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: dep.name, Line: dep.line})
-			return ""
-		}
-		matches = filtered
-		switch len(matches) {
-		case 1:
-			_, verified := literalGemConstraintMatch(dep.constraint, matches[0].component.Version)
-			if !verified {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: dep.name, Line: dep.line})
-			}
-			return matches[0].component.ID
-		case 0:
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: dep.name, Line: dep.line})
-		default:
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_dependency", Name: dep.name, Line: dep.line})
-		}
-		return ""
-	}
+	targets := lockedTargets(platforms)
 	seen := map[string]bool{}
-	addEdge := func(from, to, kind string, line int) {
-		key := from + "\x00" + to + "\x00" + kind
-		if seen[key] {
+	link := func(owner *entry, dep dependency) {
+		report := func(code string) {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: code, Name: dep.name, Line: dep.line})
+		}
+		from, kind := "root", "direct"
+		if owner != nil {
+			from, kind = owner.component.ID, "depends_on"
+		}
+		add := func(to *entry, active []string) {
+			key := from + "\x00" + to.component.ID + "\x00" + kind
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			edge := model.Edge{From: from, To: to.component.ID, Kind: kind, Evidence: evidence(dep.line)}
+			if len(targets) > 1 {
+				edge.Condition = "platform=" + strings.Join(active, ",")
+			}
+			doc.Edges = append(doc.Edges, edge)
+		}
+		matches := byName[dep.name]
+		if len(matches) == 0 {
+			report("unresolved_dependency")
 			return
 		}
-		seen[key] = true
-		doc.Edges = append(doc.Edges, model.Edge{From: from, To: to, Kind: kind, Evidence: evidence(line)})
+		var filtered []*entry
+		verified := true
+		for _, candidate := range matches {
+			if compatible, checked := literalGemConstraintMatch(dep.constraint, candidate.component.Version); compatible {
+				filtered = append(filtered, candidate)
+				verified = verified && checked
+			}
+		}
+		if len(filtered) == 0 {
+			report("dependency_constraint_mismatch")
+			return
+		}
+		if !verified {
+			report("dependency_constraint_unverified")
+		}
+		if len(targets) == 0 {
+			if len(filtered) == 1 {
+				add(filtered[0], nil)
+			} else {
+				report("ambiguous_dependency")
+			}
+			return
+		}
+		// Most links join two generic Ruby releases on every target.
+		if len(filtered) == 1 && filtered[0].component.Platform == "" &&
+			(owner == nil || owner.component.Platform == "" && len(byName[owner.component.Name]) == 1) {
+			add(filtered[0], targets)
+			return
+		}
+		active, ok := matchingTargets(owner, filtered, byName, targets)
+		if !ok {
+			report("ambiguous_dependency")
+			return
+		}
+		if len(active) == 0 {
+			report("unresolved_dependency")
+		}
+		for _, child := range filtered {
+			if len(active[child]) > 0 {
+				add(child, active[child])
+			}
+		}
 	}
 	for _, item := range entries {
 		for _, dep := range item.deps {
-			if id := resolve(dep); id != "" {
-				addEdge(item.component.ID, id, "depends_on", dep.line)
-			}
+			link(item, dep)
 		}
 	}
 	for _, dep := range direct {
-		if id := resolve(dep); id != "" {
-			addEdge("root", id, "direct", dep.line)
-		}
+		link(nil, dep)
 	}
-	if len(platforms) > 1 {
-		for i := range doc.Edges {
-			if doc.Edges[i].Condition != "" {
-				doc.Edges[i].Condition += " && "
-			}
-			doc.Edges[i].Condition += "platform=unspecified"
-		}
+	if len(targets) > 1 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "multiple_platforms"})
 	}
 	if !foundDirectSection {
