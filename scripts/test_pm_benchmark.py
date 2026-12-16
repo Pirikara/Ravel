@@ -49,7 +49,7 @@ class PMRootProjection(unittest.TestCase):
         case['expected']['populations'][0]['root_dependencies'][0]['name']='dev'
         self.assertEqual(score([component],case,edges=[edge])['status'],'mismatch')
 
-    def test_common_projection_includes_optional_root_but_not_package_edges(self):
+    def test_optional_package_edges_are_scored_separately_from_optional_roots(self):
         pop=case_for([{'id':'a','name':'core','version':'1.0'},{'id':'b','name':'leaf','version':'1.0'}],
                      ['dependency_edges','root_dependencies'],family='npm',lifecycle='resolved-declaration')['expected']['populations'][0]
         pop.update(dependencies=[],root_dependencies=[{'to':'a','scope':'node','name':'optional'}])
@@ -57,6 +57,11 @@ class PMRootProjection(unittest.TestCase):
         document={'edges':[{'from':'root','to':'a','kind':'optional'}, {'from':'a','to':'b','kind':'optional'}]}
         result=comparison.compare_relations('ravel',document,records,pop)
         self.assertEqual(result['root_targets']['state'],'exact')
-        self.assertEqual(result['dependency_edges']['state'],'exact')
+        # The closed package graph is empty. A locked optional target is
+        # still a potential dependency, so its extra edge must be reported.
+        self.assertEqual(result['dependency_edges']['state'],'mismatch')
+        self.assertEqual(len(result['dependency_edges']['extra']), 1)
+        pop['dependencies'] = [{'from':'a','to':'b','relationship':'depends_on'}]
+        self.assertEqual(comparison.compare_relations('ravel',document,records,pop)['dependency_edges']['state'],'exact')
         document['edges'][0]['from']='b'
         self.assertEqual(comparison.compare_relations('ravel',document,records,pop)['root_targets']['state'],'mismatch')

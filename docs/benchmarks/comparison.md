@@ -151,10 +151,16 @@ Review changes to versions, schemas, normalizations, case selection and DB
 snapshots together through a pull request. These define the experiment;
 changing them can change results without a scanner regression.
 
+For a versionless Yarn root, Trivy must report exactly one direct child of
+the Yarn result scope with the adjacent `package.json` path as its package ID.
+Its name must match the hash-verified root manifest, which must omit the
+version. Unversioned members cannot qualify under this rule.
+
 ## Secondary dependency relations
 
 Each population that requests `dependency_edges` additionally compares directed
-package-coordinate pairs using Ravel depends_on/requires links, Syft's reversed
+package-coordinate pairs using Ravel depends_on/requires links (including locked
+optional targets in Node graphs), Syft's reversed
 `dependency-of` relationships, or Trivy CycloneDX dependencies. Containment and
 document scopes are excluded. Populations requesting `root_dependencies` also
 compare `root_targets`: the distinct potential project-to-package target set.

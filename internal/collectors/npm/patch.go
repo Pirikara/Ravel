@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	semver "github.com/Masterminds/semver/v3"
-
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -177,10 +175,6 @@ func patchSelectorMatches(selector, name, version string) bool {
 	if constraint == "" {
 		return true
 	}
-	wanted, err := semver.NewConstraint(constraint)
-	if err != nil {
-		return false
-	}
-	selected, err := semver.StrictNewVersion(version)
-	return err == nil && wanted.Check(selected)
+	matched, verified := common.NodeRange(constraint, version)
+	return matched && verified
 }

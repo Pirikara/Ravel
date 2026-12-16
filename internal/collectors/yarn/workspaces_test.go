@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Pirikara/Ravel/internal/model"
 )
 
 func TestClassicWorkspaceGlobs(t *testing.T) {
@@ -124,5 +126,15 @@ func TestClassicWorkspaceReadBoundaries(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("incomplete discovery was not reported")
+	}
+}
+
+func TestClassicWorkspacePrereleaseRequiresMatchingTuple(t *testing.T) {
+	var doc model.Document
+	members := []classicWorkspace{{ref: "local", manifest: classicManifest{Name: "lib", Version: "1.3.0-alpha"}}}
+	for required, want := range map[string]string{">= 1.2.0-alpha": "", ">= 1.3.0-alpha": "local", "latest": ""} {
+		if ref, known := classicWorkspaceTarget(&doc, members, "lib", required); !known || ref != want {
+			t.Errorf("unexpected target %q for %q", ref, required)
+		}
 	}
 }

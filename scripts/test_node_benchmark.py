@@ -114,3 +114,43 @@ class NodeProjectionTests(unittest.TestCase):
                 p=home/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(value if isinstance(value,str) else json.dumps(value));files.append({'path':path,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
             case={'home':home,'descriptor':{'target':{'layout':'project','directory':'input','files':files}}}
             self.assertEqual(c.node_project_roots(case),{('yarn.lock','app','1.0'),('yarn.lock','member','1.0')})
+
+    def test_yarn_versionless_root_needs_both_manifest_and_direct_scope_proof(self):
+        import hashlib, json, tempfile
+        from pathlib import Path
+        import compare_benchmark as c
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            files = []
+            for path, data in [('input/yarn.lock', 'lock'),
+                               ('input/package.json', {'name':'app', 'workspaces':['packages/*']}),
+                               ('input/packages/member/package.json', {'name':'unversioned-member'})]:
+                p = home / path
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(data if isinstance(data, str) else json.dumps(data))
+                files.append({'path':path, 'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+            case = {'home':home, 'descriptor':{'target':{'layout':'project','directory':'input','files':files}}}
+            proof = c.node_project_roots(case)
+            self.assertEqual(proof, {('yarn.lock', 'app', None)})
+            (home / 'input/package.json').write_text('{}')
+            with self.assertRaises(c.corpus.CorpusError):
+                c.node_project_roots(case)
+        pop = case_for([{'id':'core','name':'core','version':'1.0'}],
+                       family='npm',lifecycle='resolved-declaration')['expected']['populations'][0]
+        scope = {'bom-ref':'scope','type':'application','name':'yarn.lock','properties':[
+            {'name':'aquasecurity:trivy:Class','value':'lang-pkgs'},
+            {'name':'aquasecurity:trivy:Type','value':'yarn'}]}
+        app = {'bom-ref':'app','type':'library','name':'app','purl':'pkg:npm/app','properties':[
+            {'name':'aquasecurity:trivy:PkgType','value':'yarn'},
+            {'name':'aquasecurity:trivy:PkgID','value':'package.json'}]}
+        core = {'bom-ref':'core','type':'library','name':'core','version':'1.0','purl':'pkg:npm/core@1.0'}
+        doc = {'bomFormat':'CycloneDX','specVersion':'1.7','components':[scope,app,core],
+               'dependencies':[{'ref':'scope','dependsOn':['app']},{'ref':'app','dependsOn':['core']}]}
+        def state():
+            return c.adapt_trivy(doc, pop, node_roots=proof)['coordinate_state']
+        self.assertEqual(state(), 'exact')
+        app['properties'][1]['value'] = 'other/package.json'
+        self.assertEqual(state(), 'mismatch')
+        app['properties'][1]['value'] = 'package.json'
+        doc['dependencies'][0]['dependsOn'].append('core')
+        self.assertEqual(state(), 'mismatch')

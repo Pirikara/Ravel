@@ -118,9 +118,14 @@ def node_project_roots(case):
                        re.fullmatch(re.escape(bit).replace(r'\*','[^/]*'),part) for bit,part in zip(bits,parts))
                        for pattern in patterns):
                     projects.append(corpus.read_json(corpus.checked_file(case['home'],mref)))
+        relative = lock.relative_to(target['directory']).as_posix()
         for m in projects:
-            if isinstance(m.get('name'),str) and isinstance(m.get('version'),str):
-                roots.add((lock.relative_to(target['directory']).as_posix(),m['name'],m['version']))
+            if not isinstance(m.get('name'), str) or not m['name']:
+                continue
+            if isinstance(m.get('version'), str) and m['version']:
+                roots.add((relative, m['name'], m['version']))
+            elif m is root and 'version' not in m:
+                roots.add((relative, m['name'], None))
     return roots
 
 
@@ -492,7 +497,17 @@ def adapt_trivy(doc, pop, project_roots=(),virtual_workspaces=(),node_roots=(), 
             child=pending.pop()
             if child in seen:continue
             seen.add(child);r=by_id.get(child)
-            if r and r['ecosystem']=='npm' and (scope['name'].lstrip('/'),r['name'],r['version']) in node_roots:
+            lock_path = scope['name'].lstrip('/')
+            if r and r['ecosystem']=='npm' and (lock_path,r['name'],r['version']) in node_roots:
+                if r['version'] is None:
+                    # A name alone cannot distinguish a versionless package
+                    # from the project. Require a single direct scope child
+                    # explicitly identified as the adjacent root manifest.
+                    props = {p['name']: p.get('value') for p in r['evidence']['properties']}
+                    if (graph.get(scope['id']) != [child]
+                            or props.get('aquasecurity:trivy:PkgType') != 'yarn'
+                            or props.get('aquasecurity:trivy:PkgID') != str(Path(lock_path).with_name('package.json'))):
+                        continue
                 r['role']='project'
                 r['evidence']['role_basis']='Yarn scope/local-project path and hash-verified root/workspace manifest'
                 notes.append('Yarn project classified from local-project graph and hashed manifest: '+r['name'])
@@ -578,7 +593,7 @@ def compare_relations(tool, doc, records, pop):
     if tool == 'ravel':
         graph = [(e.get('from'),e.get('to')) for e in doc[field] if e.get('kind') in {'depends_on','requires','direct','direct_dev'}]
         graph += [(e.get('from'),e.get('to')) for e in doc[field] if e.get('kind')=='optional'
-                  and by_id.get(e.get('from'),{}).get('role')=='project']
+                  and (pop['ecosystem']=='npm' or by_id.get(e.get('from'),{}).get('role')=='project')]
     elif tool == 'syft':
         graph = [(e.get('child'),e.get('parent')) for e in doc[field] if e.get('type')=='dependency-of']
         # NuGet lock records explicitly retain Direct even without an emitted

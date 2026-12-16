@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"strings"
 
-	semver "github.com/Masterminds/semver/v3"
-
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/licensing"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -189,9 +187,7 @@ func collectV1(file, project string, data []byte) (model.Document, error) {
 					addEdge("root", to, edgeKind, condition, ev)
 				}
 			}
-			for name := range manifest.OptionalDependencies {
-				delete(manifest.Dependencies, name)
-			}
+			applyOptionalOverrides(manifest.Dependencies, manifest.OptionalDependencies)
 			addDirect(manifest.Dependencies, "direct", "/dependencies")
 			addDirect(manifest.DevDependencies, "direct_dev", "/devDependencies")
 			addDirect(manifest.OptionalDependencies, "optional", "/optionalDependencies")
@@ -248,13 +244,5 @@ func matchesV1Requirement(required string, item v1Item) (matches, verified bool)
 	if item.version == "" {
 		return true, false
 	}
-	constraint, err := semver.NewConstraint(required)
-	if err != nil {
-		return true, false
-	}
-	version, err := semver.StrictNewVersion(item.version)
-	if err != nil {
-		return true, false
-	}
-	return constraint.Check(version), true
+	return common.NodeRange(required, item.version)
 }

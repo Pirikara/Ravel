@@ -41,3 +41,17 @@ func TestLockedWildcardAndLocalRequirement(t *testing.T) {
 		t.Fatal(matched, verified)
 	}
 }
+
+func TestPrereleaseRangeIsNotAWildcard(t *testing.T) {
+	const version = "1.3.0-alpha"
+	const required = ">= 1.2.0-alpha"
+	if matched, verified := matchesNpmRequirement(required, &item{data: lockPackage{Version: version}}); matched || !verified {
+		t.Fatalf("unexpected prerelease selection: %t %t", matched, verified)
+	}
+	if matched, verified := matchesV1Requirement(required, v1Item{version: version}); matched || !verified {
+		t.Fatalf("unexpected v1 prerelease selection: %t %t", matched, verified)
+	}
+	if patchSelectorMatches("example@"+required, "example", version) {
+		t.Fatal("patch applied to another prerelease tuple")
+	}
+}

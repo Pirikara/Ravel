@@ -19,7 +19,7 @@ import uuid
 import benchmark_installations
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'd2405dd598bc5bfba73bab9ef6c7cf0c07e04f2d'
+CORPUS_COMMIT = '69e744a8dfe006889e0d779db5ae701b1bfd4b94'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -667,7 +667,7 @@ def npm_dependency_applications(doc):
     targets = {e['to'] for e in doc['edges'] if e.get('kind') in
                {'direct', 'direct_dev', 'optional', 'depends_on', 'requires'}}
     return {c['id'] for c in doc['components'] if c.get('kind') == 'application'
-            and c['id'] in targets and any(e.get('collector') in {'npm-lock', 'pnpm-lock'}
+            and c['id'] in targets and any(e.get('collector') in {'npm-lock', 'pnpm-lock', 'bun-lock'}
                                           for e in c.get('evidence', []))}
 
 
@@ -763,7 +763,8 @@ def score_document(doc, case, scan_root='/input'):
         if 'dependency_edges' in pop['metrics']:
             want = {(gold_by_id[e['from']], gold_by_id[e['to']]) for e in pop.get('dependencies', [])}
             got = {(pairs[e['from']], pairs[e['to']]) for e in doc['edges']
-                   if e.get('kind') in {'depends_on', 'requires'} and e.get('from') in pairs and e.get('to') in pairs}
+                   if (e.get('kind') in {'depends_on', 'requires'} or (family == 'npm' and e.get('kind') == 'optional'))
+                   and e.get('from') in pairs and e.get('to') in pairs}
             metrics['dependency_edges'] = {'expected': len(want), 'matched': len(want & got),
                 'missing': sorted_values(want-got), 'extra': sorted_values(got-want)}
             passed &= got == want
