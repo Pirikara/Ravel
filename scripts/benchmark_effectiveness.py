@@ -222,6 +222,50 @@ def greedy_subset(coverage, mandatory, costs):
     return selected, required
 
 
+def orphan_mismatch(doc):
+    """Native consistency only. Shared expectations still decide edge correctness."""
+    coverage = doc['coverage']
+    if coverage['manager'] not in {'npm', 'bun'}:
+        return None  # No single collector root in merged graphs.
+    ids = [c['id'] for c in doc['components']]
+    vertices = {'root', *ids}
+    corpus.need(len(vertices) == len(ids)+1 and all(ids), 'invalid graph identities')
+    edges = {(e['from'], e['to']) for e in doc['edges']}
+    corpus.need(all(u in vertices and v in vertices for u, v in edges), 'unknown graph endpoint')
+    reached = {'root'}
+    while True:
+        expanded = reached | {v for u, v in edges if u in reached}
+        if expanded == reached:
+            break
+        reached = expanded
+    expected = Counter(c['name'] for c in doc['components'] if c['id'] not in reached)
+    # Issues expose names, not IDs. Preserve multiplicity for multiple versions.
+    reported = Counter(i['name'] for i in coverage['issues'] if i['code'] == 'unreachable_graph'
+                       and not (coverage['manager'] == 'bun' and i['name'] == 'workspace dependencies'))
+    return reported != expected
+
+
+def minimum_witnesses(seeds):
+    """Minimum set cover of detected seed IDs only, bounded by the small operator list."""
+    masks = defaultdict(int)
+    for bit, seed in enumerate(seeds):
+        for cid in seed['killed_by'] + seed['diagnostic_mismatches']:
+            masks[cid] |= 1 << bit
+    # Keep the shortest, then lexicographically first, witness for every
+    # attainable union of detections after processing each prefix of case IDs.
+    best = {0: ()}
+    for cid, mask in sorted(masks.items()):
+        for seen, previous in list(best.items()):
+            target = seen | mask
+            candidate = previous + (cid,)
+            if target not in best or (len(candidate), candidate) < (len(best[target]), best[target]):
+                best[target] = candidate
+    full = 0
+    for mask in masks.values():
+        full |= mask
+    return list(best[full])
+
+
 def source_fault_evidence(path, cases, catalog_sha256):
     if path is None:
         return {'state': 'not_run', 'faults': []}
@@ -237,6 +281,7 @@ def source_fault_evidence(path, cases, catalog_sha256):
     baseline = {row['id']: row for row in data['baseline']}
     expected = {cid for cid, c in cases.items() if any(faults.eligible(c, f) for f in faults.FAULTS.values())}
     corpus.need(set(baseline) == expected and all(r['status'] == 'passed' for r in baseline.values()), 'invalid baseline coverage')
+    checked, mismatches = defaultdict(set), defaultdict(set)
     for phase, rows in [('baseline', data['baseline']), *[(f['id'], f['cases']) for f in data['faults']]]:
         corpus.need(len(rows) == len({r['id'] for r in rows}), 'duplicate source fault row')
         if phase != 'baseline':
@@ -253,6 +298,13 @@ def source_fault_evidence(path, cases, catalog_sha256):
             state = 'passed' if all(p['status'] == 'passed' for p in pops) else 'mismatch'
             corpus.need(row['status'] == state and all(p['status'] in {'passed', 'mismatch'} for p in pops), 'source fault score mismatch')
             corpus.need(row['failed_metrics'] == faults.failed_metrics({'populations': pops}), 'source fault metric attribution mismatch')
+            mismatch = orphan_mismatch(doc)
+            if mismatch is not None:
+                checked[phase].add(row['id'])
+                if mismatch:
+                    mismatches[phase].add(row['id'])
+    corpus.need(not mismatches['baseline'], 'inconsistent baseline diagnostics')
+    data['diagnostic_baseline'] = sorted(checked['baseline'])
     for fault in data['faults']:
         corpus.need(all(fault[k] == v for k, v in faults.FAULTS[fault['id']].items()), 'source seed definition mismatch')
         original = subprocess.check_output(['git', 'show', data['source_commit']+':'+fault['file']],
@@ -262,7 +314,27 @@ def source_fault_evidence(path, cases, catalog_sha256):
                     hashlib.sha256(changed.encode()).hexdigest() == fault['source_after_sha256'], 'source patch hash mismatch')
         corpus.need(set(fault['killed_by']) == {r['id'] for r in fault['cases'] if r['status'] == 'mismatch'}, 'source fault kill set mismatch')
         corpus.need(fault['state'] == ('detected' if fault['killed_by'] else 'survived'), 'source fault state mismatch')
+        phase = fault['id']
+        corpus.need(checked[phase] == checked['baseline'].intersection(r['id'] for r in fault['cases']),
+                    'diagnostic scope changed')
+        fault['diagnostic_checks'] = len(checked[phase])
+        fault['diagnostic_mismatches'] = sorted(mismatches[phase])
     return data
+
+
+def mutation_summary(source):
+    seeds = source['faults']
+    return {'state': source['state'], 'source_commit': source.get('source_commit'),
+            'runner_sha256': source.get('runner_sha256'),
+            'operators': len(seeds), 'mode_families': len({f['mode'] for f in seeds}),
+            'detected': sum(bool(f['killed_by']) for f in seeds),
+            'coordinate_only_detected': sum(any(metric.startswith('coordinate_') for row in f['cases']
+                for _, metric in row['failed_metrics']) for f in seeds),
+            'diagnostic_baseline': source.get('diagnostic_baseline', []),
+            'combined_detected': sum(bool(f['killed_by'] or f['diagnostic_mismatches']) for f in seeds),
+            'minimum_combined_witnesses': minimum_witnesses(seeds),
+            'faults': [{k: f[k] for k in ['id', 'mode', 'state', 'killed_by', 'diagnostic_checks',
+                                          'diagnostic_mismatches']} for f in seeds]}
 
 
 def package_comparison_cases(all_cases):
@@ -342,6 +414,8 @@ def evaluate(root, reader, fault_path=None):
         for fault in source['faults']:
             if cid in fault['killed_by']:
                 tokens.add(('source-fault', fault['id']))
+            if cid in fault['diagnostic_mismatches']:
+                tokens.add(('diagnostic-fault', fault['id']))
         coverage[cid] = tokens
         costs[cid] = sum(row['tools'][t]['scan']['seconds'] for t in TOOLS)
         signatures[signature].append(cid)
@@ -378,7 +452,6 @@ def evaluate(root, reader, fault_path=None):
         for tool in TOOLS:
             buckets = [metrics[tool+'/coordinates'] for metrics in stats[dimension].values()]
             macro[dimension][tool] = sum(c['exact']/sum(c.values()) for c in buckets)/len(buckets)
-    modes = {f['mode'] for f in source['faults']}
     return {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT, 'comparison_metadata': metadata,
             'catalog_sha256': metadata['catalog_sha256'], 'interaction_models_sha256': corpus.digest(root/'interaction-models.json'),
             'authored_cases': len(cases), 'observed_images_excluded': excluded['observed_image'],
@@ -387,13 +460,7 @@ def evaluate(root, reader, fault_path=None):
             'symptom_groups': [v for v in signatures.values()],
             'identical_expected_files': [v for v in expectations.values() if len(v) > 1],
             'identical_input_files': [v for v in identical_inputs.values() if len(v) > 1],
-            'source_mutation': {'state': source.get('state'), 'source_commit': source.get('source_commit'),
-                'runner_sha256': source.get('runner_sha256'),
-                'operators': len(source['faults']), 'mode_families': len(modes),
-                'detected': sum(bool(f['killed_by']) for f in source['faults']),
-                'coordinate_only_detected': sum(any(metric.startswith('coordinate_') for row in f['cases']
-                    for _, metric in row['failed_metrics']) for f in source['faults']),
-                'faults': [{k: f[k] for k in ['id', 'mode', 'state', 'killed_by']} for f in source['faults']]},
+            'source_mutation': mutation_summary(source),
             'fast_subset_proposal': {'case_ids': sorted(selected), 'mandatory_unmodelled_cases': sorted(mandatory),
                 'constraints': len(required), 'factor_pairs_preserved': len(pair_universe),
                 'model_retention': model_retention,
@@ -402,11 +469,31 @@ def evaluate(root, reader, fault_path=None):
                 'selection': 'greedy gain, historical scan-time tie break, reverse-delete; not optimal'},
             'catalog_order_gain_curve': curves,
             'limits': ['観測結果の署名は、独立した欠陥や原因の数ではない。',
-                       '2解析器・4ソースシードに限定した実験であり、解析器全体のミューテーションスコアではない。',
+                       '選定したソースシードに限定した実験であり、解析器全体のミューテーションスコアではない。',
                        'サブセットは選定条件を保持するが、全因子組合せは保持しない。',
                        '固定ツール版の結果に依存する事後選定で、過学習し得る。全件ゲートは維持する。',
                        '走査時間の履歴合計にはセットアップやレポート生成時間を含めない。',
                        '未知の実プロジェクトや将来の欠陥への統計的な一般化は行わない。']}
+
+
+def mutation_report(mutation):
+    if mutation['state'] != 'completed':
+        return ['ソース改変は未実施。']
+    lines = [
+        f"既存の正解データで {mutation['detected']}/{mutation['operators']} 件、"
+        f"到達性の整合性検査を加えると {mutation['combined_detected']}/{mutation['operators']} 件を検出。",
+        f"整合性検査は単一の npm / Bun 出力 {len(mutation['diagnostic_baseline'])} 件が対象。"
+        "出力した辺と到達不能の診断を照合する。辺自体の正しさは別途検証する。",
+        '', '| シード | 正解データで不一致のケース数 | 診断不一致 / 検査数 |', '| --- | ---: | ---: |']
+    for fault in mutation['faults']:
+        checks = fault['diagnostic_checks']
+        ratio = f"{len(fault['diagnostic_mismatches'])}/{checks}" if checks else '対象外'
+        lines.append(f"| {fault['id']} | {len(fault['killed_by'])} | {ratio} |")
+    witnesses = mutation['minimum_combined_witnesses']
+    lines += ['', f"検出できたシードを各1回以上検出する最小集合は {len(witnesses)} 件。"
+              "この実験での検出だけを保存する。全件評価や因子ペアを保持する高速サブセットとは用途が異なる。",
+              '', *['- '+cid for cid in witnesses]]
+    return lines
 
 
 def write_report(path, result):
@@ -449,8 +536,7 @@ def write_report(path, result):
             lines.append('| '+' | '.join(str(point[k]) for k in ['cases', 'observed_outcomes', 'source_seeds_detected', 'factor_pairs'])+' |')
     lines += ['', 'これは実開発で発見された欠陥数の履歴ではない。ソースシードの追加がなければ、その種類の欠陥検出能力は未検証のまま。', '',
               '## 検出シード', '']
-    for fault in mutation['faults']:
-        lines.append(f"- {fault['id']}: {fault['state']}、{len(fault['killed_by'])}ケース。故障モデル: {fault['mode']}。")
+    lines += mutation_report(mutation)
     lines += ['', '形式別・エコシステム別・評価項目別の全件数、選定ケース、重複候補、増分曲線はresults.jsonに保存。', '', '## 限界', '']
     lines += ['- '+limit for limit in result['limits']]
     path.write_text('\n'.join(lines)+'\n')
@@ -459,16 +545,27 @@ def write_report(path, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
-    parser.add_argument('--comparison', type=Path, required=True, help='comparison directory or artifact ZIP')
+    parser.add_argument('--comparison', type=Path, help='comparison directory or artifact ZIP')
     parser.add_argument('--source-faults', type=Path)
     parser.add_argument('--artifact-metadata', type=Path, help='trusted GitHub artifact API metadata for the ZIP')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    if not args.comparison and (not args.source_faults or args.artifact_metadata):
+        parser.error('without --comparison, provide --source-faults and omit --artifact-metadata')
     corpus.need(subprocess.check_output(['git', '-C', str(args.corpus), 'rev-parse', 'HEAD'], text=True).strip() == corpus.CORPUS_COMMIT,
                 'wrong corpus checkout revision')
     corpus.need(subprocess.run(['git', '-C', str(args.corpus), 'diff', '--quiet', 'HEAD', '--']).returncode == 0, 'modified corpus checkout')
     corpus.need(not args.output.resolve().is_relative_to(args.corpus.resolve()), 'output inside corpus')
     args.output.mkdir(parents=True, exist_ok=False)
+    if not args.comparison:
+        cases, _ = package_comparison_cases(corpus.load_corpus(args.corpus.resolve()))
+        digest = corpus.digest(args.corpus/'catalog.json')
+        summary = mutation_summary(source_fault_evidence(args.source_faults, cases, digest))
+        corpus.dump(args.output/'results.json', {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT,
+            'catalog_sha256': digest, 'analyzer_sha256': corpus.digest(Path(__file__)), 'source_mutation': summary})
+        lines = ['# ソース改変の検出結果', '', *mutation_report(summary)]
+        (args.output/'report-ja.md').write_text('\n'.join(lines)+'\n')
+        return 0
     reader = Results(args.comparison)
     try:
         result = evaluate(args.corpus.resolve(), reader, args.source_faults)

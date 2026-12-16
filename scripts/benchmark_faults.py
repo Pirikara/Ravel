@@ -14,15 +14,13 @@ import uuid
 import benchmark_corpus as corpus
 
 # Each seed changes exactly one production expression. Match-count and compile
-# failures are invalid experiments, not detected faults. These four seeds cover
-# three historical failure modes in two collectors, not a representative sample
-# of all possible implementation faults.
+# failures are invalid experiments, not detected faults.
 FAULTS = {
     'pnpm-dev-scope': {
         'mode': 'declaration-scope-loss', 'input': 'pnpm-lock.yaml',
         'file': 'internal/collectors/pnpm/pnpm.go',
-        'before': '{importer.DevDependencies, "group=dev"}',
-        'after': '{importer.DevDependencies, ""}',
+        'before': '{"devDependencies", importer.DevDependencies, "group=dev"}',
+        'after': '{"devDependencies", importer.DevDependencies, ""}',
     },
     'classic-dev-scope': {
         'mode': 'declaration-scope-loss', 'input': 'yarn.lock',
@@ -42,6 +40,27 @@ FAULTS = {
         'after': 'documentIndex, "packages", key, base, pkg, snap)',
     },
 }
+
+
+def graph_faults():
+    """Control for lost edges separately from incorrect reachability diagnostics."""
+    for manager, filename, deps in [
+        ('npm', 'package-lock.json', 'entry.data.Dependencies'),
+        ('bun', 'bun.lock', 'entry.meta.Dependencies'),
+    ]:
+        for mode, before, after in [
+            ('lost-edges', deps, 'nil'),
+            ('direct-only', 'queue = append(queue, to)', 'continue'),
+            ('silent-orphans', '!reachable[component.ID]', 'false'),
+        ]:
+            yield manager+'-'+mode, {
+                'mode': mode, 'input': filename,
+                'file': f'internal/collectors/{manager}/{manager}.go',
+                'before': before, 'after': after,
+            }
+
+
+FAULTS.update(graph_faults())
 
 
 def apply_fault(source, fault):
