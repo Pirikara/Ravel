@@ -61,10 +61,13 @@ source. A shaded library may supply the only descriptor inside another JAR.
 When the digest and exact `artifact-version.jar` filename agree on a different
 artifact, Ravel uses that identity and records the foreign descriptor in
 `archive_coordinate_conflict`. A matching JRuby declaration and full path
-retain precedence. Missing and ambiguous results leave the archive unidentified.
+retain precedence. Missing or ambiguous database rows leave any existing
+identity intact.
 If the filename names the same artifact with a different dotted release
 version, Ravel reports the candidate in `java_db_version_conflict` and
-leaves the version unresolved. Renamed archives can still match by digest.
+discards the database match. The version remains unresolved unless another
+accepted source, such as an embedded Maven descriptor, supplies it.
+Renamed archives can still match by digest.
 
 Look for `java-db-sha1` in the component's Ravel JSON evidence, the CycloneDX
 `ravel:identityMethod` property or the SPDX package comment. Missing or

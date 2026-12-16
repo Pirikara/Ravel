@@ -197,3 +197,21 @@ func TestJavaDBForeignDescriptor(t *testing.T) {
 		}
 	}
 }
+
+func TestJavaDBManifestExclusion(t *testing.T) {
+	dir := t.TempDir()
+	index := filepath.Join(dir, "index.json")
+	qualityWrite(t, index, qualityRead(t, javaIndexFixture(t)))
+	qualityWrite(t, filepath.Join(dir, "config.yaml"), qualityRead(t, filepath.Join("..", "testdata", "kubernetes", "config-only.yaml")))
+	qualityCLI(t, 0, "scan", dir, "--manager", "kubernetes", "--network", "allow", "--platform", "linux/amd64", "--java-db", index)
+}
+
+func TestJavaDBConflictPreservesDescriptor(t *testing.T) {
+	jar := embeddedZIP(t, gemTestEntry{"META-INF/maven/org.test/sample/pom.properties", []byte("groupId=org.test\nartifactId=sample\nversion=1.2.3\n")})
+	file := filepath.Join(t.TempDir(), "sample-1.2.4.jar")
+	qualityWrite(t, file, jar)
+	doc, _, code := ociTestScan(t, file, "--java-db", javaIndexFixture(t, jar))
+	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Version != "1.2.3" || !hasArchiveIssue(doc, "java_db_version_conflict") {
+		t.Fatal(doc)
+	}
+}

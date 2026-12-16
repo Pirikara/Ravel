@@ -49,7 +49,7 @@ func runScanKubernetes(path, platform, network, format, output, report string, s
 			}
 		}
 	}
-	plan, err := kubernetes.Read(path, recursive, document.MetadataFile)
+	plan, err := kubernetes.Read(path, recursive, document.MetadataFile, document.javaDB)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
