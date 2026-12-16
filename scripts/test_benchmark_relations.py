@@ -38,6 +38,21 @@ class Relations(unittest.TestCase):
             result=c.compare_relations(tool,doc,self.records,self.pop)
             self.assertEqual({k:v['state'] for k,v in result.items()},{'dependency_edges':'exact','root_targets':'exact'})
             self.assertIn('named_root_scopes',result['root_targets']['unscored'])
+    def test_node_locked_optional_target_counts_but_peer_constraint_does_not(self):
+        case = case_for([{'id': key, 'name': key, 'version': '1.0'} for key in ('core', 'leaf')],
+                        ['dependency_edges'], family='npm', lifecycle='resolved-declaration')
+        pop = case['expected']['populations'][0]
+        pop['dependencies'] = [{'from': 'core', 'to': 'leaf', 'relationship': 'depends_on'}]
+        items = [package(key, key, family='npm', collector='bun-lock', path='/input/bun.lock')
+                 for key in ('core', 'leaf')]
+        records = [c.record(key, 'npm', key, '1.0') for key in ('core', 'leaf')]
+        for kind, expected in [('optional', True), ('peer_requirement', False)]:
+            edges = [{'from': 'core', 'to': 'leaf', 'kind': kind, 'condition': kind}]
+            single = score(items, case, edges=edges)
+            comparison = c.compare_relations('ravel', {'edges': edges}, records, pop)
+            self.assertEqual(single['status'] == 'passed', expected)
+            self.assertEqual(comparison['dependency_edges']['state'] == 'exact', expected)
+
     def test_wrong_target_fails_despite_identical_inventory(self):
         records=self.records+[c.record('other','pypi','leaf','3.0')]
         result=c.compare_relations('ravel',{'edges':[{'from':'r','to':'a','kind':'direct'},{'from':'a','to':'other','kind':'depends_on'}]},records,self.pop)

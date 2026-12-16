@@ -3,6 +3,7 @@ package bun
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -21,9 +22,12 @@ import (
 )
 
 type lockfile struct {
-	LockfileVersion *int                       `json:"lockfileVersion"`
-	Workspaces      map[string]workspace       `json:"workspaces"`
-	Packages        map[string]json.RawMessage `json:"packages"`
+	Overrides       map[string]json.RawMessage   `json:"overrides"`
+	Catalog         map[string]string            `json:"catalog"`
+	Catalogs        map[string]map[string]string `json:"catalogs"`
+	LockfileVersion *int                         `json:"lockfileVersion"`
+	Workspaces      map[string]workspace         `json:"workspaces"`
+	Packages        map[string]json.RawMessage   `json:"packages"`
 }
 
 type workspace struct {
@@ -39,11 +43,49 @@ type metadata struct {
 	Dependencies         map[string]string `json:"dependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
-	OS                   string            `json:"os"`
-	CPU                  string            `json:"cpu"`
+	OS                   platformValues    `json:"os"`
+	CPU                  platformValues    `json:"cpu"`
+	Libc                 platformValues    `json:"libc"`
+}
+
+// Bun writes a single constraint as a string and alternatives as an array.
+// Keep negations and alternatives together for each platform dimension.
+type platformValues []string
+
+func (values *platformValues) UnmarshalJSON(data []byte) error {
+	if len(data) != 0 && data[0] == '"' {
+		var value string
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		*values = platformValues{value}
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal(data, &list); err != nil {
+		return err
+	}
+	for _, v := range list {
+		if v == "" {
+			return fmt.Errorf("empty platform constraint")
+		}
+	}
+	*values = list
+	return nil
+}
+
+func (m metadata) platform() string {
+	var parts []string
+	for _, values := range []platformValues{m.OS, m.CPU, m.Libc} {
+		if part := strings.Join(values, ","); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 type item struct {
+	workspacePath                                            string
 	ref, key, name, version, selector, platform, metaPointer string
 	meta                                                     metadata
 }
@@ -68,9 +110,8 @@ func Collect(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported bun.lock version or missing packages map")
 	}
 	doc := common.NewDocument(file, project, "bun", raw)
-	if len(lock.Workspaces) > 1 {
-		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unreachable_graph", Name: "workspace dependencies"})
-	}
+	lockEvidence := common.NewEvidenceSource(file, "bun-lock", raw)
+	members := map[string]bool{}
 	entries := map[string]item{}
 	for key, tupleRaw := range lock.Packages {
 		var tuple []json.RawMessage
@@ -88,7 +129,22 @@ func Collect(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: key})
 			continue
 		}
-		if strings.HasPrefix(selector, "root:") || strings.HasPrefix(selector, "workspace:") || strings.HasPrefix(selector, "link:") || strings.HasPrefix(selector, "file:") {
+		if path, local := strings.CutPrefix(selector, "workspace:"); local {
+			member, exists := lock.Workspaces[path]
+			if !exists || !fs.ValidPath(path) || path == "." || strings.Contains(path, "\\") || member.Name != name {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "workspace_unresolved", Name: key})
+				continue
+			}
+			members[path] = true
+			ref := "bun:" + common.ID(key+"|"+identifier)
+			pointer := "/workspaces/" + escapePointer(path)
+			ev := lockEvidence.At("/packages/" + escapePointer(key))
+			doc.Components = append(doc.Components, model.Component{ID: ref, Kind: "application", Name: name, Version: member.Version, Evidence: []model.Evidence{ev, lockEvidence.At(pointer)}})
+			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: path, Status: "declared", Evidence: ev})
+			entries[key] = item{ref: ref, key: key, name: name, version: member.Version, selector: selector, workspacePath: path, metaPointer: pointer}
+			continue
+		}
+		if strings.HasPrefix(selector, "root:") || strings.HasPrefix(selector, "link:") || strings.HasPrefix(selector, "file:") {
 			continue
 		}
 		version := selector
@@ -121,7 +177,7 @@ func Collect(file, project string) (model.Document, error) {
 			}
 		}
 		ref := "bun:" + common.ID(key+"|"+identifier)
-		ev := common.Evidence(file, "bun-lock", "/packages/"+escapePointer(key), raw)
+		ev := lockEvidence.At("/packages/" + escapePointer(key))
 		component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Evidence: []model.Evidence{ev}, Hashes: common.Integrity(integrity)}
 		if version != "" && common.DefaultNpmRegistry(source) {
 			component.PURL = common.NpmPURL(name, version)
@@ -129,12 +185,15 @@ func Collect(file, project string) (model.Document, error) {
 			component.PURL = common.NpmPURL(name, version)
 			component.PURLBasis = "ecosystem_inferred"
 		}
-		if meta.OS != "" || meta.CPU != "" {
-			component.Platform = strings.Trim(strings.Join([]string{meta.OS, meta.CPU}, "/"), "/")
-		}
+		component.Platform = meta.platform()
 		doc.Components = append(doc.Components, component)
 		entries[key] = item{ref: ref, key: key, name: name, version: version, selector: selector, platform: component.Platform, metaPointer: metaPointer, meta: meta}
 		addOrigin(&doc, ref, name, version, selector, source, ev)
+	}
+	for path := range lock.Workspaces {
+		if path != "" && !members[path] {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "workspace_unresolved", Name: path})
+		}
 	}
 	seen := map[string]bool{}
 	addEdges := func(from, location, pointer string, deps map[string]string, kind string) {
@@ -146,7 +205,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				continue
 			}
-			matches, verified := matchesBunRequirement(required, to)
+			matches, verified := lock.matches(name, required, kind, to)
 			if !matches {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 				continue
@@ -168,7 +227,7 @@ func Collect(file, project string) (model.Document, error) {
 			case "peer_requirement":
 				field = "peerDependencies"
 			}
-			edge := model.Edge{From: from, To: to.ref, Kind: kind, Evidence: common.Evidence(file, "bun-lock", pointer+"/"+field+"/"+escapePointer(name), raw)}
+			edge := model.Edge{From: from, To: to.ref, Kind: kind, Evidence: lockEvidence.At(pointer + "/" + field + "/" + escapePointer(name))}
 			if kind == "optional" || kind == "peer_requirement" {
 				edge.Condition = kind
 			}
@@ -184,13 +243,23 @@ func Collect(file, project string) (model.Document, error) {
 			doc.Edges = append(doc.Edges, edge)
 		}
 	}
+	addWorkspaceEdges := func(from, location, pointer string, w workspace) {
+		kind := "depends_on"
+		if from == "root" {
+			kind = "direct"
+		}
+		addEdges(from, location, pointer, w.Dependencies, kind)
+		addEdges(from, location, pointer, w.DevDependencies, "direct_dev")
+		addEdges(from, location, pointer, w.OptionalDependencies, "optional")
+		addEdges(from, location, pointer, w.PeerDependencies, "peer_requirement")
+	}
 	root, ok := lock.Workspaces[""]
 	if !ok {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
 	} else {
 		if root.Name != "" {
 			doc.Root = &model.ProjectIdentity{Name: root.Name, Version: root.Version,
-				Evidence: common.Evidence(file, "bun-lock", "/workspaces/", raw)}
+				Evidence: lockEvidence.At("/workspaces/")}
 		}
 		manifestPath := filepath.Join(filepath.Dir(file), "package.json")
 		if manifestData, err := os.ReadFile(manifestPath); err == nil {
@@ -212,12 +281,13 @@ func Collect(file, project string) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_freshness_unverified"})
 			}
 		}
-		addEdges("root", "", "/workspaces/", root.Dependencies, "direct")
-		addEdges("root", "", "/workspaces/", root.DevDependencies, "direct_dev")
-		addEdges("root", "", "/workspaces/", root.OptionalDependencies, "optional")
-		addEdges("root", "", "/workspaces/", root.PeerDependencies, "peer_requirement")
+		addWorkspaceEdges("root", "", "/workspaces/", root)
 	}
 	for _, entry := range entries {
+		if entry.workspacePath != "" {
+			addWorkspaceEdges(entry.ref, entry.key, entry.metaPointer, lock.Workspaces[entry.workspacePath])
+			continue
+		}
 		addEdges(entry.ref, entry.key, entry.metaPointer, entry.meta.Dependencies, "depends_on")
 		addEdges(entry.ref, entry.key, entry.metaPointer, entry.meta.OptionalDependencies, "optional")
 		addEdges(entry.ref, entry.key, entry.metaPointer, entry.meta.PeerDependencies, "peer_requirement")
@@ -228,6 +298,13 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	reachable := map[string]bool{"root": true}
 	queue := []string{"root"}
+	// Membership makes a workspace an analysis root, never a dependency by itself.
+	for _, entry := range entries {
+		if entry.workspacePath != "" {
+			reachable[entry.ref] = true
+			queue = append(queue, entry.ref)
+		}
+	}
 	for len(queue) != 0 {
 		from := queue[0]
 		queue = queue[1:]
@@ -274,7 +351,49 @@ func parentBunKey(entries map[string]item, location string) string {
 	return ""
 }
 
+func (lock *lockfile) matches(name, required, kind string, to item) (bool, bool) {
+	required = lock.expandCatalog(name, required)
+	matches, verified := matchesBunRequirement(required, to)
+	// A flat override can deliberately select a version outside a transitive
+	// range. Do not reinterpret peer constraints, local links or aliases.
+	if matches || kind != "depends_on" || to.workspacePath != "" || to.name != name ||
+		strings.HasPrefix(required, "workspace:") || strings.HasPrefix(required, "npm:") {
+		return matches, verified
+	}
+	var override string
+	if value := lock.Overrides[name]; len(value) > 0 && json.Unmarshal(value, &override) == nil {
+		if ok, checked := matchesBunRequirement(lock.expandCatalog(name, override), to); ok && checked {
+			return true, true
+		}
+	}
+	return matches, verified
+}
+
+func (lock *lockfile) expandCatalog(name, requirement string) string {
+	catalog, ok := strings.CutPrefix(requirement, "catalog:")
+	if !ok {
+		return requirement
+	}
+	values := lock.Catalog
+	if catalog != "" {
+		values = lock.Catalogs[catalog]
+	}
+	if spec := values[name]; spec != "" {
+		return spec
+	}
+	return requirement
+}
+
 func matchesBunRequirement(required string, entry item) (matches, verified bool) {
+	if spec, local := strings.CutPrefix(required, "workspace:"); local {
+		if entry.workspacePath == "" {
+			return false, true
+		}
+		if spec == "*" || spec == "^" || spec == "~" {
+			return true, true
+		}
+		required = spec
+	}
 	if required != "" && (required == entry.version || required == entry.selector) {
 		return true, true
 	}
@@ -300,6 +419,9 @@ func matchesBunRequirement(required string, entry item) (matches, verified bool)
 }
 
 func splitIdentifier(s string) (string, string, bool) {
+	if len(s) < 3 {
+		return "", "", false
+	}
 	start := 1
 	if strings.HasPrefix(s, "@") {
 		slash := strings.IndexByte(s, '/')

@@ -148,6 +148,15 @@ class SourceFaultTests(unittest.TestCase):
         doc['coverage']['manager'] = 'multi'
         self.assertIsNone(analysis.orphan_mismatch(doc))
 
+    def test_bun_members_are_independent_roots(self):
+        doc = {'coverage': {'manager': 'bun', 'issues': []},
+               'components': [{'id': 'member', 'kind': 'application', 'name': 'member'},
+                              {'id': 'leaf', 'kind': 'package', 'name': 'leaf'}],
+               'edges': [{'from': 'member', 'to': 'leaf'}]}
+        self.assertFalse(analysis.orphan_mismatch(doc))
+        doc['edges'].clear()
+        self.assertTrue(analysis.orphan_mismatch(doc))
+
     def test_invalid_graph_is_not_a_detection(self):
         for ids in [['a', 'a'], ['root'], ['a']]:
             doc = {'coverage': {'manager': 'bun', 'issues': []},

@@ -78,9 +78,11 @@ a passing score. Source/patch/image identities and raw results are retained.
 ## Graph checks and selection
 
 The shared assertions score the declared metrics. Separately, on single-manager
-npm and Bun documents, the analyzer expands the root along all emitted edges
-until stable. The remaining names, including multiplicities, must match the
-`unreachable_graph` diagnostics. Bun's separate workspace warning is excluded.
+npm and Bun documents, the analyzer follows all emitted edges from the
+project root and each Bun workspace application until the set stops growing.
+The remaining names, including multiplicities, must match the
+`unreachable_graph` diagnostics. Older Bun documents can also carry a
+workspace summary warning, which is excluded from this per-package check.
 This checks internal consistency. Missing edges can still produce consistent
 diagnostics, and equal names can hide a swap between IDs.
 

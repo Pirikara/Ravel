@@ -154,7 +154,8 @@ changing them can change results without a scanner regression.
 ## Secondary dependency relations
 
 Each population that requests `dependency_edges` additionally compares directed
-package-coordinate pairs using Ravel depends_on/requires links, Syft's reversed
+package-coordinate pairs using Ravel depends_on/requires links (including locked
+optional targets in Node graphs), Syft's reversed
 `dependency-of` relationships, or Trivy CycloneDX dependencies. Containment and
 document scopes are excluded. Populations requesting `root_dependencies` also
 compare `root_targets`: the distinct potential project-to-package target set.

@@ -22,6 +22,14 @@ type lockfile struct {
 	Packages        map[string]lockPackage `json:"packages"`
 }
 
+// npm gives optionalDependencies precedence over dependencies of the same
+// name. Normalize each record independently, including before freshness checks.
+func applyOptionalOverrides(dependencies, optional map[string]string) {
+	for name := range optional {
+		delete(dependencies, name)
+	}
+}
+
 type lockPackage struct {
 	Engines              json.RawMessage   `json:"engines"`
 	License              json.RawMessage   `json:"license"`
@@ -83,6 +91,7 @@ func Collect(file, project string) (model.Document, error) {
 		if location == "" {
 			continue
 		}
+		applyOptionalOverrides(meta.Dependencies, meta.OptionalDependencies)
 		if meta.Link {
 			// Resolve links only through records already present in this lock.
 			// No filesystem lookup or package code execution is needed.
@@ -157,6 +166,7 @@ func Collect(file, project string) (model.Document, error) {
 		}
 	}
 	root, ok := lock.Packages[""]
+	applyOptionalOverrides(root.Dependencies, root.OptionalDependencies)
 	if !ok {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
 	} else if root.Name != "" {
@@ -175,6 +185,7 @@ func Collect(file, project string) (model.Document, error) {
 			PeerDependencies     map[string]string `json:"peerDependencies"`
 		}
 		manifestErr := json.Unmarshal(manifestData, &manifest)
+		applyOptionalOverrides(manifest.Dependencies, manifest.OptionalDependencies)
 		if manifestErr == nil && manifest.Name != "" {
 			manifestEvidence := common.NewEvidenceSource(manifestPath, "npm-manifest", manifestData)
 			priorRoot := doc.Root

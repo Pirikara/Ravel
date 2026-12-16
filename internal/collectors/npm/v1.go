@@ -189,9 +189,7 @@ func collectV1(file, project string, data []byte) (model.Document, error) {
 					addEdge("root", to, edgeKind, condition, ev)
 				}
 			}
-			for name := range manifest.OptionalDependencies {
-				delete(manifest.Dependencies, name)
-			}
+			applyOptionalOverrides(manifest.Dependencies, manifest.OptionalDependencies)
 			addDirect(manifest.Dependencies, "direct", "/dependencies")
 			addDirect(manifest.DevDependencies, "direct_dev", "/devDependencies")
 			addDirect(manifest.OptionalDependencies, "optional", "/optionalDependencies")

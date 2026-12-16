@@ -234,6 +234,8 @@ def orphan_mismatch(doc):
     edges = {(e['from'], e['to']) for e in doc['edges']}
     corpus.need(all(u in vertices and v in vertices for u, v in edges), 'unknown graph endpoint')
     reached = {'root'}
+    if coverage['manager'] == 'bun':
+        reached.update(c['id'] for c in doc['components'] if c.get('kind') == 'application')
     while True:
         expanded = reached | {v for u, v in edges if u in reached}
         if expanded == reached:
