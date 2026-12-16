@@ -31,6 +31,21 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_archive_parent_and_reference_owner_are_not_interchangeable(self):
+        gold = [{'id': key, 'name': key, 'version':'1.0'} for key in ['host','leaf']]
+        case = case_for(gold, metrics=['containment_edges', 'archive_references'], lifecycle='artifact')
+        link = {'from':'host','to':'leaf'}
+        ref = {'path':'Cargo.lock','ecosystem':'cargo','name':'leaf','version':'1.0','kind':'locked'}
+        case['expected']['populations'][0].update(containment_edges=[link], archive_references=[dict(ref, owner='host')])
+        host, leaf = [package(k,k,collector='python-sdist') for k in ['host','leaf']]
+        edge = dict(link, kind='contains')
+        host['archiveReferences'] = [ref]
+        self.assertEqual(score([host,leaf],case,edges=[edge])['status'], 'passed')
+        for wrong in [dict(edge,kind='depends_on'),dict(edge,condition='platform'),{'from':'leaf','to':'host','kind':'contains'}]:
+            self.assertEqual(score([host,leaf],case,edges=[wrong])['status'], 'mismatch')
+        leaf['archiveReferences'] = host.pop('archiveReferences')
+        self.assertEqual(score([host,leaf],case,edges=[edge])['status'], 'mismatch')
+
     def test_nuget_mixed_project_and_restore_evidence(self):
         gold = [{'id': 'a', 'name': 'tools', 'version': '1.0'}]
         declared = case_for(gold, family='nuget', lifecycle='declared')

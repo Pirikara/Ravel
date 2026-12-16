@@ -196,6 +196,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		}
 		applyCycloneDXDevelopment(&item, development[c.ID], seenVCS)
 		item.Properties = append(item.Properties, lockAnnotations[c.ID]...)
+		item.Properties = append(item.Properties, archiveAnnotations(c)...)
 		out.Components = append(out.Components, item)
 	}
 	edges := map[string][]string{}
@@ -233,4 +234,13 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		return nil, err
 	}
 	return json.MarshalIndent(out, "", "  ")
+}
+
+func archiveAnnotations(c model.Component) []property {
+	var annotations []property
+	for _, ref := range c.ArchiveReferences {
+		value, _ := json.Marshal(ref)
+		annotations = append(annotations, property{Name: "ravel:archiveReference", Value: string(value)})
+	}
+	return annotations
 }

@@ -2,6 +2,7 @@ package nuget
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
@@ -23,9 +24,18 @@ const (
 	maxNuspecBytes = 2 << 20
 )
 
+type archiveDependency struct {
+	ID      string `xml:"id,attr"`
+	Version string `xml:"version,attr"`
+}
 type nuspec struct {
 	XMLName  xml.Name `xml:"package"`
 	Metadata struct {
+		Dependencies []archiveDependency `xml:"dependencies>dependency"`
+		Groups       []struct {
+			Framework    string              `xml:"targetFramework,attr"`
+			Dependencies []archiveDependency `xml:"dependency"`
+		} `xml:"dependencies>group"`
 		ID      string `xml:"id"`
 		License struct {
 			Type  string `xml:"type,attr"`
@@ -66,6 +76,10 @@ func CollectArchive(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("invalid NuGet archive: %w", err)
 	}
 	defer archive.Close()
+	return inspectNuGet(&archive.Reader, file, project, digest, true)
+}
+
+func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool) (model.Document, error) {
 	if len(archive.File) > 10000 {
 		return model.Document{}, fmt.Errorf("NuGet archive contains too many entries")
 	}
@@ -110,6 +124,18 @@ func CollectArchive(file, project string) (model.Document, error) {
 		version := strings.TrimSpace(spec.Metadata.Version)
 		if id != "" && version != "" && !strings.ContainsAny(id+version, " \t\r\n") {
 			component.Kind, component.Name, component.Version = "package", id, version
+			record := func(deps []archiveDependency, scope string) {
+				for _, dep := range deps {
+					if !common.ArchiveRef(&component, model.ArchiveReference{Path: descriptor.Name, Kind: "declared", Ecosystem: "nuget", Name: dep.ID, Requirement: dep.Version, Scope: scope}) {
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_inventory_partial"})
+						break
+					}
+				}
+			}
+			record(spec.Metadata.Dependencies, "")
+			for _, group := range spec.Metadata.Groups {
+				record(group.Dependencies, group.Framework)
+			}
 			licenseEvidence := ev
 			licenseEvidence.Pointer = "/" + descriptor.Name + "/metadata/license"
 			kind := "notice"
@@ -141,6 +167,21 @@ func CollectArchive(file, project string) (model.Document, error) {
 	}
 	doc.Components = append(doc.Components, component)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: component.ID, Kind: "local", Status: "confirmed", Evidence: ev})
+	if outer && component.Kind == "package" {
+		var files common.ArchiveFiles
+		for _, f := range archive.File {
+			if strings.EqualFold(path.Ext(f.Name), ".nupkg") {
+				files.ReadZIP(f, common.MaxNestedPackages)
+			}
+		}
+		files.NestedPackages(&doc, func(data []byte) (model.Document, error) {
+			z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+			if err != nil {
+				return model.Document{}, err
+			}
+			return inspectNuGet(z, file, project, fmt.Sprintf("%x", sha256.Sum256(data)), false)
+		})
+	}
 	common.Finalize(&doc)
 	return doc, nil
 }

@@ -21,14 +21,27 @@ type SourcePackage struct {
 	Version string `json:"version"`
 }
 
+// ArchiveReference describes a record inside a distribution. It never
+// establishes that the referenced package was shipped or installed.
+type ArchiveReference struct {
+	Path        string `json:"path"`
+	Ecosystem   string `json:"ecosystem"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Version     string `json:"version,omitempty"`
+	Requirement string `json:"requirement,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+}
+
 type Component struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Version  string `json:"version"`
-	Platform string `json:"platform,omitempty"`
-	Context  string `json:"context,omitempty"`
-	PURL     string `json:"purl,omitempty"`
+	ArchiveReferences []ArchiveReference `json:"archiveReferences,omitempty"`
+	ID                string             `json:"id"`
+	Kind              string             `json:"kind"`
+	Name              string             `json:"name"`
+	Version           string             `json:"version"`
+	Platform          string             `json:"platform,omitempty"`
+	Context           string             `json:"context,omitempty"`
+	PURL              string             `json:"purl,omitempty"`
 	// PURLBasis records an inferred coordinate or one qualified by source
 	// metadata. It does not assert independently verified artifact provenance.
 	PURLBasis     string               `json:"purlBasis,omitempty"`
