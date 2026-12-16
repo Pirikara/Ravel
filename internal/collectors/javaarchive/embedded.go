@@ -17,21 +17,21 @@ import (
 )
 
 // Embedded retains one level of Java payloads inside other package formats.
-// A single library may consume the entire 16 MiB retention budget.
+// A single library may consume the entire 64 MiB retention budget.
 type Embedded struct {
 	files common.ArchiveFiles
 }
 
 func (a *Embedded) ReadTar(name string, h *tar.Header, r io.Reader) {
 	if strings.EqualFold(path.Ext(name), ".jar") {
-		a.files.MaxMemberBytes = 16 << 20
+		a.files.PayloadBudget = maxNestedJAR
 		a.files.ReadTar(name, h, r, common.MaxNestedPackages)
 	}
 }
 
 func (a *Embedded) ReadZIP(f *zip.File) {
 	if strings.EqualFold(path.Ext(f.Name), ".jar") {
-		a.files.MaxMemberBytes = 16 << 20
+		a.files.PayloadBudget = maxNestedJAR
 		a.files.ReadZIP(f, common.MaxNestedPackages)
 	}
 }

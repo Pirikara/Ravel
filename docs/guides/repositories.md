@@ -66,7 +66,7 @@ and direct dependencies in matching embedded Maven POMs. This is a static
 view and does not evaluate markers, build profiles or platform selection.
 For Python, npm, NuGet and gem payloads the additional member buffer is
 limited to 2 MiB per member and 16 MiB total. At most 64 nested NuGet or gem
-archives are considered. Embedded JARs have a separate 16 MiB total budget
+archives are considered. Embedded JARs have a separate 64 MiB total budget
 and a limit of 64 paths per outer package. Check `archive_inventory_partial`
 for incomplete evidence or limits.
 
