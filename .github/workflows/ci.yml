@@ -21,6 +21,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Verify Lean proofs and generated graph expectations
+        run: |
+          lean_dir=$(mktemp -d)
+          trap 'rm -rf "$lean_dir"' EXIT
+          archive="$lean_dir/lean.tar.zst"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/leanprover/lean4/releases/download/v4.25.0/lean-4.25.0-linux.tar.zst \
+            --output "$archive"
+          echo "97bee7bda676ca54f4b1cebe323242a08323d75134fecd1ba31cee4db66abb8a  $archive" | sha256sum --check
+          tar --zstd -xf "$archive" -C "$lean_dir" --strip-components=1
+          PATH="$lean_dir/bin:$PATH" bash scripts/graphmodel/oracle.sh
       - run: go test -p 2 ./... -count=1
       - run: go vet ./...
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'

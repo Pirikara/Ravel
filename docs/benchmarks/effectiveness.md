@@ -147,28 +147,61 @@ The 260 successful parses in these focused checks also go through the embedded
 Ravel, CycloneDX and SPDX schemas. Native JSON must retain conditional edges,
 source records and graph diagnostics.
 
-The manual workflow checks 30 isolated source edits with Go overlays against
+The manual workflow checks 32 isolated source edits with Go overlays against
 the smaller suite. Six exercise lost edges and diagnostics in npm and Bun,
 15 misclassify a package dependency as direct, and one removes the Go graph
-limitation. Four more change dependency matching or conditions. Four alter
-exported identifiers, hashes, locations or conditional edges. Each edit must
-trigger its expected assertion after a passing baseline. These checks do not
-change the ten source edits scored against fixed cases.
+limitation. Four more change dependency matching or conditions. Six alter
+exported identifiers, hashes, locations, conditional edges or deduplication.
+Each edit must trigger its expected assertion after a passing baseline. These
+checks do not change the ten source edits scored against fixed cases.
 
-`Closure.lean` proves that the intersection equals path reachability and is the
-least fixed point of adding the root to the successors of a set. It also proves
-that mapping a graph through an injective ID function preserves and reflects
-reachability. For exports this applies to the graph after selecting unconditional
-edges. The proof covers arbitrary graphs under these assumptions. The executable
-checks exercise the bounded inputs above. Neither proves the Go implementation
-correct or models installation.
+### Executable graph specifications
+
+[Closure.lean](../../scripts/graphmodel/Closure.lean) relates paths to the least
+root-containing set closed under successors. It also proves that an injective
+change of occurrence IDs preserves and reflects reachability.
+
+[Oracle.lean](../../scripts/graphmodel/Oracle.lean) implements the finite
+calculations. Two results connect their output bits to the specifications.
+
+- `reach_entry_iff` proves that a package bit is set exactly when the input
+  mask admits a path from the root to that package. Lean generates 512 and
+  65,536 results for the three- and four-package layouts. The Go tests use
+  these results for graph selection, expected inventories and orphan reports.
+- `export_entry_iff` proves that an endpoint pair is selected exactly when
+  the input mask includes at least one unconditional declaration for that pair.
+  `export_iff_path` connects this selection to paths under injective IDs.
+
+The dedicated export test uses two occurrences sharing a name, version and
+PURL. Each of four ordered pairs has two unconditional roles and one optional
+role. All 4,096 assignments run in both declaration orders through CycloneDX
+and SPDX. The test reads expected pairs directly from Lean's table. This is
+a synthetic document model, independent of any package manager's grammar.
+The other export tests continue to check field preservation against the
+collected document.
+
+Each table in `scripts/graphmodel/testdata` starts with ordered endpoint pairs
+(source digit then target digit, root 0). The hex digit at zero-based offset
+`mask` in the remaining text, ignoring line breaks, gives the expected bit set.
+In the reachability tables input bit i selects pair i, and output bit 0 denotes
+package 1. In the export table the three input bits per pair denote plain,
+optional and second plain declarations, in that order. Output bit i denotes
+pair i. The proofs cover the bit computations for arbitrary finite layouts.
+File serialization, the Go decoder, package format semantics and the actual
+collectors and exporters remain subject to executable tests.
+
+Regular CI checks the proofs with Lean 4.25.0, treats warnings as errors and
+compares regenerated tables byte for byte. The checked-in tables let Go tests
+run offline without Lean. Run these commands from the repository root.
 
 ```sh
 mise exec -- go test -count=1 ./scripts/graphmodel ./internal/collectors/gradle
 RAVEL_GRAPH_EXHAUSTIVE=1 mise exec -- go test -count=1 ./scripts/graphmodel ./internal/collectors/gradle
 mise exec -- python3 scripts/check_graph_seeds.py
-# Optional proof check with Lean 4.25.0, no extra libraries
-lean scripts/graphmodel/Closure.lean
+# With Lean 4.25.0 on PATH, no extra Lean libraries
+bash scripts/graphmodel/oracle.sh
+# Only after an intentional specification or layout change
+bash scripts/graphmodel/oracle.sh generate
 ```
 
 ## Local replay
