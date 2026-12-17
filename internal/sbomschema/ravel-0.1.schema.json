@@ -141,6 +141,9 @@
         }
       }
     },
+    "tools": {
+      "$ref": "#/properties/runtimes"
+    },
     "runtimes": {
       "type": [
         "array",
@@ -156,6 +159,23 @@
           "evidence"
         ],
         "properties": {
+          "purl": { "type": "string" },
+          "purlBasis": { "type": "string" },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "safeUrl", "status"],
+              "properties": {
+                "kind": { "type": "string" },
+                "safeUrl": { "type": "string", "minLength": 1 },
+                "status": { "type": "string" },
+                "platform": { "type": "string" },
+                "pointer": { "type": "string" },
+                "evidence": { "$ref": "#/$defs/evidence" }
+              }
+            }
+          },
           "name": {
             "type": "string"
           },

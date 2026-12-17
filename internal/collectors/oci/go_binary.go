@@ -34,11 +34,6 @@ const (
 	goBuildInfoMagic      = "\xff Go buildinf:"
 )
 
-type goBinaryState struct {
-	document model.Document
-	status   string
-}
-
 var errGoBinaryModuleLimit = errors.New("Go binary contains too many module records")
 var errGoBinaryIO = errors.New("could not spool Go binary")
 
@@ -214,7 +209,11 @@ func readGoBuildInfo(reader io.ReaderAt, digest, source, project, binaryPath str
 	if err != nil {
 		return model.Document{}, false, errors.New("unreadable Go build information")
 	}
-	return goBuildInfoDocument(info, digest, source, project, binaryPath)
+	document, recognized, err = goBuildInfoDocument(info, digest, source, project, binaryPath)
+	if err == nil && recognized {
+		supplementGoCommand(&document, info, reader)
+	}
+	return document, recognized, err
 }
 
 func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryPath string) (model.Document, bool, error) {

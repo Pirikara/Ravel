@@ -186,9 +186,25 @@ ravel scan ./mise.lock --format ravel-json | jq '.runtimes[] | {name, requiremen
 
 See the [supported inputs](../reference/supported-inputs.md#repository-discovery-and-runtime-declarations) for the full list. A repository containing only version declarations can also be scanned; its package graph and origin remain `unknown`. Static PEP 621/735 `pyproject.toml` scans retain direct and optional/group declarations, with exact pins or unknown versions and their constraints; the graph stays partial. Existing Python lock or requirements inputs take precedence in automatic directory scans; scan the manifest directly or use `--manager pyproject` to inspect it separately. Static `go.mod` scans list declared modules and direct requirements; the selected build list and transitive graph remain unverified. Cargo, Gradle, and SwiftPM manifests without lock data are reported as skipped. Use `--resolve --allow-exec` separately to verify selected Go modules or obtain other package-manager data.
 
-Ravel reads the `[tools]` section of `mise.toml` and `.mise.toml` alongside a project or lockfile. For example, `go = "1.27"` records a Go selection of `1.27`, and `node = ["22", "lts"]` records both requests. Version and prefix tables can carry an OS filter. Ravel records literal runtime declarations from these files. It skips templates, paths, source references, and unrelated tools.
+Ravel reads the `[tools]` section of `mise.toml` and `.mise.toml` alongside a project or lockfile. For example, `go = "1.27"` records a Go selection of `1.27`, and `node = ["22", "lts"]` records both requests. Version and prefix tables can carry an OS filter. Ravel skips templates, paths and source references that do not establish a version.
 
-For example, a Go checkout can carry a `.tool-versions` selection and a different `go.mod` minimum. CycloneDX stores each declaration in a root-component `ravel:runtimeRequirement` property. Its JSON value contains the name, requirement, relation, scope, optional policy, and source evidence from Ravel JSON. The evidence identifies the input path, SHA-256, and source field or line. A local scan can include local checkout paths. SPDX 2.3 summarizes the requirement in the root package comment. To inventory installed runtimes, scan the deployment image. The Go main module is a separate application component with no version unless the checkout provides evidence for one.
+### Tool versions
+
+A project may pin its package manager or other development tools alongside a language runtime. For example, a `.tool-versions` file containing `nodejs 22.4.1` and `pnpm 12.15.0` produces one `runtimes` entry for `node` and one `tools` entry for `pnpm`. An unfamiliar tool name needs no registry entry. The declaration records the requested version and its source. It provides no evidence of installation and adds nothing to the package count.
+
+```sh
+ravel scan ./.tool-versions --format ravel-json | jq '.tools[]? | {name, requirement, relation, scope, purl, sources, evidence}'
+```
+
+Look at `evidence` for the input that requested a tool and `sources` for distribution and repository information. A bare `pnpm 12.15.0` in `.tool-versions` leaves the registry and PURL unknown. The same pin in the [Corepack](https://github.com/nodejs/corepack/blob/main/config.json) `packageManager` field can supply an inferred npm identity. Each declaration keeps its own evidence, even when the name and version match.
+
+A [mise lockfile](https://mise.jdx.dev/dev-tools/mise-lock-reference.html) can supply download URLs per platform, API URLs, additional artifacts and a recorded build repository. Each local source pointer refers to the file in the declaration's `evidence`. A registry inferred from a matching npm tarball path has status `artifact_inferred`. A backend default has status `ecosystem_inferred` and may differ from a user's actual mirror. An installer plugin, a packaging repository and a release repository have distinct source kinds. Only a `repository` record identifies a development source or candidate.
+
+CycloneDX carries tool declarations in `ravel:toolRequirement` properties on the root component. SPDX summarizes them in the root package comment. `ravel diff` reports tool changes separately from runtime and package changes.
+
+### Runtime evidence in exports
+
+A Go checkout can carry a `.tool-versions` selection and a different `go.mod` minimum. CycloneDX stores each declaration in a root-component `ravel:runtimeRequirement` property. Its JSON value contains the name, requirement, relation, scope, optional policy, and source evidence from Ravel JSON. The evidence identifies the input path, SHA-256, and source field or line. A local scan can include local checkout paths. SPDX 2.3 summarizes the requirement in the root package comment. To inventory installed runtimes, scan the deployment image. The Go main module is a separate application component with no version unless the checkout provides evidence for one.
 
 ## WordPress plugins
 

@@ -23,10 +23,11 @@ const maxRubyGemsResponse = 2 << 20
 var gemPathPart = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 type Options struct {
-	RegistryURL string
-	MaxRequests int
-	Client      *http.Client
-	Now         func() time.Time
+	IncludeTools bool
+	RegistryURL  string
+	MaxRequests  int
+	Client       *http.Client
+	Now          func() time.Time
 }
 
 type rubyGemsMetadata struct {
@@ -121,6 +122,9 @@ func RubyGems(ctx context.Context, doc model.Document, options Options) (model.D
 				Evidence: model.Evidence{Collector: "rubygems-api", InputPath: result.URL, InputDigest: "sha256:" + result.Digest, Pointer: "/metadata/source_code_uri", Method: "registry-metadata", ObservedAt: result.ObservedAt},
 			})
 		}
+	}
+	if options.IncludeTools {
+		enrichTools(ctx, &doc, "rubygems", registry, client, now, options.MaxRequests-requests)
 	}
 	common.Finalize(&doc)
 	return doc, nil

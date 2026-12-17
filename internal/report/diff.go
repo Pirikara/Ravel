@@ -3,6 +3,7 @@ package report
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,8 +25,10 @@ type Diff struct {
 	AddedDevelopment   []model.Development        `json:"addedDevelopment"`
 	RemovedDevelopment []model.Development        `json:"removedDevelopment"`
 	RootChange         *RootChange                `json:"rootChange,omitempty"`
-	AddedRuntimes      []model.RuntimeRequirement `json:"addedRuntimes"`
-	RemovedRuntimes    []model.RuntimeRequirement `json:"removedRuntimes"`
+	AddedTools         []model.VersionRequirement `json:"addedTools,omitempty"`
+	RemovedTools       []model.VersionRequirement `json:"removedTools,omitempty"`
+	AddedRuntimes      []model.VersionRequirement `json:"addedRuntimes"`
+	RemovedRuntimes    []model.VersionRequirement `json:"removedRuntimes"`
 	BeforeCoverage     model.Coverage             `json:"beforeCoverage"`
 	AfterCoverage      model.Coverage             `json:"afterCoverage"`
 }
@@ -44,33 +47,14 @@ func Compare(before, after model.Document) Diff {
 	result := Diff{
 		AddedComponents: []model.Component{}, RemovedComponents: []model.Component{}, ChangedComponents: []ComponentChange{},
 		AddedEdges: []model.Edge{}, RemovedEdges: []model.Edge{}, AddedOrigins: []model.Origin{}, RemovedOrigins: []model.Origin{}, AddedDevelopment: []model.Development{}, RemovedDevelopment: []model.Development{},
-		AddedRuntimes: []model.RuntimeRequirement{}, RemovedRuntimes: []model.RuntimeRequirement{},
+
 		BeforeCoverage: before.Coverage, AfterCoverage: after.Coverage,
 	}
 	if !sameRoot(before.Root, after.Root) {
 		result.RootChange = &RootChange{Before: before.Root, After: after.Root}
 	}
-	previousRuntimes, currentRuntimes := map[string]model.RuntimeRequirement{}, map[string]model.RuntimeRequirement{}
-	for _, runtime := range before.Runtimes {
-		previousRuntimes[runtimeKey(runtime)] = runtime
-	}
-	for _, runtime := range after.Runtimes {
-		currentRuntimes[runtimeKey(runtime)] = runtime
-	}
-	for key, runtime := range previousRuntimes {
-		if _, found := currentRuntimes[key]; !found {
-			result.RemovedRuntimes = append(result.RemovedRuntimes, runtime)
-		}
-	}
-	for key, runtime := range currentRuntimes {
-		if _, found := previousRuntimes[key]; !found {
-			result.AddedRuntimes = append(result.AddedRuntimes, runtime)
-		}
-	}
-	sort.Slice(result.AddedRuntimes, func(i, j int) bool { return runtimeKey(result.AddedRuntimes[i]) < runtimeKey(result.AddedRuntimes[j]) })
-	sort.Slice(result.RemovedRuntimes, func(i, j int) bool {
-		return runtimeKey(result.RemovedRuntimes[i]) < runtimeKey(result.RemovedRuntimes[j])
-	})
+	result.AddedRuntimes, result.RemovedRuntimes = compareRequirements(before.Runtimes, after.Runtimes)
+	result.AddedTools, result.RemovedTools = compareRequirements(before.Tools, after.Tools)
 	previous := make(map[string]model.Component, len(before.Components))
 	current := make(map[string]model.Component, len(after.Components))
 	for _, component := range before.Components {
@@ -178,8 +162,42 @@ func sameRoot(a, b *model.ProjectIdentity) bool {
 	return string(left) == string(right)
 }
 
-func runtimeKey(runtime model.RuntimeRequirement) string {
+func compareRequirements(before, after []model.VersionRequirement) ([]model.VersionRequirement, []model.VersionRequirement) {
+	index := func(items []model.VersionRequirement) map[string]model.VersionRequirement {
+		m := make(map[string]model.VersionRequirement, len(items))
+		for _, item := range items {
+			m[requirementKey(item)] = item
+		}
+		return m
+	}
+	only := func(a, b map[string]model.VersionRequirement) []model.VersionRequirement {
+		keys := []string{}
+		for key := range a {
+			if _, found := b[key]; !found {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		out := make([]model.VersionRequirement, 0, len(keys))
+		for _, key := range keys {
+			out = append(out, a[key])
+		}
+		return out
+	}
+	previous, current := index(before), index(after)
+	return only(current, previous), only(previous, current)
+}
+
+func requirementKey(runtime model.VersionRequirement) string {
 	runtime.Evidence = model.Evidence{}
+	runtime.Sources = slices.Clone(runtime.Sources)
+	for i := range runtime.Sources {
+		runtime.Sources[i].Pointer = ""
+		runtime.Sources[i].Evidence = nil
+	}
+	slices.SortFunc(runtime.Sources, func(a, b model.ToolSource) int {
+		return strings.Compare(strings.Join([]string{a.Kind, a.Status, a.Platform, a.SafeURL}, "\x00"), strings.Join([]string{b.Kind, b.Status, b.Platform, b.SafeURL}, "\x00"))
+	})
 	encoded, _ := json.Marshal(runtime)
 	return string(encoded)
 }
@@ -256,6 +274,12 @@ func DiffText(diff Diff) string {
 	for _, runtime := range diff.AddedRuntimes {
 		lines = append(lines, "+ runtime "+runtimeLabel(runtime))
 	}
+	for _, tool := range diff.RemovedTools {
+		lines = append(lines, "- tool "+runtimeLabel(tool))
+	}
+	for _, tool := range diff.AddedTools {
+		lines = append(lines, "+ tool "+runtimeLabel(tool))
+	}
 	for _, component := range diff.RemovedComponents {
 		lines = append(lines, "- package "+component.Name+"@"+component.Version+" ["+component.ID+"]")
 	}
@@ -296,10 +320,20 @@ func rootLabel(root *model.ProjectIdentity) string {
 	return root.Name + "@" + root.Version
 }
 
-func runtimeLabel(runtime model.RuntimeRequirement) string {
+func runtimeLabel(runtime model.VersionRequirement) string {
 	label := runtime.Name + " " + runtime.Relation + " " + strconv.Quote(runtime.Requirement) + " [" + runtime.Scope + "]"
 	if runtime.Policy != "" {
 		label += " (policy " + strconv.Quote(runtime.Policy) + ")"
+	}
+	if runtime.PURL != "" {
+		label += " " + runtime.PURL + " (" + runtime.PURLBasis + ")"
+	}
+	for _, source := range runtime.Sources {
+		tag := source.Status
+		if source.Platform != "" {
+			tag += "," + source.Platform
+		}
+		label += " " + source.Kind + "[" + tag + "]=" + source.SafeURL
 	}
 	return label
 }

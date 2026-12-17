@@ -18,7 +18,8 @@ func scopedInput(scope string) model.Document {
 	doc.Edges = []model.Edge{{From: "root", To: "p", Kind: "direct"}, {From: "p", To: "q", Kind: "depends_on", Condition: "platform=linux"}}
 	doc.Origins = []model.Origin{{Occurrence: "p", Kind: "declared_registry", SafeURL: "https://registry.example.test", Status: "declared"}}
 	doc.Development = []model.Development{{Occurrence: "p", SafeURL: "https://code.example.test/shared", Status: "declared"}}
-	doc.Runtimes = []model.RuntimeRequirement{{Name: "node", Relation: "selection", Requirement: "24", Scope: scope}}
+	doc.Tools = []model.VersionRequirement{{Name: "sample-cli", Relation: "selection", Requirement: "3", Scope: scope}}
+	doc.Runtimes = []model.VersionRequirement{{Name: "node", Relation: "selection", Requirement: "24", Scope: scope}}
 	common.Finalize(&doc)
 	return doc
 }
@@ -55,7 +56,7 @@ func TestMergeOccurrencesSurviveAddedAndReorderedInputs(t *testing.T) {
 	for _, inputs := range [][]model.Document{{a, b, c}, {b, a, c}, {c, b, a}} {
 		after := mergedInput(t, inputs...)
 		diff := report.Compare(before, after)
-		if len(diff.AddedComponents) != 3 || len(diff.RemovedComponents)+len(diff.ChangedComponents) != 0 || len(diff.AddedEdges) != 3 || len(diff.RemovedEdges) != 0 || len(diff.AddedOrigins) != 1 || len(diff.RemovedOrigins) != 0 || len(diff.AddedDevelopment) != 1 || len(diff.RemovedDevelopment) != 0 || len(diff.AddedRuntimes) != 1 || len(diff.RemovedRuntimes) != 0 {
+		if len(diff.AddedComponents) != 3 || len(diff.RemovedComponents)+len(diff.ChangedComponents) != 0 || len(diff.AddedEdges) != 3 || len(diff.RemovedEdges) != 0 || len(diff.AddedOrigins) != 1 || len(diff.RemovedOrigins) != 0 || len(diff.AddedDevelopment) != 1 || len(diff.RemovedDevelopment) != 0 || len(diff.AddedRuntimes) != 1 || len(diff.RemovedRuntimes) != 0 || len(diff.AddedTools) != 1 || len(diff.RemovedTools) != 0 {
 			t.Fatalf("new input changed existing occurrences: %+v", diff)
 		}
 		reverse := report.Compare(after, before)

@@ -31,4 +31,23 @@ ravel enrich scan.ravel.json --ecosystem npm --network allow \
   --output enriched.ravel.json
 ```
 
-The supported ecosystems are `rubygems`, `npm`, and `pypi`. Ravel checks the package name and version plus the applicable platform, tarball URL, or distribution digest before accepting a repository candidate. `--registry HTTPS_URL` selects an API origin; `--max-requests N` lowers the default 1,000-request limit. Requests use HTTPS, bounded responses and deadlines, and no redirects or credentials. Failed lookups and mismatches appear in coverage.
+The supported ecosystems are `rubygems`, `npm`, and `pypi`. For package components, Ravel checks the package name and version plus the applicable platform, tarball URL, or distribution digest before accepting a repository candidate. `--registry HTTPS_URL` selects an API origin; `--max-requests N` lowers the default 1,000-request limit. Requests use HTTPS, bounded responses and deadlines, and no redirects or credentials. Failed lookups and mismatches appear in coverage.
+
+### Look up pinned tools
+
+```sh
+ravel scan ./mise.lock --format ravel-json --output scan.ravel.json
+ravel enrich scan.ravel.json --network allow --ecosystem npm --include-tools \
+  --output enriched.ravel.json
+jq '.tools[]? | {name, purl, sources}' enriched.ravel.json
+```
+
+`--include-tools` also sends eligible tool names and exact versions to the selected registry. This can include a backend's inferred default registry. Review the [source records](repositories.md#tool-versions) before enabling it for private projects. Tools share the package request limit. The command skips unqualified names, unknown versions and registries that differ from the selected API.
+
+| Tool repository status | Evidence |
+| --- | --- |
+| `recorded_provenance` | The lockfile records a build repository. Ravel has not checked its attestation. |
+| `registry_metadata` | The npm release matches the name, version and recorded tarball URL. |
+| `registry_metadata_candidate` | npm, PyPI or RubyGems supplied repository metadata for the named release. The tool artifact is unverified. |
+
+Registry results include the API URL, response digest, observation time and source field. The records stay on the declaration and do not create installed components.

@@ -19,6 +19,7 @@ func runEnrich(args []string) int {
 	fs.SetOutput(os.Stderr)
 	network := fs.String("network", "deny", "allow registry metadata requests")
 	ecosystem := fs.String("ecosystem", "rubygems", "rubygems, npm, or pypi")
+	includeTools := fs.Bool("include-tools", false, "look up pinned tool repositories in the selected registry")
 	registry := fs.String("registry", "", "registry API origin")
 	maxRequests := fs.Int("max-requests", 1000, "maximum registry metadata requests")
 	format := fs.String("format", "ravel-json", "output format")
@@ -66,7 +67,7 @@ func runEnrich(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	options := enrich.Options{RegistryURL: *registry, MaxRequests: *maxRequests}
+	options := enrich.Options{IncludeTools: *includeTools, RegistryURL: *registry, MaxRequests: *maxRequests}
 	if *ecosystem == "npm" {
 		doc, err = enrich.NPM(ctx, doc, options)
 	} else if *ecosystem == "pypi" {

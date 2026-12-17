@@ -102,6 +102,9 @@ func NPM(ctx context.Context, doc model.Document, options Options) (model.Docume
 			})
 		}
 	}
+	if options.IncludeTools {
+		enrichTools(ctx, &doc, "npm", registry, client, now, options.MaxRequests-requests)
+	}
 	common.Finalize(&doc)
 	return doc, nil
 }
@@ -129,7 +132,9 @@ func fetchNPM(ctx context.Context, client *http.Client, registry, name, version,
 	if err := json.Unmarshal(data, &metadata); err != nil || metadata.Name != name || metadata.Version != version {
 		return metadataResult{Issue: "registry_metadata_identity_mismatch"}
 	}
-	if safeurl.Clean(metadata.Dist.Tarball) != download {
+	// Package callers always require an exact tarball. A tool lookup without
+	// an artifact only produces a coordinate-level repository candidate.
+	if download != "" && safeurl.Clean(metadata.Dist.Tarball) != download {
 		return metadataResult{Issue: "registry_metadata_artifact_mismatch"}
 	}
 	repository := npmRepository(metadata.Repository)

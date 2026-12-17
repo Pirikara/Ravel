@@ -8,17 +8,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/pelletier/go-toml/v2"
 )
 
 type miseConfig struct {
+	Settings  map[string]any    `toml:"settings"`
 	Tools     map[string]any    `toml:"tools"`
 	ToolAlias map[string]any    `toml:"tool_alias"`
 	Alias     map[string]any    `toml:"alias"`
 	Plugins   map[string]string `toml:"plugins"`
 }
 
-func (c miseConfig) runtime(tool string) string {
+func (c miseConfig) toolName(tool string) (string, bool) {
 	// mise looks up backend overrides under the canonical short name.
 	tool = strings.TrimPrefix(tool, "core:")
 	switch tool {
@@ -42,19 +44,19 @@ func (c miseConfig) runtime(tool string) string {
 		}
 	}
 	if _, custom := c.Plugins[tool]; custom {
-		return ""
+		return tool, true
 	}
-	return toolRuntimes[strings.TrimPrefix(tool, "core:")]
+	return strings.TrimPrefix(tool, "core:"), false
 }
 
-func parseMiseTools(data []byte, add func(runtime, requirement, relation, pointer, policy string) error) error {
+func parseMiseTools(data []byte, add addSourced) error {
 	var config miseConfig
 	if err := toml.Unmarshal(data, &config); err != nil {
 		return err
 	}
 	for _, tool := range slices.Sorted(maps.Keys(config.Tools)) {
-		runtime := config.runtime(tool)
-		if runtime == "" {
+		name, custom := config.toolName(tool)
+		if !common.PlainToolName(tool) && !miseToolName.MatchString(tool) {
 			continue
 		}
 		entry := config.Tools[tool]
@@ -71,7 +73,18 @@ func parseMiseTools(data []byte, add func(runtime, requirement, relation, pointe
 			if version == "" {
 				continue
 			}
-			if err := add(runtime, version, "selection", pointer+field, policy); err != nil {
+			info := toolInfo{backend: name, pointer: "tools." + tool, generic: custom}
+			if custom {
+				info.plugin(config.Plugins[name], "plugins."+name)
+			}
+			backend, _, _ := strings.Cut(info.backend, ":")
+			if settings, ok := config.Settings[backend].(map[string]any); ok {
+				info.options(settings, "settings."+backend)
+			}
+			if options, ok := entry.(map[string]any); ok {
+				info.options(options, pointer)
+			}
+			if err := add(name, version, "selection", pointer+field, policy, info); err != nil {
 				return err
 			}
 		}
@@ -127,30 +140,34 @@ func miseOSPolicy(value any) string {
 	return "os=" + strings.Join(names, ",")
 }
 
-func miseLockedTools(data []byte, add addRuntime) error {
-	var lock struct {
-		Tools map[string][]struct {
-			Version string
-			Backend string
-		}
-	}
+func miseLockedTools(data []byte, add addSourced) error {
+	var lock struct{ Tools map[string][]map[string]any }
 	if err := toml.Unmarshal(data, &lock); err != nil {
 		return err
 	}
 	for _, tool := range slices.Sorted(maps.Keys(lock.Tools)) {
+		if !common.PlainToolName(tool) && !miseToolName.MatchString(tool) {
+			continue
+		}
 		for i, entry := range lock.Tools[tool] {
-			identity := tool
-			if entry.Backend != "" {
-				var core bool
-				identity, core = strings.CutPrefix(entry.Backend, "core:")
-				if !core {
-					continue
-				}
+			version, _ := entry["version"].(string)
+			if !staticSelector(version) {
+				continue
 			}
-			if runtime := toolRuntimes[identity]; runtime != "" {
-				if err := add.literal(runtime, entry.Version, "resolved", fmt.Sprintf("tools.%s[%d].version", tool, i), ""); err != nil {
-					return err
-				}
+			key := fmt.Sprintf("tools.%s[%d]", tool, i)
+			backend, _ := entry["backend"].(string)
+			pointer := key + ".backend"
+			if backend == "" {
+				backend = tool
+				pointer = key
+			}
+			info := toolInfo{backend: backend, pointer: pointer}
+			if options, ok := entry["options"].(map[string]any); ok {
+				info.options(options, key+".options")
+			}
+			info.lockSources(key, entry)
+			if err := add(strings.TrimPrefix(backend, "core:"), version, "resolved", key+".version", "", info); err != nil {
+				return err
 			}
 		}
 	}

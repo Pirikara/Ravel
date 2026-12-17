@@ -311,7 +311,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	var omittedGradle omittedGradleLocks
 	rStartupFiles := map[string]databaseState{}
 	javaArchives := map[string]javaArchiveState{}
-	goBinaries := map[string]goBinaryState{}
+	elfBinaries := map[string]elfBinaryState{}
+	usrAliases := map[string]bool{}
 	goScanLimited := false
 	rustBinaries := map[string]rustAuditableState{}
 	rustScanLimited := false
@@ -341,6 +342,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 					break
 				}
 			}
+		}
+		for name := range usrAliases {
+			relevantPaths[name] = true
 		}
 		for name := range systemFiles {
 			markProjectPath(name)
@@ -457,7 +461,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				}
 			}
 		}
-		for name := range goBinaries {
+		for name := range elfBinaries {
 			for current := name; ; current = path.Dir(current) {
 				relevantPaths[current] = true
 				if current == "." {
@@ -519,6 +523,11 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			}
 		}
 		for _, removed := range change.whiteouts {
+			if removed == "." {
+				clear(usrAliases)
+			} else {
+				delete(usrAliases, removed)
+			}
 			for name, state := range systemFiles {
 				if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
 					systemBytes -= len(state.data)
@@ -635,9 +644,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 					delete(javaArchives, name)
 				}
 			}
-			for name := range goBinaries {
+			for name := range elfBinaries {
 				if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
-					delete(goBinaries, name)
+					delete(elfBinaries, name)
 				}
 			}
 			for name := range rustBinaries {
@@ -814,8 +823,15 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			state.layer = layer.Digest
 			javaArchives[name] = state
 		}
-		for name, state := range change.goBinaries {
-			goBinaries[name] = state
+		for name, linked := range change.usrAliases {
+			if linked {
+				usrAliases[name] = true
+			} else {
+				delete(usrAliases, name)
+			}
+		}
+		for name, state := range change.elfBinaries {
+			elfBinaries[name] = state
 		}
 		goScanLimited = goScanLimited || change.goLimited
 		for name, state := range change.rustBinaries {
@@ -970,8 +986,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		if javaBytes > maxJavaArchiveTotal {
 			return model.Document{}, errors.New("OCI image Java archives exceeded size limit")
 		}
-		if len(goBinaries) > maxGoBinaryImageFiles {
-			return model.Document{}, errors.New("OCI image has too many Go binary records")
+		if len(elfBinaries) > maxGoBinaryImageFiles {
+			return model.Document{}, errors.New("OCI image has too many ELF binary records")
 		}
 		if len(rustBinaries) > maxGoBinaryImageFiles {
 			return model.Document{}, errors.New("OCI image has too many Rust audit binary records")
@@ -985,12 +1001,12 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		if len(rubyPlatformConfigs) > maxRubyPlatformConfigs {
 			return model.Document{}, errors.New("OCI image has too many Ruby platform config records")
 		}
-		goModules := 0
-		for _, state := range goBinaries {
-			goModules += len(state.document.Components)
+		elfComponents := 0
+		for _, state := range elfBinaries {
+			elfComponents += len(state.document.Components)
 		}
-		if goModules > 50000 {
-			return model.Document{}, errors.New("OCI image has too many Go module records")
+		if elfComponents > 50000 {
+			return model.Document{}, errors.New("OCI image has too many ELF component records")
 		}
 		rustPackages := 0
 		for _, state := range rustBinaries {
@@ -1067,7 +1083,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		omittedGradle.suppressUncertainFallbacks(projectFiles)
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "image_lockfile_scan_limited"})
 	}
-	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(goBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && len(nodeRuntimeBinaries) == 0 && nodeRuntimeHeader == nil && bunBinary == nil && len(denoBinaries) == 0 && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
+	resolveSharedObjects(elfBinaries, systemFiles, project)
+	if installedDatabases == 0 && len(systemFiles) == 0 && len(pythonMetadata) == 0 && len(setuptoolsVendor) == 0 && len(pipVendor) == 0 && len(composerInstalled) == 0 && len(condaMetadata) == 0 && len(dotnetDeps) == 0 && len(dotnetAssemblies) == 0 && len(nodeMetadata) == 0 && len(rubySpecs) == 0 && len(rDescriptions) == 0 && len(wordpressHeaders) == 0 && len(javaArchives) == 0 && len(elfBinaries) == 0 && len(rustBinaries) == 0 && len(pythonRuntimes) == 0 && len(rubyRuntimes) == 0 && len(nodeRuntimeBinaries) == 0 && nodeRuntimeHeader == nil && bunBinary == nil && len(denoBinaries) == 0 && httpdBinary == nil && haproxyBinary == nil && memcachedBinary == nil && micromambaBinary == nil && phpCLIBinary == nil && phpFPMBinary == nil && postgresBinary == nil && redisBinary == nil {
 		doc.Coverage.GraphState = "unknown"
 		doc.Coverage.OriginState = "unknown"
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "os_package_database_not_found", Name: "dpkg,apk,rpm"}, model.Issue{Code: "image_package_metadata_not_found"})
@@ -1116,7 +1133,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		} else if slices.Contains(apk.DatabasePaths, name) {
 			database, err = apk.CollectBytes(state.data, evidencePath, project)
 		} else {
-			database, err = rpm.CollectBytes(state.data, evidencePath, project)
+			database, err = collectImageRPM(state.data, evidencePath, project, elfBinaries, usrAliases)
 		}
 		if err != nil {
 			return model.Document{}, fmt.Errorf("invalid %s database in OCI image: %w", name, err)
@@ -1495,13 +1512,18 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		doc.Development = append(doc.Development, installed.Development...)
 		doc.Coverage.Issues = append(doc.Coverage.Issues, installed.Coverage.Issues...)
 	}
-	goNames := make([]string, 0, len(goBinaries))
-	for name := range goBinaries {
-		goNames = append(goNames, name)
+	elfNames := make([]string, 0, len(elfBinaries))
+	for name := range elfBinaries {
+		elfNames = append(elfNames, name)
 	}
-	sort.Strings(goNames)
-	for _, name := range goNames {
-		state := goBinaries[name]
+	sort.Strings(elfNames)
+	notes := noteIndex{}
+	for _, name := range elfNames {
+		state := elfBinaries[name]
+		if state.note != nil {
+			notes.append(&doc, *state.note)
+			continue
+		}
 		if state.status != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_" + state.status, Name: name})
 			continue
@@ -1929,6 +1951,7 @@ func setOSPackagePURL(component *model.Component, database string, release osRel
 }
 
 type layerChange struct {
+	usrAliases               map[string]bool
 	systemFiles              map[string]imageSystemFile
 	systemLimited            bool
 	projectFiles             map[string]imageProjectFile
@@ -1956,7 +1979,7 @@ type layerChange struct {
 	wordpressHeaders         map[string][]byte
 	rStartup                 map[string][]byte
 	java                     map[string]javaArchiveState
-	goBinaries               map[string]goBinaryState
+	elfBinaries              map[string]elfBinaryState
 	goLimited                bool
 	rustBinaries             map[string]rustAuditableState
 	rustLimited              bool
@@ -2011,7 +2034,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	limited := &io.LimitedReader{R: uncompressed, N: maxExpandedLayer + 1}
 	stream := io.TeeReader(limited, diffHash)
 	reader := tar.NewReader(stream)
-	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgNodeLists: map[string]dpkgNodeFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, goBinaries: map[string]goBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
+	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgNodeLists: map[string]dpkgNodeFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, elfBinaries: map[string]elfBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
 	change.denoBinaries = map[string]denoBinaryState{}
 	change.projectFiles = map[string]imageProjectFile{}
 	change.systemFiles = map[string]imageSystemFile{}
@@ -2059,6 +2082,13 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		}
 		if name == "." {
 			continue
+		}
+		switch name {
+		case "bin", "sbin", "lib", "lib64":
+			if change.usrAliases == nil {
+				change.usrAliases = map[string]bool{}
+			}
+			change.usrAliases[name] = header.Typeflag == tar.TypeSymlink && path.Clean(strings.TrimPrefix(header.Linkname, "/")) == "usr/"+name
 		}
 		if _, found := existingNodeLinks[name]; found {
 			change.nodeLinks[name] = ""
@@ -2964,7 +2994,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						return layerChange{}, "", err
 					}
 					if hasMagic {
-						change.goBinaries[name] = goBinaryState{status: "oversized"}
+						change.elfBinaries[name] = elfBinaryState{status: "oversized"}
 					}
 				case !systemDeno && (goFiles > maxGoBinaryFiles || int64(goBytes)+header.Size > maxGoBinaryLayerBytes):
 					change.goLimited = true
@@ -2989,9 +3019,9 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						if errors.Is(inspected.goError, errGoBinaryModuleLimit) {
 							status = "scan_limited"
 						}
-						change.goBinaries[name] = goBinaryState{status: status}
+						change.elfBinaries[name] = elfBinaryState{status: status}
 					} else if inspected.goRecognized {
-						change.goBinaries[name] = goBinaryState{document: inspected.goDocument}
+						change.elfBinaries[name] = elfBinaryState{document: inspected.goDocument}
 					}
 					if inspected.rustError != nil && inspected.rustRecognized {
 						status := "invalid"
@@ -3025,9 +3055,11 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						if errors.Is(err, errGoBinaryModuleLimit) {
 							status = "scan_limited"
 						}
-						change.goBinaries[name] = goBinaryState{status: status}
+						change.elfBinaries[name] = elfBinaryState{status: status}
 					} else if recognized {
-						change.goBinaries[name] = goBinaryState{document: binaryDoc}
+						change.elfBinaries[name] = elfBinaryState{document: binaryDoc}
+					} else if standalone, ok := inspectStandaloneELF(data, input, project, name, architecture, header.Mode&0111 != 0); ok {
+						change.elfBinaries[name] = standalone
 					}
 					rustDoc, rustRecognized, rustErr := inspectRustAuditableBinary(data, input, project, name)
 					if rustErr != nil && rustRecognized {
@@ -3109,10 +3141,10 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			}
 		}
 	}
-	for name := range change.goBinaries {
+	for name := range change.elfBinaries {
 		for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
 			if nonDirectoryPaths[ancestor] {
-				return layerChange{}, "", fmt.Errorf("OCI layer contains Go binary beneath a non-directory entry: %s", ancestor)
+				return layerChange{}, "", fmt.Errorf("OCI layer contains ELF binary beneath a non-directory entry: %s", ancestor)
 			}
 		}
 	}

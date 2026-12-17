@@ -56,6 +56,10 @@ func AppendArtifact(doc *model.Document, input model.Document, parentID, referen
 		r.Scope = reference + ":" + r.Scope
 		doc.Runtimes = append(doc.Runtimes, r)
 	}
+	for _, t := range input.Tools {
+		t.Scope = reference + ":" + t.Scope
+		doc.Tools = append(doc.Tools, t)
+	}
 	doc.Sources = append(doc.Sources, reference)
 	doc.Coverage.Inputs = append(doc.Coverage.Inputs, model.InputCoverage{Project: input.Project, Source: reference, Manager: input.Coverage.Manager, GraphState: input.Coverage.GraphState, OriginState: input.Coverage.OriginState, Packages: input.Coverage.Packages, Edges: input.Coverage.Edges, Issues: input.Coverage.Issues})
 	for _, issue := range input.Coverage.Issues {

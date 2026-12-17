@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Pirikara/Ravel/internal/model"
 )
 
 func TestGitWorktreeScope(t *testing.T) {
@@ -98,5 +100,13 @@ func TestLocalGitCaseAlias(t *testing.T) {
 		if err != nil || got == nil || got.Commit != commit || got.Dirty || got.Scope != tc.scope {
 			t.Fatalf("case alias provenance: %+v %v", got, err)
 		}
+	}
+}
+
+func TestRemoteToolDeclarationScope(t *testing.T) {
+	doc := model.Document{Tools: []model.VersionRequirement{{Scope: "/checkout/app", Evidence: model.Evidence{InputPath: "/checkout/app/.tool-versions"}}}}
+	rewriteGitPaths(&doc, "/checkout", "repo")
+	if doc.Tools[0].Scope != "repo/app" || doc.Tools[0].Evidence.InputPath != "repo/app/.tool-versions" {
+		t.Fatalf("%+v", doc.Tools)
 	}
 }

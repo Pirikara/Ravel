@@ -409,9 +409,11 @@ func rewriteGitPaths(doc *model.Document, checkout, stable string) {
 	for i := range doc.Development {
 		evidence(&doc.Development[i].Evidence)
 	}
-	for i := range doc.Runtimes {
-		doc.Runtimes[i].Scope = change(doc.Runtimes[i].Scope)
-		evidence(&doc.Runtimes[i].Evidence)
+	for _, group := range [][]model.VersionRequirement{doc.Runtimes, doc.Tools} {
+		for i := range group {
+			group[i].Scope = change(group[i].Scope)
+			evidence(&group[i].Evidence)
+		}
 	}
 	for i := range doc.Coverage.Issues {
 		doc.Coverage.Issues[i].Name = change(doc.Coverage.Issues[i].Name)

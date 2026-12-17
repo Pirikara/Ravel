@@ -128,15 +128,28 @@ type Development struct {
 	Evidence   Evidence `json:"evidence"`
 }
 
-// RuntimeRequirement is a repository declaration. It does not claim that the
-// runtime is installed in the scanned checkout or in a deployment image.
-type RuntimeRequirement struct {
-	Name        string   `json:"name"`
-	Requirement string   `json:"requirement"`
-	Relation    string   `json:"relation"`
-	Scope       string   `json:"scope"`
-	Policy      string   `json:"policy,omitempty"`
-	Evidence    Evidence `json:"evidence"`
+// ToolSource belongs to one version declaration. A local pointer is relative
+// to its input file. A registry lookup supplies separate response evidence.
+type ToolSource struct {
+	Kind     string    `json:"kind"`
+	SafeURL  string    `json:"safeUrl"`
+	Status   string    `json:"status"`
+	Platform string    `json:"platform,omitempty"`
+	Pointer  string    `json:"pointer,omitempty"`
+	Evidence *Evidence `json:"evidence,omitempty"`
+}
+
+// VersionRequirement describes a repository declaration without claiming installation.
+type VersionRequirement struct {
+	PURL        string       `json:"purl,omitempty"`
+	PURLBasis   string       `json:"purlBasis,omitempty"`
+	Sources     []ToolSource `json:"sources,omitempty"`
+	Name        string       `json:"name"`
+	Requirement string       `json:"requirement"`
+	Relation    string       `json:"relation"`
+	Scope       string       `json:"scope"`
+	Policy      string       `json:"policy,omitempty"`
+	Evidence    Evidence     `json:"evidence"`
 }
 
 // ProjectIdentity is the root application identity and its evidence. A
@@ -202,7 +215,8 @@ type Document struct {
 	Edges         []Edge               `json:"edges"`
 	Origins       []Origin             `json:"origins"`
 	Development   []Development        `json:"development"`
-	Runtimes      []RuntimeRequirement `json:"runtimes,omitempty"`
+	Runtimes      []VersionRequirement `json:"runtimes,omitempty"`
+	Tools         []VersionRequirement `json:"tools,omitempty"`
 	Git           []GitProvenance      `json:"git,omitempty"`
 	Coverage      Coverage             `json:"coverage"`
 }

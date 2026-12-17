@@ -115,6 +115,9 @@ func PyPI(ctx context.Context, doc model.Document, options Options) (model.Docum
 			})
 		}
 	}
+	if options.IncludeTools {
+		enrichTools(ctx, &doc, "pypi", registry, client, now, options.MaxRequests-requests)
+	}
 	common.Finalize(&doc)
 	return doc, nil
 }
@@ -149,7 +152,8 @@ func fetchPyPI(ctx context.Context, client *http.Client, registry, name, version
 			break
 		}
 	}
-	if !verified {
+	// Only coordinate-level tool lookups can omit the distribution digest.
+	if digest != "" && !verified {
 		return metadataResult{Issue: "registry_metadata_artifact_mismatch"}
 	}
 	source, pointer, issue := pyPISource(metadata.Info.ProjectURLs)

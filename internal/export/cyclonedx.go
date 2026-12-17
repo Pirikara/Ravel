@@ -83,12 +83,17 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		applyCycloneDXLicenses(&root, doc.Root.Licenses)
 		applyCycloneDXEntities(&root, doc.Root.Supplier, doc.Root.Manufacturer)
 	}
-	for _, runtime := range doc.Runtimes {
-		value, err := json.Marshal(runtime)
-		if err != nil {
-			return nil, err
+	for _, group := range []struct {
+		kind  string
+		items []model.VersionRequirement
+	}{{"runtime", doc.Runtimes}, {"tool", doc.Tools}} {
+		for _, runtime := range group.items {
+			value, err := json.Marshal(runtime)
+			if err != nil {
+				return nil, err
+			}
+			root.Properties = append(root.Properties, property{Name: "ravel:" + group.kind + "Requirement", Value: string(value)})
 		}
-		root.Properties = append(root.Properties, property{Name: "ravel:runtimeRequirement", Value: string(value)})
 	}
 	for _, provenance := range doc.Git {
 		value, err := json.Marshal(provenance)

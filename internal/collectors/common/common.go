@@ -19,7 +19,7 @@ func NewDocument(path, project, manager string, data []byte) model.Document {
 	return model.Document{
 		Metadata:      model.AnalysisMetadata(manager),
 		SchemaVersion: "0.1", Project: project, Source: path,
-		Components: []model.Component{}, Edges: []model.Edge{}, Origins: []model.Origin{}, Development: []model.Development{}, Runtimes: []model.RuntimeRequirement{},
+		Components: []model.Component{}, Edges: []model.Edge{}, Origins: []model.Origin{}, Development: []model.Development{}, Runtimes: []model.VersionRequirement{},
 		Coverage: model.Coverage{Manager: manager, GraphState: "complete_for_scope", OriginState: "complete_for_scope", Issues: []model.Issue{}},
 	}
 }
@@ -294,12 +294,12 @@ func Finalize(doc *model.Document) {
 			doc.Coverage.OriginState = "partial"
 		case "missing_source", "registry_url_unresolved", "ambiguous_source", "unsafe_or_invalid_source", "source_unresolved", "distribution_source_unavailable", "dotnet_package_hash_invalid", "patch_metadata_invalid", "patch_unavailable", "patch_integrity_mismatch", "go_binary_origin_unavailable", "pip_vendor_origin_unavailable", "python_runtime_origin_unavailable", "node_runtime_origin_unavailable", "postgres_runtime_origin_unavailable", "redis_runtime_origin_unavailable", "ruby_installed_origin_unavailable", "ruby_runtime_origin_unavailable":
 			doc.Coverage.OriginState = "partial"
-		case "bun_runtime_graph_unavailable", "deno_runtime_graph_unavailable", "rustc_graph_unavailable":
+		case "standalone_elf_graph_unavailable", "bun_runtime_graph_unavailable", "deno_runtime_graph_unavailable", "rustc_graph_unavailable":
 			doc.Coverage.GraphState = "partial"
 		case "bun_runtime_invalid", "bun_runtime_oversized", "deno_runtime_invalid", "deno_runtime_oversized", "deno_runtime_scan_limited", "rustc_launcher_scan_limited", "rustc_installation_unverified":
 			doc.Coverage.GraphState = "partial"
 			doc.Coverage.OriginState = "partial"
-		case "bun_runtime_origin_unavailable", "deno_runtime_origin_unavailable", "rustc_origin_unavailable":
+		case "standalone_elf_origin_unavailable", "bun_runtime_origin_unavailable", "deno_runtime_origin_unavailable", "rustc_origin_unavailable":
 			doc.Coverage.OriginState = "partial"
 		case "setuptools_vendor_metadata_invalid", "setuptools_vendor_parent_unresolved":
 			doc.Coverage.GraphState = "partial"

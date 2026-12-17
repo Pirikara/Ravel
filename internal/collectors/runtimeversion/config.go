@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
+	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/tailscale/hujson"
 	"gopkg.in/yaml.v3"
@@ -77,26 +78,6 @@ func parseProjectConfig(kind string, data []byte, add addRuntime) error {
 		return devcontainer(data, add)
 	case "python-script":
 		return parseScriptBlock(data, add)
-	case "package.json":
-		return packageJSON(data, add)
-	case "mise.lock":
-		return miseLockedTools(data, add)
-	case ".prototools":
-		var entries map[string]any
-		if err := toml.Unmarshal(data, &entries); err != nil {
-			return err
-		}
-		custom, _ := entries["plugins"].(map[string]any)
-		toolPlugins, _ := custom["tools"].(map[string]any)
-		for _, tool := range slices.Sorted(maps.Keys(entries)) {
-			value, ok := entries[tool].(string)
-			if _, override := custom[tool]; override || toolPlugins[tool] != nil || !ok || toolRuntimes[tool] == "" {
-				continue
-			}
-			if err := add.literal(toolRuntimes[tool], value, "selection", tool, ""); err != nil {
-				return err
-			}
-		}
 	case "dotnet-runtimeconfig":
 		return parseDotnetRuntime(data, add)
 	case "stack.yaml":
@@ -117,10 +98,6 @@ func parseProjectConfig(kind string, data []byte, add addRuntime) error {
 			break
 		}
 		return nil
-	case "devbox.lock":
-		return devboxLock(data, add)
-	case "devbox.json":
-		return parseDevbox(data, add)
 	case ".fvmrc":
 		var config struct {
 			Flutter, FlutterSDKVersion string
@@ -158,48 +135,124 @@ func parseProjectConfig(kind string, data []byte, add addRuntime) error {
 		return extractFields(data, "yaml", add, configField{"node", "useNodeVersion", "selection", ""}, configField{"node", "nodeVersion", "compatibility", "engine-check"})
 	case "setup.cfg":
 		return setupPythonRequirement(data, add)
-	case ".sdkmanrc", "gradle-jvm", ".npmrc", "unity-version", "runtime.txt", "meteor-release", "Gemfile":
+	case "gradle-jvm", ".npmrc", "unity-version", "runtime.txt", "meteor-release", "Gemfile":
 		return parseLines(kind, data, add)
 	}
 	return nil
 }
 
-func packageJSON(data []byte, add addRuntime) error {
+func parseProtoTools(data []byte, add addSourced) error {
+	var entries map[string]any
+	if err := toml.Unmarshal(data, &entries); err != nil {
+		return err
+	}
+	custom, _ := entries["plugins"].(map[string]any)
+	toolPlugins, _ := custom["tools"].(map[string]any)
+	for _, tool := range slices.Sorted(maps.Keys(entries)) {
+		value, ok := entries[tool].(string)
+		if !ok {
+			continue
+		}
+		if !staticSelector(value) {
+			continue
+		}
+		info := toolInfo{}
+		if raw, ok := toolPlugins[tool]; ok {
+			info.plugin(raw, "plugins.tools."+tool)
+		} else if raw, ok := custom[tool]; ok {
+			info.plugin(raw, "plugins."+tool)
+		}
+		if err := add(tool, value, "selection", tool, "", info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var corepackHash = regexp.MustCompile(`\+sha(?:224\.[a-fA-F0-9]{56}|256\.[a-fA-F0-9]{64}|384\.[a-fA-F0-9]{96}|512\.[a-fA-F0-9]{128})$`)
+
+// Keep a qualified mise backend as written. Its short name may collide with a runtime.
+var miseToolName = regexp.MustCompile(`^[a-zA-Z0-9_-]+:@?[a-zA-Z0-9][a-zA-Z0-9_.+-]*(/[a-zA-Z0-9][a-zA-Z0-9_.+-]*)*$`)
+
+func literalTool(name, value, kind string) bool {
+	if len(name) > 128 || len(value) > 128 {
+		return false
+	}
+	mise := kind == "mise.toml" || kind == ".mise.toml" || kind == "mise.lock"
+	if !common.PlainToolName(name) && !(mise && miseToolName.MatchString(name)) {
+		return false
+	}
+	if mise {
+		value = strings.TrimPrefix(value, "prefix:")
+	}
+	return common.LiteralToolSelector(value)
+}
+
+func packageJSON(data []byte, add, tool addRuntime, sourced addSourced) error {
 	var doc struct {
-		Engines    map[string]any
-		Volta      struct{ Node string }
-		DevEngines struct{ Runtime json.RawMessage }
-		Pnpm       struct{ ExecutionEnv struct{ NodeVersion string } }
+		Engines        map[string]any
+		Volta          map[string]any
+		PackageManager any
+		DevEngines     struct{ Runtime, PackageManager json.RawMessage }
+		Pnpm           struct{ ExecutionEnv struct{ NodeVersion string } }
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
 	}
-	for _, name := range []string{"node", "deno", "bun"} {
+	for _, name := range slices.Sorted(maps.Keys(doc.Engines)) {
 		value, _ := doc.Engines[name].(string)
-		if err := add.literal(name, value, "compatibility", "/engines/"+name, ""); err != nil {
+		emit := tool
+		if common.IsJSRuntime(name) {
+			emit = add
+		}
+		if err := emit.literal(name, value, "compatibility", "/engines/"+name, ""); err != nil {
 			return err
 		}
 	}
-	if err := add.literal("node", doc.Volta.Node, "selection", "/volta/node", ""); err != nil {
-		return err
+	for _, name := range slices.Sorted(maps.Keys(doc.Volta)) {
+		if name == "extends" {
+			continue
+		}
+		value, _ := doc.Volta[name].(string)
+		emit := tool
+		if common.IsJSRuntime(name) {
+			emit = add
+		}
+		if err := emit.literal(name, value, "selection", "/volta/"+name, ""); err != nil {
+			return err
+		}
+	}
+	if spec, ok := doc.PackageManager.(string); ok {
+		if name, version, found := strings.Cut(spec, "@"); found {
+			v := corepackHash.ReplaceAllString(version, "")
+			if err := sourced(name, v, "selection", "/packageManager", "", corepackSource(name, v)); err != nil {
+				return err
+			}
+		}
 	}
 	if err := add.literal("node", doc.Pnpm.ExecutionEnv.NodeVersion, "selection", "/pnpm/executionEnv/nodeVersion", ""); err != nil {
 		return err
 	}
-	requests, list, err := common.JSRuntimeRequests(doc.DevEngines.Runtime)
-	if err != nil {
-		return err
-	}
-	for i, request := range requests {
-		if !common.IsJSRuntime(request.Name) {
-			continue
-		}
-		pointer := "/devEngines/runtime"
-		if list {
-			pointer += fmt.Sprintf("/%d", i)
-		}
-		if err := add.literal(request.Name, request.Version, "compatibility", pointer+"/version", "development"); err != nil {
+	for _, field := range []struct {
+		name string
+		raw  json.RawMessage
+	}{{"runtime", doc.DevEngines.Runtime}, {"packageManager", doc.DevEngines.PackageManager}} {
+		requests, list, err := common.JSRuntimeRequests(field.raw)
+		if err != nil {
 			return err
+		}
+		for i, request := range requests {
+			emit := tool
+			if field.name == "runtime" && common.IsJSRuntime(request.Name) {
+				emit = add
+			}
+			pointer := "/devEngines/" + field.name
+			if list {
+				pointer += fmt.Sprintf("/%d", i)
+			}
+			if err := emit.literal(request.Name, request.Version, "compatibility", pointer+"/version", "development"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -218,10 +271,7 @@ func parseLines(kind string, data []byte, add addRuntime) error {
 		key, v = strings.TrimSpace(key), strings.TrimSpace(v)
 		switch kind {
 		case ".sdkmanrc":
-			switch key {
-			case "java", "groovy", "kotlin", "scala":
-				name, value = key, v
-			}
+			name, value = key, v
 		case "gradle-jvm":
 			if key == "toolchainVersion" {
 				name, value, policy = "java", v, "gradle-daemon"
@@ -355,7 +405,8 @@ func gemfileRuby(args, pointer string, add addRuntime) error {
 	return nil
 }
 
-var hermitPin = regexp.MustCompile(`^\.([a-zA-Z0-9_-]+?)(?:-|@)([0-9][a-zA-Z0-9._+-]*|[a-zA-Z][a-zA-Z0-9_-]*)\.pkg$`)
+var hermitVersionPin = regexp.MustCompile(`^\.([a-zA-Z0-9_-]+?)(?:-|@)([0-9][a-zA-Z0-9._+-]*)\.pkg$`)
+var hermitChannelPin = regexp.MustCompile(`^\.([a-zA-Z0-9_-]+?)(?:-|@)([a-zA-Z][a-zA-Z0-9_-]*)\.pkg$`)
 
 func parseDevbox(data []byte, add addRuntime) error {
 	standard, err := hujson.Standardize(data)
@@ -372,7 +423,7 @@ func parseDevbox(data []byte, add addRuntime) error {
 		for i, p := range pkgs {
 			spec, _ := p.(string)
 			name, version, ok := strings.Cut(spec, "@")
-			if runtime := devboxRuntime(name); ok && runtime != "" {
+			if runtime := devboxTool(name); ok && runtime != "" {
 				if err := add.literal(runtime, version, "selection", fmt.Sprintf("/packages/%d", i), "devbox"); err != nil {
 					return err
 				}
@@ -380,7 +431,7 @@ func parseDevbox(data []byte, add addRuntime) error {
 		}
 	case map[string]any:
 		for _, name := range slices.Sorted(maps.Keys(pkgs)) {
-			runtime := devboxRuntime(name)
+			runtime := devboxTool(name)
 			if runtime == "" {
 				continue
 			}
@@ -451,7 +502,7 @@ func parseDotnetRuntime(data []byte, add addRuntime) error {
 	return nil
 }
 
-func devboxRuntime(name string) string {
+func devboxTool(name string) string {
 	switch name {
 	case "nodejs-slim":
 		return "node"
@@ -460,12 +511,12 @@ func devboxRuntime(name string) string {
 	case "jdk", "jdk_headless":
 		return "java"
 	}
-	return toolRuntimes[name]
+	return name
 }
 
-func devboxLock(data []byte, add addRuntime) error {
+func devboxLock(data []byte, add addSourced) error {
 	var lock struct {
-		Packages map[string]struct{ Source, Version string }
+		Packages map[string]struct{ Source, Version, Resolved string }
 	}
 	if err := json.Unmarshal(data, &lock); err != nil {
 		return err
@@ -476,8 +527,15 @@ func devboxLock(data []byte, add addRuntime) error {
 		if !ok || p.Source != "devbox-search" {
 			continue
 		}
-		if runtime := devboxRuntime(name); runtime != "" {
-			if err := add.literal(runtime, p.Version, "resolved", "/packages/"+key+"/version", "devbox"); err != nil {
+		if runtime := devboxTool(name); runtime != "" && staticSelector(p.Version) && common.PlainToolName(name) {
+			pointer := "/packages/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
+			info := toolInfo{}
+			if parts := devboxFlake.FindStringSubmatch(p.Resolved); parts != nil {
+				if clean := downloadURL("https://github.com/" + parts[1] + "/tree/" + parts[2]); clean != "" {
+					info.sources = []model.ToolSource{{Kind: "packaging_repository", Status: "declared", SafeURL: clean, Pointer: pointer + "/resolved"}}
+				}
+			}
+			if err := add(runtime, p.Version, "resolved", pointer+"/version", "devbox", info); err != nil {
 				return err
 			}
 		}

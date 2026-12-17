@@ -11,7 +11,7 @@ import (
 
 const maxRPMFileEntries = 1_000_000
 
-// indexFileOwners looks up only paths required by installed packages. A
+// indexFileOwners looks up only requested paths. A
 // filename in the RPM database proves ownership, but not that the file still
 // exists in a scanned rootfs. Ghost and missing-ok records are not treated as
 // definite providers because RPM does not promise to install those files.
@@ -62,7 +62,12 @@ func indexFileOwners(packages []installedPackage, wanted map[string]bool) (map[s
 			if !wanted[name] || entry.FileFlags[i]&(rpmdb.RPMFILE_GHOST|rpmdb.RPMFILE_MISSINGOK) != 0 {
 				continue
 			}
-			owners[name] = append(owners[name], rpmProvider{ref: pkg.ref, known: true})
+			provider := rpmProvider{ref: pkg.ref, known: true}
+			// Trailing files without a digest can be omitted from the RPM string array.
+			if entry.DigestAlgorithm == rpmdb.PGPHASHALGO_SHA256 && i < len(entry.FileDigests) && len(entry.FileDigests[i]) == 64 {
+				provider.fileSHA256 = "sha256:" + strings.ToLower(entry.FileDigests[i])
+			}
+			owners[name] = append(owners[name], provider)
 		}
 	}
 	return owners, issues

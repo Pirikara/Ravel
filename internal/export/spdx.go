@@ -110,13 +110,28 @@ func SPDX23(doc model.Document) ([]byte, error) {
 		applySPDXLicenses(&root, doc.Root.Licenses)
 		applySPDXEntities(&root, doc.Root.Supplier, doc.Root.Manufacturer)
 	}
-	for _, runtime := range doc.Runtimes {
-		if root.Comment != "" {
-			root.Comment += "; "
-		}
-		root.Comment += "Repository runtime declaration (not installed): " + runtime.Name + " " + runtime.Relation + " " + runtime.Requirement
-		if runtime.Policy != "" {
-			root.Comment += " (policy " + runtime.Policy + ")"
+	for _, group := range []struct {
+		kind  string
+		items []model.VersionRequirement
+	}{{"runtime", doc.Runtimes}, {"tool", doc.Tools}} {
+		for _, runtime := range group.items {
+			if root.Comment != "" {
+				root.Comment += "; "
+			}
+			root.Comment += "Repository " + group.kind + " declaration (not installed): " + runtime.Name + " " + runtime.Relation + " " + runtime.Requirement
+			if runtime.PURL != "" {
+				root.Comment += " purl=" + runtime.PURL + " (" + runtime.PURLBasis + ")"
+			}
+			for _, s := range runtime.Sources {
+				root.Comment += " " + s.Kind + "[" + s.Status
+				if s.Platform != "" {
+					root.Comment += "," + s.Platform
+				}
+				root.Comment += "]=" + s.SafeURL
+			}
+			if runtime.Policy != "" {
+				root.Comment += " (policy " + runtime.Policy + ")"
+			}
 		}
 	}
 	for _, provenance := range doc.Git {

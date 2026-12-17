@@ -57,7 +57,7 @@ func TestRuntimeSourcesInNestedProject(t *testing.T) {
 	}
 	for _, tt := range tests {
 		filename := filepath.Join(project, tt.file)
-		found := slices.ContainsFunc(doc.Runtimes, func(r model.RuntimeRequirement) bool {
+		found := slices.ContainsFunc(doc.Runtimes, func(r model.VersionRequirement) bool {
 			return r.Name == tt.runtime && r.Requirement == tt.version && r.Relation == tt.relation && r.Policy == tt.policy &&
 				r.Scope == project && r.Evidence.InputPath == filename && r.Evidence.InputDigest == fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(tt.text))) && r.Evidence.Pointer != ""
 		})
@@ -100,7 +100,7 @@ func TestPnpmGeneratedJSRuntimeLock(t *testing.T) {
 			}
 		}
 		for name, want := range versions {
-			if !slices.ContainsFunc(doc.Runtimes, func(r model.RuntimeRequirement) bool {
+			if !slices.ContainsFunc(doc.Runtimes, func(r model.VersionRequirement) bool {
 				return r.Name == name && r.Requirement == want && r.Relation == "resolved" && strings.HasSuffix(r.Evidence.Pointer, "/devDependencies/"+name+"/version")
 			}) {
 				t.Fatalf("missing lock evidence for %s: %+v", name, doc.Runtimes)
@@ -172,7 +172,7 @@ jobs:
           elixir-version: '1.17'
 `)
 	doc, msg, code := runtimeTestScan(t, root, "--all", "--recursive")
-	if code != 0 || len(doc.Runtimes) != 6 || !slices.ContainsFunc(doc.Runtimes, func(r model.RuntimeRequirement) bool { return r.Requirement == "lts/*" }) {
+	if code != 0 || len(doc.Runtimes) != 6 || !slices.ContainsFunc(doc.Runtimes, func(r model.VersionRequirement) bool { return r.Requirement == "lts/*" }) {
 		t.Fatalf("code=%d %s %+v", code, msg, doc.Runtimes)
 	}
 	for _, r := range doc.Runtimes {
@@ -259,7 +259,7 @@ func TestProjectRuntimeConfigSyntax(t *testing.T) {
 	}
 	runtimeTestWrite(t, root, "setup.cfg", "[DEFAULT]\nmin_python = >=3.10\n[options]\npython_requires = %(min_python)s\n")
 	doc, msg, code = runtimeTestScan(t, root, "--all")
-	if code != 0 || slices.ContainsFunc(doc.Runtimes, func(r model.RuntimeRequirement) bool { return r.Name == "python" }) {
+	if code != 0 || slices.ContainsFunc(doc.Runtimes, func(r model.VersionRequirement) bool { return r.Name == "python" }) {
 		t.Fatalf("%d %s %+v", code, msg, doc.Runtimes)
 	}
 	runtimeTestWrite(t, root, ".config/mise/mise.toml", "[tools]\ngo = '1.25.0'\n")
