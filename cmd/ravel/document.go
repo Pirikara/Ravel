@@ -52,11 +52,26 @@ func (o *documentOptions) validate() error {
 // Only local collectors and saved documents with local inputs need these
 // checks. Source labels in a cloud inventory are provenance, not filenames.
 func overwritesSource(doc *model.Document, output, report string) bool {
+	var logical map[string]bool
 	if doc.Coverage.Manager == "aws" {
-		return false
+		// AppendArtifact records each cloud reference in coverage. Other
+		// sources, including declarations added by Stamp, stay protected.
+		logical = map[string]bool{doc.Source: true}
+		for _, input := range doc.Coverage.Inputs {
+			logical[input.Source] = true
+		}
+		// A declaration can share a label with a cloud reference. Local
+		// input evidence takes precedence, including after re-enrichment.
+		for _, creation := range model.CreationHistory(*doc) {
+			for _, ev := range creation.Evidence {
+				if ev.Collector == "operator-metadata" {
+					delete(logical, ev.InputPath)
+				}
+			}
+		}
 	}
 	conflicts := func(source string) bool {
-		return source != "" && (samePath(output, source) || report != "" && samePath(report, source))
+		return source != "" && !logical[source] && (samePath(output, source) || report != "" && samePath(report, source))
 	}
 	if conflicts(doc.Source) {
 		return true
