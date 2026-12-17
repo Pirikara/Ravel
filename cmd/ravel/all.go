@@ -401,6 +401,10 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			doc.Sources = append(doc.Sources, source)
 		}
 	}
+	if overwritesSource(&doc, output, report) {
+		fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite an included input")
+		return 2
+	}
 	attachLocalGit(&doc, path)
 	return writeScanResultWithProgress(doc, format, output, report, strict, progress, options...)
 }

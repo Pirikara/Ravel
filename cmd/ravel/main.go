@@ -148,12 +148,9 @@ func runMerge(args []string) int {
 			fmt.Fprintln(os.Stderr, "ravel:", err)
 			return 1
 		}
-		protected := append([]string{doc.Source}, doc.Sources...)
-		for _, source := range protected {
-			if source != "" && (samePath(*output, source) || *reportPath != "" && samePath(*reportPath, source)) {
-				fmt.Fprintln(os.Stderr, "ravel: merge output cannot overwrite a scanned source")
-				return 2
-			}
+		if overwritesSource(&doc, *output, *reportPath) {
+			fmt.Fprintln(os.Stderr, "ravel: merge output cannot overwrite a scanned source")
+			return 2
 		}
 		inputs = append(inputs, doc)
 	}
@@ -671,11 +668,9 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 			return 2
 		}
 	}
-	for _, source := range doc.Sources {
-		if samePath(*output, source) || *report != "" && samePath(*report, source) {
-			fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite an included input")
-			return 2
-		}
+	if overwritesSource(&doc, *output, *report) {
+		fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite an included input")
+		return 2
 	}
 	if repositoryManager(selected) {
 		attachLocalGit(&doc, path)

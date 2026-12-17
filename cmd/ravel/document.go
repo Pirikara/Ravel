@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"flag"
-	"fmt"
 
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/sbommeta"
@@ -50,15 +49,35 @@ func (o *documentOptions) validate() error {
 	return nil
 }
 
+// Only local collectors and saved documents with local inputs need these
+// checks. Source labels in a cloud inventory are provenance, not filenames.
+func overwritesSource(doc *model.Document, output, report string) bool {
+	if doc.Coverage.Manager == "aws" {
+		return false
+	}
+	conflicts := func(source string) bool {
+		return source != "" && (samePath(output, source) || report != "" && samePath(report, source))
+	}
+	if conflicts(doc.Source) {
+		return true
+	}
+	for _, source := range doc.Sources {
+		if conflicts(source) {
+			return true
+		}
+	}
+	return false
+}
+
 func prepareDocument(doc *model.Document, output, report string, options ...documentOptions) error {
 	o := documentOptions{Operation: "scan"}
 	if len(options) > 0 {
 		o = options[0]
 	}
-	for _, source := range append([]string{doc.Source, o.MetadataFile}, doc.Sources...) {
-		if source != "" && (samePath(output, source) || report != "" && samePath(report, source)) {
-			return fmt.Errorf("output and report cannot overwrite an input or metadata declaration")
-		}
+	// The shared writer owns only --metadata. Each command checks its
+	// actual inputs before passing the document here for export.
+	if o.MetadataFile != "" && (samePath(output, o.MetadataFile) || report != "" && samePath(report, o.MetadataFile)) {
+		return errors.New("output and report cannot overwrite an input or metadata declaration")
 	}
 	return sbommeta.Stamp(doc, buildVersion(), o.Operation, o.Declarations, model.Contact{Name: o.Author, Email: o.Email}, o.Organization)
 }
