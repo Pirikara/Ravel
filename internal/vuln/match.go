@@ -460,6 +460,7 @@ type Issue struct {
 
 // Counts are per occurrence. A successful lookup may return zero advisories.
 type SourceCoverage struct {
+	NoSourceCheck     int `json:"noSourceCheck"`
 	Occurrences       int `json:"occurrences"`
 	RepositoryChecked int `json:"repositoryChecked"`
 	CVEIndexSearched  int `json:"cveIndexSearched"`
@@ -478,6 +479,7 @@ type Report struct {
 	ThresholdMet        bool                       `json:"thresholdMet"`
 	InventoryDigest     string                     `json:"inventoryDigest"`
 	SnapshotDigest      string                     `json:"snapshotDigest"`
+	CVECheckedAt        string                     `json:"cveCheckedAt,omitempty"`
 	CVERevision         string                     `json:"cveRevision,omitempty"`
 	Repositories        map[string]string          `json:"repositoryCheckedAt,omitempty"`
 	Packages            int                        `json:"occurrences"`

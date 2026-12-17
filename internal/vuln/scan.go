@@ -196,6 +196,7 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 	if s.CVEEnabled {
 		r.Sources = append(r.Sources, "cvelistV5")
 		r.CVERecords = s.CVE.Records
+		r.CVECheckedAt = s.CVE.Checked
 		r.CVEIndexedClaims = s.CVE.Indexed
 	}
 	if s.OSV != nil {
@@ -280,9 +281,13 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 			coverage.Occurrences++
 		}
 		if !supported(c.Key) || s.Format == "ravel-advisories-1" && !legacyEcosystem(c.Key) {
+			coverage.NoSourceCheck++
 			r.Issues = append(r.Issues, Issue{Component: c.ID, Source: "identity", Reason: "unsupported ecosystem or missing package coordinate"})
 			continue
 		}
+		// Track overlap per occurrence. One occurrence may contribute to
+		// several source columns while another contributes to none.
+		before := *coverage
 		supportedCount++
 		feeds, _ := rpmFeeds(c)
 		if s.CVEEnabled && s.CVE.Records > 0 && (s.CVE.Issue == "" || legacyEcosystem(c.Key) && !s.CVE.CachedOnly) {
@@ -325,6 +330,9 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 				coverage.RepositoryChecked++
 			}
 		}
+		if *coverage == before {
+			coverage.NoSourceCheck++
+		}
 		f, i := match(c, s, byPkg[c.Key], byAdvisory)
 		for j := range f {
 			f[j].Upstreams = upstreams[c.ID]
@@ -365,7 +373,9 @@ func Evaluate(doc model.Document, s Snapshot) (Report, error) {
 func Text(r Report) string {
 	var b bytes.Buffer
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "PACKAGE\tVERSION\tADVISORY\tSEVERITY\tFIXED\tASSESSMENT\tLOCATION")
+	if len(r.Findings) != 0 {
+		fmt.Fprintln(w, "PACKAGE\tVERSION\tADVISORY\tSEVERITY\tFIXED\tASSESSMENT\tLOCATION")
+	}
 	for _, f := range r.Findings {
 		var fixed []string
 		for _, ev := range f.Evidence {
@@ -386,6 +396,7 @@ func Text(r Report) string {
 	}
 	w.Flush()
 	fmt.Fprintf(&b, "%d finding(s), %d package occurrence(s), %d upstream repositories, %d coverage issue(s)\n", len(r.Findings), r.Packages, len(r.Repositories), len(r.Issues))
+	writeCoverage(&b, r)
 	if r.CVERevision != "" {
 		fmt.Fprintf(&b, "CVE List revision: %s\n", printable(r.CVERevision))
 	}
@@ -395,6 +406,9 @@ func Text(r Report) string {
 			last = "unknown"
 		}
 		fmt.Fprintf(&b, "Advisory refresh failed for %s (last successful check: %s)\n", printable(source), printable(last))
+	}
+	if len(r.Issues) > 0 {
+		fmt.Fprintln(&b, "Coverage issues")
 	}
 	for _, i := range r.Issues {
 		fmt.Fprintf(&b, "  %s %s: %s", printable(i.Source), printable(i.Component), printable(i.Reason))
