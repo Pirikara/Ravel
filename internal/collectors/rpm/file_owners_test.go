@@ -46,3 +46,17 @@ func TestRPMFileOwnersRejectMissingAndUnsafeRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestRPMFileOwnerDigestsFollowFileIndex(t *testing.T) {
+	const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	h := &rpmdb.PackageInfo{BaseNames: []string{"link", "tool", "dir"}, DirNames: []string{"/opt/"}, DirIndexes: []int32{0, 0, 0}, FileFlags: []int32{0, 0, 0}, DigestAlgorithm: rpmdb.PGPHASHALGO_SHA256, FileDigests: []string{"", digest}}
+	for _, supported := range []bool{true, false} {
+		if !supported {
+			h.DigestAlgorithm = 0
+		}
+		owners, issues := indexFileOwners([]installedPackage{{name: "suite", ref: "rpm:1", header: h}}, map[string]bool{"/opt/link": true, "/opt/tool": true, "/opt/dir": true})
+		if len(issues) != 0 || len(owners) != 3 || owners["/opt/link"][0].fileSHA256 != "" || owners["/opt/dir"][0].fileSHA256 != "" || (owners["/opt/tool"][0].fileSHA256 == "sha256:"+digest) != supported {
+			t.Fatalf("unexpected digest association %#v %#v", owners, issues)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -34,22 +35,22 @@ func TestCompareRootIdentity(t *testing.T) {
 }
 
 func TestCompareRuntimeSemantics(t *testing.T) {
-	base := model.RuntimeRequirement{Name: "node", Requirement: "22.0.0", Relation: "selection", Scope: "app"}
+	base := model.VersionRequirement{Name: "node", Requirement: "22.0.0", Relation: "selection", Scope: "app"}
 	for _, tc := range []struct {
 		name   string
-		change func(*model.RuntimeRequirement)
+		change func(*model.VersionRequirement)
 	}{
-		{"name", func(r *model.RuntimeRequirement) { r.Name = "python" }},
-		{"version", func(r *model.RuntimeRequirement) { r.Requirement = "24.0.0" }},
-		{"relation", func(r *model.RuntimeRequirement) { r.Relation = "minimum" }},
-		{"scope", func(r *model.RuntimeRequirement) { r.Scope = "other" }},
-		{"policy", func(r *model.RuntimeRequirement) { r.Policy = "latestFeature" }},
+		{"name", func(r *model.VersionRequirement) { r.Name = "python" }},
+		{"version", func(r *model.VersionRequirement) { r.Requirement = "24.0.0" }},
+		{"relation", func(r *model.VersionRequirement) { r.Relation = "minimum" }},
+		{"scope", func(r *model.VersionRequirement) { r.Scope = "other" }},
+		{"policy", func(r *model.VersionRequirement) { r.Policy = "latestFeature" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			next := base
 			tc.change(&next)
-			diff := Compare(model.Document{Runtimes: []model.RuntimeRequirement{base}}, model.Document{Runtimes: []model.RuntimeRequirement{next}})
-			if len(diff.AddedRuntimes) != 1 || diff.AddedRuntimes[0] != next || len(diff.RemovedRuntimes) != 1 || diff.RemovedRuntimes[0] != base {
+			diff := Compare(model.Document{Runtimes: []model.VersionRequirement{base}}, model.Document{Runtimes: []model.VersionRequirement{next}})
+			if len(diff.AddedRuntimes) != 1 || !reflect.DeepEqual(diff.AddedRuntimes[0], next) || len(diff.RemovedRuntimes) != 1 || !reflect.DeepEqual(diff.RemovedRuntimes[0], base) {
 				t.Fatalf("runtime semantic change lost: %+v", diff)
 			}
 			text := DiffText(diff)
@@ -60,17 +61,17 @@ func TestCompareRuntimeSemantics(t *testing.T) {
 	}
 	withEvidence := base
 	withEvidence.Evidence = model.Evidence{InputPath: "moved/.node-version", InputDigest: "new", Line: 4}
-	diff := Compare(model.Document{Runtimes: []model.RuntimeRequirement{base, base}}, model.Document{Runtimes: []model.RuntimeRequirement{withEvidence}})
+	diff := Compare(model.Document{Runtimes: []model.VersionRequirement{base, base}}, model.Document{Runtimes: []model.VersionRequirement{withEvidence}})
 	if len(diff.AddedRuntimes)+len(diff.RemovedRuntimes) != 0 {
 		t.Fatalf("duplicate declarations or evidence changes became semantic changes: %+v", diff)
 	}
 }
 
 func TestCompareRuntimeOrderAndPresence(t *testing.T) {
-	node := model.RuntimeRequirement{Name: "node", Relation: "selection", Requirement: "24", Scope: "app"}
-	python := model.RuntimeRequirement{Name: "python", Relation: "minimum", Requirement: "3.13", Scope: "app"}
-	a := model.Document{Runtimes: []model.RuntimeRequirement{node, python}}
-	b := model.Document{Runtimes: []model.RuntimeRequirement{python, node}}
+	node := model.VersionRequirement{Name: "node", Relation: "selection", Requirement: "24", Scope: "app"}
+	python := model.VersionRequirement{Name: "python", Relation: "minimum", Requirement: "3.13", Scope: "app"}
+	a := model.Document{Runtimes: []model.VersionRequirement{node, python}}
+	b := model.Document{Runtimes: []model.VersionRequirement{python, node}}
 	first, _ := json.Marshal(Compare(model.Document{}, a))
 	second, _ := json.Marshal(Compare(model.Document{}, b))
 	if string(first) != string(second) {
@@ -91,5 +92,29 @@ func TestCompareOriginVCSType(t *testing.T) {
 	diff := Compare(before, model.Document{Origins: []model.Origin{origin}})
 	if len(diff.AddedOrigins) != 1 || diff.AddedOrigins[0].VCSType != "hg" || len(diff.RemovedOrigins) != 1 || diff.RemovedOrigins[0].VCSType != "git" {
 		t.Fatalf("VCS type change lost: %+v", diff)
+	}
+}
+
+func TestToolRequirementDiff(t *testing.T) {
+	a := model.VersionRequirement{Name: "sample-tool", Scope: "app", Requirement: "1", Relation: "selection"}
+	b := a
+	b.Requirement = "2"
+	d := Compare(model.Document{Tools: []model.VersionRequirement{a}}, model.Document{Tools: []model.VersionRequirement{b}})
+	if len(d.AddedTools) != 1 || len(d.RemovedTools) != 1 || len(d.AddedRuntimes)+len(d.RemovedRuntimes) != 0 || !strings.Contains(DiffText(d), `+ tool sample-tool selection "2" [app]`) {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestToolSourceDiff(t *testing.T) {
+	doc := func(repo, pointer string) model.Document {
+		return model.Document{Tools: []model.VersionRequirement{{Name: "tool", Requirement: "1", Sources: []model.ToolSource{{Kind: "repository", SafeURL: repo, Status: "registry_metadata_candidate", Pointer: pointer, Evidence: &model.Evidence{InputDigest: pointer}}}}}}
+	}
+	old := doc("https://example.com/one", "old")
+	if diff := Compare(old, doc("https://example.com/one", "new")); len(diff.AddedTools)+len(diff.RemovedTools) != 0 || old.Tools[0].Sources[0].Pointer != "old" {
+		t.Fatal(diff)
+	}
+	diff := Compare(old, doc("https://example.com/two", "new"))
+	if len(diff.AddedTools) != 1 || len(diff.RemovedTools) != 1 || !strings.Contains(DiffText(diff), "https://example.com/two") {
+		t.Fatal(diff)
 	}
 }

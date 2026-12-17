@@ -185,6 +185,41 @@ func TestNPMEnrichCLI(t *testing.T) {
 	if requests.Load() != 1 {
 		t.Fatal("npm registry contacted without network opt-in")
 	}
+
+	t.Run("tool declarations", func(t *testing.T) {
+		root := t.TempDir()
+		runtimeTestWrite(t, root, "mise.lock", `[[tools.cli]]
+backend="npm:is-number"
+version="7.0.0"
+[tools.cli."platforms.linux-x64"]
+url="`+server.URL+`/is-number/-/is-number-7.0.0.tgz"
+`)
+		scan := filepath.Join(root, "tools.json")
+		if output, err := exec.Command(executable, "scan", filepath.Join(root, "mise.lock"), "--format", "ravel-json", "--output", scan).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, output)
+		}
+		args := []string{"enrich", scan, "--ecosystem", "npm", "--network", "allow", "--registry", server.URL}
+		if _, err := exec.Command(executable, args...).Output(); err != nil || requests.Load() != 1 {
+			t.Fatal("unexpected tool request without --include-tools", err)
+		}
+		cmd := exec.Command(executable, append(args, "--include-tools")...)
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tools model.Document
+		if err := json.Unmarshal(out, &tools); err != nil {
+			t.Fatal(err)
+		}
+		if requests.Load() != 2 || len(tools.Tools) != 1 || len(tools.Tools[0].Sources) != 3 || len(tools.Development)+len(tools.Components) != 0 {
+			t.Fatalf("unexpected results %+v", tools)
+		}
+		source := tools.Tools[0].Sources[2]
+		if source.Status != "registry_metadata" || source.SafeURL != doc.Development[0].SafeURL || source.Evidence == nil || source.Evidence.InputDigest != doc.Development[0].Evidence.InputDigest {
+			t.Fatal(source)
+		}
+	})
 }
 
 func TestNPMEnrichAcrossLockfileFormats(t *testing.T) {

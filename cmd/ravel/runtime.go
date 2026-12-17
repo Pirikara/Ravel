@@ -29,6 +29,7 @@ func attachRuntimeRequirements(doc *model.Document, declarations runtimeversion.
 			doc.Sources = append(doc.Sources, source)
 		}
 	}
+	doc.Tools = append(doc.Tools, declarations.Tools...)
 	doc.Runtimes = append(doc.Runtimes, declarations.Requirements...)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, declarations.Issues...)
 	return nil

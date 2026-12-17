@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -84,6 +85,14 @@ func Collect(file, project string) (model.Document, error) {
 	for _, runtime := range []string{"node", "deno", "bun"} {
 		version, _ := rootEngines[runtime].(string)
 		common.RecordRuntime(&doc, runtime, version, "compatibility", "", lockEvidence.At("/packages//engines/"+runtime))
+	}
+	for _, name := range slices.Sorted(maps.Keys(rootEngines)) {
+		version, _ := rootEngines[name].(string)
+		version = strings.TrimSpace(version)
+		if common.IsJSRuntime(name) || !common.PlainToolName(name) || !common.LiteralToolSelector(version) {
+			continue
+		}
+		doc.Tools = append(doc.Tools, model.VersionRequirement{Name: name, Requirement: version, Relation: "compatibility", Scope: filepath.Dir(file), Evidence: lockEvidence.At("/packages//engines/" + name)})
 	}
 	entries := map[string]*item{}
 	links := map[string]string{}

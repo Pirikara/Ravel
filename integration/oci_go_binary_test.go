@@ -286,3 +286,61 @@ func TestOCIGoBinaryMalformedSectionNamesReported(t *testing.T) {
 	}
 	t.Fatalf("malformed Go ELF was not reported: %#v", doc.Coverage.Issues)
 }
+
+func TestOCIGoCommandVersionIndependentOfProductName(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":  "module example.org/suite\n\ngo 1.23\n",
+		"main.go": "package main\nvar Version string\nfunc main(){println(Version)}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var files []ociTestEntry
+	for _, test := range []struct {
+		name, flags string
+		trim        bool
+	}{
+		{"renamed", "-s -w -X main.Version=v2.4.8", false},
+		{"symbols", "-X main.Version=v2.4.8", true},
+		{"no-evidence-9.9.9", "-s -w", true},
+		{"conflicting", "-X main.Version=v1.0.0 -X main.Version=v2.4.8", false},
+	} {
+		args := []string{"build", "-buildvcs=false", "-ldflags", test.flags, "-o", test.name}
+		if test.trim {
+			args = append(args, "-trimpath")
+		}
+		cmd := exec.Command("go", append(args, ".")...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOFLAGS=", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build: %v %s", err, out)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, test.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, ociTestEntry{name: "opt/bin/" + test.name, data: data, mode: 0755})
+	}
+	layout := ociTestLayout(t)
+	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: files}})
+	ociTestIndex(t, layout, image)
+	doc, out, code := ociTestScan(t, layout)
+	if code != 0 {
+		t.Fatalf("scan: %s", out)
+	}
+	want := map[string]string{"renamed": "v2.4.8", "symbols": "v2.4.8", "no-evidence-9.9.9": "", "conflicting": ""}
+	for _, c := range doc.Components {
+		if c.Kind != "application" {
+			continue
+		}
+		if version, ok := want[c.Name]; !ok || c.Version != version || c.PURL != "pkg:golang/example.org/suite" || c.Version != "" && len(c.Evidence) < 2 {
+			t.Fatalf("unexpected command: %#v", c)
+		}
+		delete(want, c.Name)
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing commands %v", want)
+	}
+}

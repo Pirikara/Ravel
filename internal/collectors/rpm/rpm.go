@@ -44,10 +44,11 @@ type installedPackage struct {
 }
 
 type rpmProvider struct {
-	ref     string
-	version string
-	flags   uint32
-	known   bool
+	fileSHA256 string
+	ref        string
+	version    string
+	flags      uint32
+	known      bool
 }
 
 // Collect reads an RPM installed-package database from a filesystem tree.
@@ -74,6 +75,21 @@ func Collect(file, project string) (model.Document, error) {
 
 // CollectBytes reads a database already verified from a container layer.
 func CollectBytes(data []byte, source, project string) (model.Document, error) {
+	return collectBytes(data, source, project, nil, nil)
+}
+
+// CollectBytesWithOwners also resolves selected absolute paths to installed
+// package IDs. A unique owner and a matching file SHA-256 are both required.
+func CollectBytesWithOwners(data []byte, source, project string, digests map[string]string) (model.Document, map[string]string, error) {
+	owners := map[string]string{}
+	doc, err := collectBytes(data, source, project, digests, owners)
+	if err != nil {
+		return model.Document{}, nil, err
+	}
+	return doc, owners, nil
+}
+
+func collectBytes(data []byte, source, project string, digests, owners map[string]string) (model.Document, error) {
 	if len(data) == 0 || len(data) > MaxDatabaseBytes {
 		return model.Document{}, errors.New("RPM database is empty or exceeds size limit")
 	}
@@ -176,9 +192,17 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 			}
 		}
 	}
+	for name := range digests {
+		if validRPMFileRequirement(name) {
+			wantedFiles[name] = true
+		}
+	}
 	fileOwners, fileIssues := indexFileOwners(packages, wantedFiles)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, fileIssues...)
 	for name, candidates := range fileOwners {
+		if digest := digests[name]; len(candidates) == 1 && digest != "" && candidates[0].fileSHA256 == digest {
+			owners[name] = candidates[0].ref
+		}
 		providers[name] = append(providers[name], candidates...)
 	}
 	seenEdges := map[string]bool{}

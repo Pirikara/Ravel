@@ -69,7 +69,7 @@ remain unresolved. Python build hooks and dynamic metadata are not executed. Sta
 Cargo workspace inheritance and inherited Maven parent SCM values are not
 resolved by these manifest readers. These static readers do not query registries
 for missing URLs. The separate `ravel enrich` command can obtain supported
-registry metadata; PyPI enrichment requires a declared index and a matching
+registry metadata; PyPI package enrichment requires a declared index and a matching
 release artifact SHA-256 before attaching project-supplied source metadata.
 
 All links describe declarations or candidates. They do not certify that the
@@ -81,3 +81,5 @@ PURL.
 See the metadata definitions for [npm](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#repository),
 [Python](https://packaging.python.org/en/latest/specifications/well-known-project-urls/),
 and [RubyGems](https://guides.rubygems.org/specification-reference/#metadata).
+
+For tool declarations, see [tool source evidence](../guides/repositories.md#tool-versions) and [optional registry lookups](../guides/resolution.md#look-up-pinned-tools). These records belong to `tools[].sources` or `runtimes[].sources`. The top-level `development` array refers to component occurrences.

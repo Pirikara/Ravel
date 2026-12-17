@@ -99,7 +99,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel merge [--name PROJECT] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] INPUT.ravel.json...")
-	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem rubygems|npm|pypi] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
+	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem rubygems|npm|pypi] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
 	fmt.Fprintln(os.Stderr, "       ravel vuln PATH|IMAGE|--input SBOM [--network allow|deny] [--snapshot FILE|--save-snapshot FILE] [--cve-list PATH] [--format text|json] [--output FILE] [--strict] [--fail-on SEVERITY]")
 	fmt.Fprintln(os.Stderr, "       ravel vex --input INPUT.ravel.json --vex FILE.openvex.json [--format text|json] [--output FILE]")
 	fmt.Fprintln(os.Stderr, "       ravel update [--check] [--channel auto|stable|beta]")
@@ -469,10 +469,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		runtimeDeclarations = runtimeversion.CollectDirectory(path)
 	}
 	lock, selected, err := selectLock(path, info.IsDir(), *manager)
-	if err != nil {
-		if info.IsDir() && *manager == "auto" && err.Error() == "no supported lockfile found" && len(runtimeDeclarations.Requirements) > 0 {
-			return runScanAll(path, *format, *output, *report, *strict, false, false, false, false, progress, *document)
-		}
+	onlyDeclarations := err != nil && info.IsDir() && *manager == "auto" && err.Error() == "no supported lockfile found" && runtimeDeclarations.HasDeclarations()
+	if err != nil && !onlyDeclarations {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
@@ -491,6 +489,13 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	if *platform != "" && selected != "oci" {
 		fmt.Fprintln(os.Stderr, "ravel: --platform requires an OCI image layout")
 		return 2
+	}
+	if selected != "oci" && (*cacheDir != "" || *noCache) {
+		fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
+		return 2
+	}
+	if onlyDeclarations {
+		return runScanAll(path, *format, *output, *report, *strict, false, false, false, false, progress, *document)
 	}
 	selectedInputLock := lock
 	if selected == "go" && *resolve && filepath.Base(lock) == "modules.txt" {
@@ -583,10 +588,6 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		return 2
 	}
 	var doc model.Document
-	if selected != "oci" && (*cacheDir != "" || *noCache) {
-		fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
-		return 2
-	}
 	switch {
 	case *resolve && selected == "go":
 		doc, err = gomod.CollectResolved(lock, project, *network == "allow")
@@ -641,8 +642,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	case selected == "runtime":
 		scope, _ := runtimeversion.ProjectDirectory("", path)
 		runtimeDeclarations = runtimeversion.CollectFile(scope, path)
-		if len(runtimeDeclarations.Requirements) == 0 && len(runtimeDeclarations.Issues) == 0 {
-			fmt.Fprintln(os.Stderr, "ravel: no static runtime declarations in input")
+		if !runtimeDeclarations.HasDeclarations() && len(runtimeDeclarations.Issues) == 0 {
+			fmt.Fprintln(os.Stderr, "ravel: no static runtime or tool declarations in input")
 			return 2
 		}
 		doc = common.NewDocument(path, filepath.Base(scope), "runtime", nil)
@@ -735,9 +736,30 @@ func writeScanResultWithProgress(doc model.Document, format, output, reportPath 
 		case "merge":
 			fmt.Fprintf(os.Stderr, "ravel: merged %d inputs, %d packages, graph=%s, origin=%s\n", len(doc.Coverage.Inputs), doc.Coverage.Packages, doc.Coverage.GraphState, doc.Coverage.OriginState)
 		case "enrich":
-			fmt.Fprintf(os.Stderr, "ravel: %d packages, %d development sources after enrichment\n", len(doc.Components), len(doc.Development))
+			summary := ""
+			if len(doc.Tools) > 0 {
+				matched, candidates := 0, 0
+				for _, tool := range doc.Tools {
+					for _, source := range tool.Sources {
+						switch source.Status {
+						case "registry_metadata":
+							matched++
+						case "registry_metadata_candidate":
+							candidates++
+						}
+					}
+				}
+				summary = fmt.Sprintf(", tool repositories (tarball URL matched %d, candidates %d)", matched, candidates)
+			}
+			fmt.Fprintf(os.Stderr, "ravel: %d packages, %d development sources after enrichment%s\n", len(doc.Components), len(doc.Development), summary)
 		default:
-			fmt.Fprintf(os.Stderr, "ravel: %d packages, %d edges, %d runtime requirements, graph=%s, origin=%s\n", doc.Coverage.Packages, doc.Coverage.Edges, len(doc.Runtimes), doc.Coverage.GraphState, doc.Coverage.OriginState)
+			tools := ""
+			if len(doc.Tools) == 1 {
+				tools = ", 1 tool requirement"
+			} else if len(doc.Tools) > 1 {
+				tools = fmt.Sprintf(", %d tool requirements", len(doc.Tools))
+			}
+			fmt.Fprintf(os.Stderr, "ravel: %d packages, %d edges, %d runtime requirements%s, graph=%s, origin=%s\n", doc.Coverage.Packages, doc.Coverage.Edges, len(doc.Runtimes), tools, doc.Coverage.GraphState, doc.Coverage.OriginState)
 		}
 	}
 	if strict && len(doc.Coverage.Issues) > 0 {

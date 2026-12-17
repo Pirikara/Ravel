@@ -110,6 +110,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		}
 		foundRuntime := runtimeversion.CollectDirectory(directory)
 		runtimeDeclarations.Requirements = append(runtimeDeclarations.Requirements, foundRuntime.Requirements...)
+		runtimeDeclarations.Tools = append(runtimeDeclarations.Tools, foundRuntime.Tools...)
 		runtimeDeclarations.Sources = append(runtimeDeclarations.Sources, foundRuntime.Sources...)
 		runtimeDeclarations.Issues = append(runtimeDeclarations.Issues, foundRuntime.Issues...)
 		foundManagers := map[string]bool{}
@@ -352,7 +353,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			inputs = append(inputs, doc)
 		}
 	}
-	if len(inputs) == 0 && len(runtimeDeclarations.Requirements) == 0 {
+	if len(inputs) == 0 && !runtimeDeclarations.HasDeclarations() {
 		fmt.Fprintln(os.Stderr, "ravel: no statically scannable inputs found; Go, Cargo, Gradle, and SwiftPM manifests without lock data require --resolve --allow-exec in a separate scan")
 		return 2
 	}

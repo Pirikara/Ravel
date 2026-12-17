@@ -27,7 +27,7 @@ func isDPKGStatusFragment(name string) bool {
 }
 
 func isImageSystemFile(name string) bool {
-	return isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isDotnetSDKFile(name, ".version") || isComposerPHARPath(name) || isRustupManifestPath(name)
+	return isPkgConfig(name) || isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isDotnetSDKFile(name, ".version") || isComposerPHARPath(name) || isRustupManifestPath(name)
 }
 
 func isComposerPHARPath(name string) bool {
@@ -35,6 +35,9 @@ func isComposerPHARPath(name string) bool {
 }
 
 func imageSystemFileLimit(name string) int64 {
+	if isPkgConfig(name) {
+		return 64 << 10
+	}
 	if isRustupManifestPath(name) {
 		return 4 << 20
 	}

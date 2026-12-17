@@ -34,9 +34,14 @@ var toolRuntimes = map[string]string{
 }
 
 type Result struct {
-	Requirements []model.RuntimeRequirement
+	Requirements []model.VersionRequirement
+	Tools        []model.VersionRequirement
 	Sources      []string
 	Issues       []model.Issue
+}
+
+func (r Result) HasDeclarations() bool {
+	return len(r.Requirements)+len(r.Tools) > 0
 }
 
 // CollectDirectory reads only well-known declarations at this directory's
@@ -73,7 +78,7 @@ func (result *Result) collectFile(directory, name string) {
 	if !exists {
 		return
 	}
-	var declarations []model.RuntimeRequirement
+	var declarations *Result
 	if err == nil {
 		declarations, err = parse(name, file, directory, data)
 	}
@@ -82,9 +87,11 @@ func (result *Result) collectFile(directory, name string) {
 		result.Issues = append(result.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: name, Scope: file})
 		return
 	}
-	if len(declarations) > 0 {
+	result.Issues = append(result.Issues, declarations.Issues...)
+	if declarations.HasDeclarations() || len(declarations.Issues) != 0 {
 		result.Sources = append(result.Sources, file)
-		result.Requirements = append(result.Requirements, declarations...)
+		result.Requirements = append(result.Requirements, declarations.Requirements...)
+		result.Tools = append(result.Tools, declarations.Tools...)
 	}
 }
 
@@ -111,15 +118,15 @@ func readSource(path string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
-func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, error) {
-	var out []model.RuntimeRequirement
+func parse(name, file, scope string, data []byte) (*Result, error) {
+	out := &Result{}
 	kind := fileKind(name)
 	profile := miseProfile(name)
 	if kind == "python-script" {
 		scope = file
 	}
 	var source common.EvidenceSource
-	add := func(runtime, requirement, relation, pointer, policy string) error {
+	record := func(dst *[]model.VersionRequirement, runtime, requirement, relation, pointer, policy string, info toolInfo) error {
 		if profile != "" {
 			if policy != "" {
 				policy += " "
@@ -130,10 +137,10 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 		if requirement == "" || requirement == "*" || requirement == "system" {
 			return nil
 		}
-		if len(requirement) > 128 || strings.ContainsAny(requirement, "\x00\r\n\t") || len(policy) > 128 || strings.ContainsAny(policy, "\x00\r\n\t") {
+		if (len(requirement) > 128 && info.directURL == "") || len(requirement) > 2048 || strings.ContainsAny(requirement, "\x00\r\n\t") || len(policy) > 128 || strings.ContainsAny(policy, "\x00\r\n\t") {
 			return errors.New("invalid runtime version requirement")
 		}
-		if len(out) == 0 {
+		if !out.HasDeclarations() {
 			source = common.NewEvidenceSource(file, "repository-runtime", data)
 		}
 		evidence := source.At(pointer)
@@ -141,21 +148,57 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 		if line, err := strconv.Atoi(strings.TrimPrefix(pointer, "line:")); strings.HasPrefix(pointer, "line:") && err == nil {
 			evidence.Line = line
 		}
-		out = append(out, model.RuntimeRequirement{Name: runtime, Requirement: requirement, Relation: relation, Scope: scope, Policy: policy, Evidence: evidence})
+		item := model.VersionRequirement{Name: runtime, Requirement: requirement, Relation: relation, Scope: scope, Policy: policy, Evidence: evidence}
+		info.apply(&item)
+		*dst = append(*dst, item)
 		return nil
+	}
+	add := func(name, version, relation, pointer, policy string) error {
+		return record(&out.Requirements, name, version, relation, pointer, policy, toolInfo{})
+	}
+	// Keep source metadata on the emitting record even when several entries
+	// share their name and version. A plugin can shadow a built-in runtime.
+	sourced := func(name, version, relation, pointer, policy string, info toolInfo) error {
+		if runtime := toolRuntimes[name]; runtime != "" && !info.generic {
+			return record(&out.Requirements, runtime, version, relation, pointer, policy, info)
+		}
+		version = strings.TrimSpace(version)
+		if info.directURL != "" {
+			if !common.PlainToolName(name) {
+				return nil
+			}
+			version = info.directURL
+		} else if !literalTool(name, version, kind) {
+			return nil
+		}
+		return record(&out.Tools, name, version, relation, pointer, policy, info)
+	}
+	tool := func(name, version, relation, pointer, policy string) error {
+		return sourced(name, version, relation, pointer, policy, toolInfo{generic: true})
+	}
+	managed := func(name, version, relation, pointer, policy string) error {
+		return sourced(name, version, relation, pointer, policy, toolInfo{})
 	}
 	switch kind {
 	case "hermit":
-		if match := hermitPin.FindStringSubmatch(filepath.Base(file)); match != nil {
-			name := match[1]
-			if name == "python3" {
-				name = "python"
-			}
-			if runtime := toolRuntimes[name]; runtime != "" {
-				if err := add(runtime, match[2], "selection", "filename", "hermit"); err != nil {
-					return nil, err
-				}
-			}
+		match := hermitVersionPin.FindStringSubmatch(filepath.Base(file))
+		channel := match == nil
+		if channel {
+			match = hermitChannelPin.FindStringSubmatch(filepath.Base(file))
+		}
+		if match == nil {
+			break
+		}
+		name := match[1]
+		if name == "python3" {
+			name = "python"
+		}
+		// A hyphen before a channel can also be part of the tool name.
+		if channel && toolRuntimes[name] == "" && !strings.Contains(match[0], "@") {
+			break
+		}
+		if err := managed(name, match[2], "selection", "filename", "hermit"); err != nil {
+			return nil, err
 		}
 	case "version-file":
 		runtime := singleVersion[name]
@@ -177,24 +220,47 @@ func parse(name, file, scope string, data []byte) ([]model.RuntimeRequirement, e
 	case ".tool-versions":
 		for _, line := range versionLines(data) {
 			fields := strings.Fields(line.value)
-			if len(fields) < 2 {
-				continue
-			}
-			runtime := toolRuntimes[fields[0]]
-			if runtime == "" {
+			if len(fields) < 2 || fields[1] == "=" {
 				continue
 			}
 			for _, value := range fields[1:] {
 				if !staticSelector(value) {
 					continue
 				}
-				if err := add(runtime, value, "selection", fmt.Sprintf("line:%d", line.number), ""); err != nil {
+				if err := managed(fields[0], value, "selection", fmt.Sprintf("line:%d", line.number), ""); err != nil {
 					return nil, err
 				}
 			}
 		}
 	case "mise.toml", ".mise.toml":
-		if err := parseMiseTools(data, add); err != nil {
+		if err := parseMiseTools(data, sourced); err != nil {
+			return nil, err
+		}
+	case "mise.lock":
+		if err := miseLockedTools(data, sourced); err != nil {
+			return nil, err
+		}
+	case ".prototools":
+		if err := parseProtoTools(data, sourced); err != nil {
+			return nil, err
+		}
+	case ".sdkmanrc":
+		if err := parseLines(kind, data, managed); err != nil {
+			return nil, err
+		}
+	case "devbox.json":
+		if err := parseDevbox(data, managed); err != nil {
+			return nil, err
+		}
+	case "devbox.lock":
+		if err := devboxLock(data, sourced); err != nil {
+			return nil, err
+		}
+	case "package.json":
+		invalid := func(pointer string) {
+			out.Issues = append(out.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: pointer, Scope: file})
+		}
+		if err := packageJSON(data, add, tool, sourced, invalid); err != nil {
 			return nil, err
 		}
 	case "pyproject.toml":

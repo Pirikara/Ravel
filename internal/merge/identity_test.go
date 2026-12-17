@@ -1,6 +1,7 @@
 package merge
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -18,7 +19,8 @@ func scopedInput(scope string) model.Document {
 	doc.Edges = []model.Edge{{From: "root", To: "p", Kind: "direct"}, {From: "p", To: "q", Kind: "depends_on", Condition: "platform=linux"}}
 	doc.Origins = []model.Origin{{Occurrence: "p", Kind: "declared_registry", SafeURL: "https://registry.example.test", Status: "declared"}}
 	doc.Development = []model.Development{{Occurrence: "p", SafeURL: "https://code.example.test/shared", Status: "declared"}}
-	doc.Runtimes = []model.RuntimeRequirement{{Name: "node", Relation: "selection", Requirement: "24", Scope: scope}}
+	doc.Tools = []model.VersionRequirement{{Name: "sample-cli", Relation: "selection", Requirement: "3", Scope: scope}}
+	doc.Runtimes = []model.VersionRequirement{{Name: "node", Relation: "selection", Requirement: "24", Scope: scope}}
 	common.Finalize(&doc)
 	return doc
 }
@@ -55,7 +57,7 @@ func TestMergeOccurrencesSurviveAddedAndReorderedInputs(t *testing.T) {
 	for _, inputs := range [][]model.Document{{a, b, c}, {b, a, c}, {c, b, a}} {
 		after := mergedInput(t, inputs...)
 		diff := report.Compare(before, after)
-		if len(diff.AddedComponents) != 3 || len(diff.RemovedComponents)+len(diff.ChangedComponents) != 0 || len(diff.AddedEdges) != 3 || len(diff.RemovedEdges) != 0 || len(diff.AddedOrigins) != 1 || len(diff.RemovedOrigins) != 0 || len(diff.AddedDevelopment) != 1 || len(diff.RemovedDevelopment) != 0 || len(diff.AddedRuntimes) != 1 || len(diff.RemovedRuntimes) != 0 {
+		if len(diff.AddedComponents) != 3 || len(diff.RemovedComponents)+len(diff.ChangedComponents) != 0 || len(diff.AddedEdges) != 3 || len(diff.RemovedEdges) != 0 || len(diff.AddedOrigins) != 1 || len(diff.RemovedOrigins) != 0 || len(diff.AddedDevelopment) != 1 || len(diff.RemovedDevelopment) != 0 || len(diff.AddedRuntimes) != 1 || len(diff.RemovedRuntimes) != 0 || len(diff.AddedTools) != 1 || len(diff.RemovedTools) != 0 {
 			t.Fatalf("new input changed existing occurrences: %+v", diff)
 		}
 		reverse := report.Compare(after, before)
@@ -103,5 +105,21 @@ func TestMergeRejectsAmbiguousLegacyOccurrenceIDs(t *testing.T) {
 	// recording different leaf scopes. Do not publish ambiguous references.
 	if _, err := Documents("outer", []model.Document{a, b}); err == nil {
 		t.Fatal("ambiguous legacy IDs produced a merged SBOM")
+	}
+}
+
+func TestMergeDeclarationSourceValidation(t *testing.T) {
+	for _, runtime := range []bool{false, true} {
+		doc := scopedInput("app")
+		items := doc.Tools
+		if runtime {
+			items = doc.Runtimes
+		}
+		items[0].Sources = []model.ToolSource{{Kind: "download_url", SafeURL: "https://example.test/tool?build=123", Status: "declared"}}
+		if _, err := Documents("test", []model.Document{doc, scopedInput("other")}); err == nil || !strings.Contains(err.Error(), "unsafe declaration URL") {
+			t.Fatalf("runtime=%v: %v", runtime, err)
+		}
+		items[0].Sources[0].SafeURL = "https://example.test/tool"
+		mergedInput(t, doc, scopedInput("other"))
 	}
 }

@@ -141,6 +141,9 @@
         }
       }
     },
+    "tools": {
+      "$ref": "#/properties/runtimes"
+    },
     "runtimes": {
       "type": [
         "array",
@@ -156,6 +159,25 @@
           "evidence"
         ],
         "properties": {
+          "purl": { "type": "string" },
+          "purlBasis": { "type": "string" },
+          "integrity": { "type": "string" },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "safeUrl", "status"],
+              "properties": {
+                "kind": { "type": "string" },
+                "safeUrl": { "type": "string", "minLength": 1 },
+                "status": { "type": "string" },
+                "platform": { "type": "string" },
+                "redacted": { "type": "boolean" },
+                "pointer": { "type": "string" },
+                "evidence": { "$ref": "#/$defs/evidence" }
+              }
+            }
+          },
           "name": {
             "type": "string"
           },
@@ -239,6 +261,7 @@
               "code"
             ],
             "properties": {
+              "toolLookup": { "type": "string" },
               "code": {
                 "type": "string"
               }

@@ -2,6 +2,7 @@ package common
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -23,7 +24,17 @@ func RecordScopedRuntime(doc *model.Document, name, value, relation, policy, sco
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: name, Scope: ev.InputPath})
 		return
 	}
-	doc.Runtimes = append(doc.Runtimes, model.RuntimeRequirement{
+	doc.Runtimes = append(doc.Runtimes, model.VersionRequirement{
 		Name: name, Requirement: value, Relation: relation, Scope: scope, Policy: policy, Evidence: ev,
 	})
+}
+
+var plainToolName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$`)
+var toolSelector = regexp.MustCompile(`^[~^<>= ]*[a-zA-Z0-9][a-zA-Z0-9_.+*~^<>=| -]*$`)
+
+func PlainToolName(name string) bool { return plainToolName.MatchString(name) }
+
+// LiteralToolSelector allows tags, versions and ranges without resolving expressions or paths.
+func LiteralToolSelector(value string) bool {
+	return len(value) <= 128 && value != "system" && toolSelector.MatchString(value)
 }
