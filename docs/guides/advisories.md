@@ -92,6 +92,37 @@ the original observation times and coverage gaps.
 
 ## Read a report
 
+Start with the source checks, especially when the report has zero findings.
+For example, three occurrences can produce three successful checks while
+one occurrence still has no completed check.
+
+```text
+At least one completed source check for 2/3 occurrences (1 unchecked).
+Zero findings do not establish that every package is unaffected.
+Selected sources and recorded check times (UTC)
+  github-repository  2026-01-02T03:04:05Z
+  osv  2026-01-02T03:04:05Z
+Source checks by occurrence (columns overlap)
+ECOSYSTEM  TOTAL  NO CHECK  github-repository  osv
+npm        3      1         1                  2
+```
+
+Here one occurrence has both checks, one has only an OSV check and one
+has neither. In JSON, `coverageByEcosystem.<ecosystem>.noSourceCheck`
+counts occurrences that contributed to none of the selected source columns.
+Even a completed check can leave a version or condition unresolved. Check
+`partial`, `issues` and `refreshFailures` separately. Legacy snapshots without
+occurrence counters show coverage as unavailable.
+
+The text report shows the earliest and latest recorded check times for
+each selected source, or `unknown` if no valid time is available. These
+can be cached observations. They describe when Ravel checked a source,
+not when the publisher last updated its content. JSON exposes the CVE
+index check time as `cveCheckedAt` when recorded. Replaying a snapshot
+keeps the original times.
+
+### Assessment labels
+
 `affected` means the package version matches the published
 conditions. A verified upstream's explicitly named fixed release takes precedence
 over a broad affected range for the same advisory and package. A version-specific
