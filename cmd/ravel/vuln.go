@@ -136,14 +136,14 @@ func runVuln(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	protected = append(protected, doc.Source)
-	protected = append(protected, doc.Sources...)
-	for _, c := range doc.Components {
-		for _, e := range c.Evidence {
-			protected = append(protected, e.InputPath)
+	if doc.Coverage.Manager != "aws" {
+		for _, c := range doc.Components {
+			for _, e := range c.Evidence {
+				protected = append(protected, e.InputPath)
+			}
 		}
 	}
-	if collides(protected) {
+	if collides(protected) || overwritesSource(&doc, *output, *save) {
 		fmt.Fprintln(os.Stderr, "ravel: report or snapshot would overwrite scanned evidence")
 		return 2
 	}

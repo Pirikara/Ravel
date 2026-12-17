@@ -58,12 +58,9 @@ func runEnrich(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	protected := append([]string{input, doc.Source}, doc.Sources...)
-	for _, source := range protected {
-		if source != "" && (samePath(*output, source) || *reportPath != "" && samePath(*reportPath, source)) {
-			fmt.Fprintln(os.Stderr, "ravel: enrich output cannot overwrite an input or scanned source")
-			return 2
-		}
+	if samePath(*output, input) || *reportPath != "" && samePath(*reportPath, input) || overwritesSource(&doc, *output, *reportPath) {
+		fmt.Fprintln(os.Stderr, "ravel: enrich output cannot overwrite an input or scanned source")
+		return 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
