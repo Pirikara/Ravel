@@ -47,7 +47,7 @@ jq '.tools[]? | {name, purl, sources}' enriched.ravel.json
 | Tool repository status | Evidence |
 | --- | --- |
 | `recorded_provenance` | The lockfile records a build repository. Ravel has not checked its attestation. |
-| `registry_metadata` | The npm release matches the name, version and recorded tarball URL. |
+| `registry_metadata` | The npm release matches the name, version and recorded tarball URL. Both URLs must be complete. A redacted URL can yield only a candidate. |
 | `registry_metadata_candidate` | npm, PyPI or RubyGems supplied repository metadata for the named release. The tool artifact is unverified. |
 
 Registry results include the API URL, response digest, observation time and source field. The records stay on the declaration and do not create installed components.

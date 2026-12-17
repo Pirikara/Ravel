@@ -76,3 +76,33 @@ func TestToolCandidateRegistriesAndBudget(t *testing.T) {
 		t.Fatalf("%v %+v", err, combined)
 	}
 }
+
+func TestToolLookupRetryAndRedactedEvidence(t *testing.T) {
+	const registry = "https://registry.npmjs.org"
+	const body = `{"name":"is-number","version":"7.0.0","dist":{"tarball":"` + npmTestTarball + `"},"repository":"https://github.com/example/tool"}`
+	for _, tc := range []struct {
+		inputRedacted  bool
+		response, want string
+	}{
+		{false, body, "registry_metadata"},
+		{true, body, "registry_metadata_candidate"},
+		{false, strings.Replace(body, ".tgz", ".tgz?build=other", 1), "registry_metadata_candidate"},
+	} {
+		tool := model.VersionRequirement{Name: "npm:is-number", Requirement: "7.0.0", Relation: "resolved", PURL: "pkg:npm/is-number@7.0.0", Scope: "app", Sources: []model.ToolSource{
+			{Kind: "registry", SafeURL: registry}, {Kind: "download_url", SafeURL: npmTestTarball, Redacted: tc.inputRedacted},
+		}}
+		unrelated := model.Issue{Code: "registry_metadata_unavailable", Name: tool.Name, Scope: tool.Scope}
+		doc := model.Document{Tools: []model.VersionRequirement{tool}, Coverage: model.Coverage{Issues: []model.Issue{unrelated}}}
+		calls := 0
+		for _, status := range []int{503, 503, 200} {
+			var err error
+			doc, err = NPM(context.Background(), doc, Options{IncludeTools: true, RegistryURL: registry, Client: npmClient(t, tc.response, status, &calls), MaxRequests: 1})
+			if err != nil || status == 503 && len(doc.Coverage.Issues) != 2 {
+				t.Fatalf("%v %+v", err, doc.Coverage.Issues)
+			}
+		}
+		if len(doc.Coverage.Issues) != 1 || doc.Coverage.Issues[0] != unrelated || len(doc.Tools[0].Sources) != 3 || doc.Tools[0].Sources[2].Status != tc.want {
+			t.Fatalf("%+v %+v", doc.Tools, doc.Coverage.Issues)
+		}
+	}
+}

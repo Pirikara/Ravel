@@ -1,6 +1,7 @@
 package merge
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -104,5 +105,21 @@ func TestMergeRejectsAmbiguousLegacyOccurrenceIDs(t *testing.T) {
 	// recording different leaf scopes. Do not publish ambiguous references.
 	if _, err := Documents("outer", []model.Document{a, b}); err == nil {
 		t.Fatal("ambiguous legacy IDs produced a merged SBOM")
+	}
+}
+
+func TestMergeDeclarationSourceValidation(t *testing.T) {
+	for _, runtime := range []bool{false, true} {
+		doc := scopedInput("app")
+		items := doc.Tools
+		if runtime {
+			items = doc.Runtimes
+		}
+		items[0].Sources = []model.ToolSource{{Kind: "download_url", SafeURL: "https://example.test/tool?build=123", Status: "declared"}}
+		if _, err := Documents("test", []model.Document{doc, scopedInput("other")}); err == nil || !strings.Contains(err.Error(), "unsafe declaration URL") {
+			t.Fatalf("runtime=%v: %v", runtime, err)
+		}
+		items[0].Sources[0].SafeURL = "https://example.test/tool"
+		mergedInput(t, doc, scopedInput("other"))
 	}
 }

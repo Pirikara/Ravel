@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/safeurl"
 	packageurl "github.com/package-url/packageurl-go"
@@ -17,6 +18,10 @@ import (
 func enrichTools(ctx context.Context, doc *model.Document, ecosystem, registry string, client *http.Client, now func() time.Time, remaining int) {
 	type query struct{ name, version, download string }
 	cache := map[query]metadataResult{}
+	// Only replace issues for the precise lookups attempted again. Other
+	// versions and registries can share a tool name and project scope.
+	retried := map[string]bool{}
+	var issues []model.Issue
 	for i := range doc.Tools {
 		tool := &doc.Tools[i]
 		if tool.PURL == "" || tool.Relation != "resolved" && tool.Relation != "selection" {
@@ -27,11 +32,13 @@ func enrichTools(ctx context.Context, doc *model.Document, ecosystem, registry s
 			continue
 		}
 		var registries, downloads []string
+		redacted := false
 		for _, s := range tool.Sources {
 			switch s.Kind {
 			case "registry":
 				registries = append(registries, canonicalRegistry(s.SafeURL))
 			case "download_url":
+				redacted = redacted || s.Redacted
 				if !slices.Contains(downloads, s.SafeURL) {
 					downloads = append(downloads, s.SafeURL)
 				}
@@ -77,10 +84,12 @@ func enrichTools(ctx context.Context, doc *model.Document, ecosystem, registry s
 		default:
 			continue
 		}
+		lookup := common.ID(strings.Join([]string{ecosystem, registry, tool.Scope, tool.Name, tool.PURL, key.download}, "\x00"))
+		retried[lookup] = true
 		result, hit := cache[key]
 		if !hit {
 			if remaining <= 0 {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: tool.Name, Scope: tool.Scope})
+				issues = append(issues, model.Issue{Code: "registry_metadata_request_limit", Name: tool.Name, Scope: tool.Scope, ToolLookup: lookup})
 				continue
 			}
 			remaining--
@@ -95,7 +104,7 @@ func enrichTools(ctx context.Context, doc *model.Document, ecosystem, registry s
 			cache[key] = result
 		}
 		if result.Issue != "" {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: result.Issue, Name: tool.Name, Scope: tool.Scope})
+			issues = append(issues, model.Issue{Code: result.Issue, Name: tool.Name, Scope: tool.Scope, ToolLookup: lookup})
 			continue
 		}
 		if result.Pointer != "" {
@@ -104,7 +113,7 @@ func enrichTools(ctx context.Context, doc *model.Document, ecosystem, registry s
 		source := model.ToolSource{Kind: "repository", Status: "registry_metadata_candidate", SafeURL: result.Source, Evidence: &model.Evidence{
 			Collector: collector, InputPath: result.URL, InputDigest: "sha256:" + result.Digest, Pointer: pointer, Method: "registry-metadata", ObservedAt: result.ObservedAt,
 		}}
-		if key.download != "" {
+		if key.download != "" && !redacted && !result.RedactedTarball {
 			source.Status = "registry_metadata"
 		}
 		existing := slices.IndexFunc(tool.Sources, func(s model.ToolSource) bool {
@@ -116,4 +125,8 @@ func enrichTools(ctx context.Context, doc *model.Document, ecosystem, registry s
 			tool.Sources[existing] = source
 		}
 	}
+	doc.Coverage.Issues = slices.DeleteFunc(doc.Coverage.Issues, func(issue model.Issue) bool {
+		return retried[issue.ToolLookup]
+	})
+	doc.Coverage.Issues = append(doc.Coverage.Issues, issues...)
 }

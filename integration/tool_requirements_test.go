@@ -32,6 +32,11 @@ func TestToolOnlyScan(t *testing.T) {
 			t.Fatalf("%+v", v)
 		}
 	}
+	for _, flags := range [][]string{{"--resolve", "--allow-exec"}, {"--configuration", "custom"}, {"--platform", "linux/amd64"}, {"--cache-dir", root}, {"--no-cache"}} {
+		if _, msg, code := runtimeTestScan(t, root, flags...); code != 2 {
+			t.Fatalf("%v: %d %s", flags, code, msg)
+		}
+	}
 	for _, format := range []string{"ravel-json", "cyclonedx-json", "spdx-json"} {
 		data, err := exec.Command(executable, "scan", file, "--format", format).Output()
 		if err != nil {
@@ -67,7 +72,7 @@ func TestToolOnlyScan(t *testing.T) {
 			if err := json.Unmarshal(data, &spdx); err != nil {
 				t.Fatal(err)
 			}
-			if len(spdx.Packages) != 1 || !strings.Contains(spdx.Packages[0].Comment, "Repository tool declaration (not installed): pnpm selection 12.15.0") {
+			if len(spdx.Packages) != 1 || !strings.Contains(spdx.Packages[0].Comment, fmt.Sprintf("scope=%q", root)) || !strings.Contains(spdx.Packages[0].Comment, "Repository tool declaration (not installed): pnpm selection 12.15.0") {
 				t.Fatalf("%s", data)
 			}
 		}

@@ -18,12 +18,12 @@ import (
 type addSourced func(name, version, relation, pointer, policy string, info toolInfo) error
 
 type toolInfo struct {
-	backend, pointer string
-	generic          bool
-	directURL        string
-	sources          []model.ToolSource
-	registry         *model.ToolSource
-	opaque           bool
+	backend, pointer, integrity string
+	generic                     bool
+	directURL                   string
+	sources                     []model.ToolSource
+	registry                    *model.ToolSource
+	opaque, invalidRegistry     bool
 }
 
 func downloadURL(raw string) string {
@@ -40,7 +40,7 @@ func downloadURL(raw string) string {
 func (info *toolInfo) download(fields map[string]any, platform, pointer, key, kind string) {
 	raw, _ := fields[key].(string)
 	if clean := downloadURL(raw); clean != "" {
-		info.sources = append(info.sources, model.ToolSource{Kind: kind, Status: "declared", SafeURL: clean, Platform: platform, Pointer: pointer + "." + key})
+		info.sources = append(info.sources, model.ToolSource{Kind: kind, Status: "declared", SafeURL: clean, Redacted: raw != clean, Platform: platform, Pointer: pointer + "." + key})
 	} else if raw != "" && kind == "download_url" {
 		info.opaque = true
 	}
@@ -90,7 +90,7 @@ func corepackSource(name, version string) toolInfo {
 	info := toolInfo{generic: true, pointer: "/packageManager"}
 	if clean := downloadURL(version); clean != "" {
 		info.directURL = clean
-		info.sources = []model.ToolSource{{Kind: "download_url", SafeURL: clean, Status: "declared", Pointer: info.pointer}}
+		info.sources = []model.ToolSource{{Kind: "download_url", SafeURL: clean, Redacted: clean != version, Status: "declared", Pointer: info.pointer}}
 		return info
 	}
 	switch name {
@@ -140,9 +140,10 @@ func npmRegistry(raw, name, version string) string {
 }
 
 func (info toolInfo) apply(r *model.VersionRequirement) {
+	r.Integrity = info.integrity
 	r.Sources = info.sources
 	backend, name, ok := strings.Cut(info.backend, ":")
-	if !ok || info.opaque {
+	if !ok || info.opaque || info.invalidRegistry {
 		return
 	}
 	switch backend {
@@ -165,13 +166,10 @@ func (info toolInfo) apply(r *model.VersionRequirement) {
 		location = *info.registry
 	}
 	for _, source := range r.Sources {
-		if source.Kind != "download_url" {
+		if source.Kind != "download_url" || info.registry != nil {
 			continue
 		}
 		if registry.typ != "npm" {
-			if info.registry != nil {
-				continue
-			}
 			return
 		}
 		base := npmRegistry(source.SafeURL, name, r.Requirement)
@@ -238,8 +236,9 @@ func (info *toolInfo) options(options map[string]any, pointer string) {
 		v = strings.TrimSuffix(v, "/pypi/{}/json")
 	}
 	clean := strings.TrimRight(downloadURL(v), "/")
-	if clean == "" {
-		info.opaque = true
+	// A readable tool-level override supersedes an opaque inherited template.
+	info.invalidRegistry = clean == ""
+	if info.invalidRegistry {
 		return
 	}
 	info.registry = &model.ToolSource{Kind: "registry", Status: "declared", SafeURL: clean, Pointer: pointer + "." + key}

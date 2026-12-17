@@ -188,7 +188,7 @@ func literalTool(name, value, kind string) bool {
 	return common.LiteralToolSelector(value)
 }
 
-func packageJSON(data []byte, add, tool addRuntime, sourced addSourced) error {
+func packageJSON(data []byte, add, tool addRuntime, sourced addSourced, invalid func(string)) error {
 	var doc struct {
 		Engines        map[string]any
 		Volta          map[string]any
@@ -225,7 +225,9 @@ func packageJSON(data []byte, add, tool addRuntime, sourced addSourced) error {
 	if spec, ok := doc.PackageManager.(string); ok {
 		if name, version, found := strings.Cut(spec, "@"); found {
 			v := corepackHash.ReplaceAllString(version, "")
-			if err := sourced(name, v, "selection", "/packageManager", "", corepackSource(name, v)); err != nil {
+			info := corepackSource(name, v)
+			info.integrity = strings.TrimPrefix(version[len(v):], "+")
+			if err := sourced(name, v, "selection", "/packageManager", "", info); err != nil {
 				return err
 			}
 		}
@@ -239,7 +241,8 @@ func packageJSON(data []byte, add, tool addRuntime, sourced addSourced) error {
 	}{{"runtime", doc.DevEngines.Runtime}, {"packageManager", doc.DevEngines.PackageManager}} {
 		requests, list, err := common.JSRuntimeRequests(field.raw)
 		if err != nil {
-			return err
+			invalid("/devEngines/" + field.name)
+			continue
 		}
 		for i, request := range requests {
 			emit := tool

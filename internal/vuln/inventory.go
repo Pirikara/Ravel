@@ -196,6 +196,13 @@ func inventory(doc model.Document, development []model.Development) ([]occurrenc
 			}
 			repo[source] = true
 		}
+		// A command release is independent of the version of its main module.
+		// Keep the SBOM intact, but leave the module version unknown for matching.
+		if k.Ecosystem == "golang" && c.Kind == "application" && slices.ContainsFunc(c.Evidence, func(ev model.Evidence) bool {
+			return ev.Method == "embedded-command-version"
+		}) {
+			c.Version = ""
+		}
 		occ := occurrence{Component: c, Key: k, Repositories: repo, IdentityIssue: identityIssue(c, origins[c.ID])}
 		if len(c.Patches) == 0 && len(repo) == 1 {
 			for _, o := range origins[c.ID] {

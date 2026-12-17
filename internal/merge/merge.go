@@ -148,6 +148,15 @@ func Documents(project string, inputs []model.Document) (model.Document, error) 
 			source.Occurrence = id
 			doc.Development = append(doc.Development, source)
 		}
+		for _, declarations := range [][]model.VersionRequirement{input.Tools, input.Runtimes} {
+			for _, declaration := range declarations {
+				for _, source := range declaration.Sources {
+					if source.SafeURL == "" || safeurl.Clean(source.SafeURL) != source.SafeURL {
+						return model.Document{}, fmt.Errorf("input %d has unsafe declaration URL", index)
+					}
+				}
+			}
+		}
 		doc.Tools = append(doc.Tools, input.Tools...)
 		doc.Runtimes = append(doc.Runtimes, input.Runtimes...)
 	}

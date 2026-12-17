@@ -18,16 +18,16 @@ type elfBinaryState struct {
 	document model.Document
 	status   string
 	library  *sharedObject
-	note     *packageNote
+	notes    []packageNote
 }
 
-func inspectStandaloneELF(data []byte, source, project, name, arch string, executable bool) (state elfBinaryState, found bool) {
+func inspectStandaloneELF(data []byte, source, project, name, arch string, executable, goRecognized bool) (state elfBinaryState, found bool) {
 	base := path.Base(name)
 	library := strings.Contains(base, ".so")
 	if !library && !executable {
 		return
 	}
-	if !library && !bytes.Contains(data, []byte(".note.package\x00")) && !bytes.Contains(data, []byte(".gopclntab\x00")) {
+	if !library && !bytes.Contains(data, []byte(".note.package\x00")) && (goRecognized || !bytes.Contains(data, []byte(".gopclntab\x00"))) {
 		return
 	}
 	if guardELFMetadata(data) != nil {
@@ -46,11 +46,15 @@ func inspectStandaloneELF(data []byte, source, project, name, arch string, execu
 		return
 	}
 	e := imageELF{f, data, f.Section(".rodata")}
-	if note := e.packageNote(); note != nil {
-		note.evidence = elfEvidence(data, source, "elf/.note.package", "package-note")
-		return elfBinaryState{note: note}, true
+	state.notes = e.packageNotes()
+	if len(state.notes) > 0 {
+		ev := elfEvidence(data, source, "elf/.note.package", "package-note")
+		for i := range state.notes {
+			state.notes[i].evidence = ev
+		}
+		found = true
 	}
-	if executable && readOnlyELFSection(e.ro) {
+	if !goRecognized && !found && executable && readOnlyELFSection(e.ro) {
 		if version, pointer := e.legacyGoCommand(base); pointer != "" {
 			ev := elfEvidence(data, source, pointer, "go-command")
 			return elfBinaryState{document: elfDocument(project, name, base, "application", version, ev)}, true
@@ -59,7 +63,7 @@ func inspectStandaloneELF(data []byte, source, project, name, arch string, execu
 	if library {
 		if lib := e.sharedObject(base); lib != nil {
 			lib.evidence = elfEvidence(data, source, "elf/dynamic/DT_SONAME", "shared-object-name")
-			return elfBinaryState{library: lib}, true
+			state.library, found = lib, true
 		}
 	}
 	return

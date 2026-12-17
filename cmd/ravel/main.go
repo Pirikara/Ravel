@@ -469,10 +469,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		runtimeDeclarations = runtimeversion.CollectDirectory(path)
 	}
 	lock, selected, err := selectLock(path, info.IsDir(), *manager)
-	if err != nil {
-		if info.IsDir() && *manager == "auto" && err.Error() == "no supported lockfile found" && runtimeDeclarations.HasDeclarations() {
-			return runScanAll(path, *format, *output, *report, *strict, false, false, false, false, progress, *document)
-		}
+	onlyDeclarations := err != nil && info.IsDir() && *manager == "auto" && err.Error() == "no supported lockfile found" && runtimeDeclarations.HasDeclarations()
+	if err != nil && !onlyDeclarations {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
@@ -491,6 +489,13 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	if *platform != "" && selected != "oci" {
 		fmt.Fprintln(os.Stderr, "ravel: --platform requires an OCI image layout")
 		return 2
+	}
+	if selected != "oci" && (*cacheDir != "" || *noCache) {
+		fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
+		return 2
+	}
+	if onlyDeclarations {
+		return runScanAll(path, *format, *output, *report, *strict, false, false, false, false, progress, *document)
 	}
 	selectedInputLock := lock
 	if selected == "go" && *resolve && filepath.Base(lock) == "modules.txt" {
@@ -583,10 +588,6 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		return 2
 	}
 	var doc model.Document
-	if selected != "oci" && (*cacheDir != "" || *noCache) {
-		fmt.Fprintln(os.Stderr, "ravel: image cache options require an OCI image input")
-		return 2
-	}
 	switch {
 	case *resolve && selected == "go":
 		doc, err = gomod.CollectResolved(lock, project, *network == "allow")

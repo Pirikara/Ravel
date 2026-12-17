@@ -131,6 +131,7 @@ type Development struct {
 // ToolSource belongs to one version declaration. A local pointer is relative
 // to its input file. A registry lookup supplies separate response evidence.
 type ToolSource struct {
+	Redacted bool      `json:"redacted,omitempty"`
 	Kind     string    `json:"kind"`
 	SafeURL  string    `json:"safeUrl"`
 	Status   string    `json:"status"`
@@ -141,6 +142,7 @@ type ToolSource struct {
 
 // VersionRequirement describes a repository declaration without claiming installation.
 type VersionRequirement struct {
+	Integrity   string       `json:"integrity,omitempty"`
 	PURL        string       `json:"purl,omitempty"`
 	PURLBasis   string       `json:"purlBasis,omitempty"`
 	Sources     []ToolSource `json:"sources,omitempty"`
@@ -175,10 +177,11 @@ type GitProvenance struct {
 }
 
 type Issue struct {
-	Code  string `json:"code"`
-	Name  string `json:"name,omitempty"`
-	Line  int    `json:"line,omitempty"`
-	Scope string `json:"scope,omitempty"`
+	ToolLookup string `json:"toolLookup,omitempty"`
+	Code       string `json:"code"`
+	Name       string `json:"name,omitempty"`
+	Line       int    `json:"line,omitempty"`
+	Scope      string `json:"scope,omitempty"`
 }
 
 type InputCoverage struct {

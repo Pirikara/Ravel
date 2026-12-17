@@ -119,6 +119,12 @@ func SPDX23(doc model.Document) ([]byte, error) {
 				root.Comment += "; "
 			}
 			root.Comment += "Repository " + group.kind + " declaration (not installed): " + runtime.Name + " " + runtime.Relation + " " + runtime.Requirement
+			if runtime.Scope != "" {
+				root.Comment += " scope=" + strconv.Quote(runtime.Scope)
+			}
+			if runtime.Integrity != "" {
+				root.Comment += " integrity=" + runtime.Integrity
+			}
 			if runtime.PURL != "" {
 				root.Comment += " purl=" + runtime.PURL + " (" + runtime.PURLBasis + ")"
 			}
@@ -126,6 +132,9 @@ func SPDX23(doc model.Document) ([]byte, error) {
 				root.Comment += " " + s.Kind + "[" + s.Status
 				if s.Platform != "" {
 					root.Comment += "," + s.Platform
+				}
+				if s.Redacted {
+					root.Comment += ",redacted"
 				}
 				root.Comment += "]=" + s.SafeURL
 			}

@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"archive/tar"
 	"debug/elf"
 	"encoding/binary"
 	"strings"
@@ -57,10 +58,10 @@ func TestOCIPackageNotesIdentifyBuildPackage(t *testing.T) {
 	bad.data[0x608] = 0
 	layout := ociTestLayout(t)
 	img := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{
-		exe("bin/renamed", record), exe("opt/tools/another", record), exe("bin/missing", record), bad,
+		exe("bin/renamed", record), exe("opt/tools/another", record), exe("bin/missing", record), exe("opt/tool", record), bad,
 		exe("bin/duplicate", `{"name":"first","name":"second","version":"1.2.3"}`),
 		exe("bin/no-version", `{"name":"unknown"}`),
-	}}, {entries: []ociTestEntry{{name: "bin/.wh.missing"}}}})
+	}}, {entries: []ociTestEntry{{name: "bin/.wh.missing"}, {name: "opt/tool", typeflag: tar.TypeDir}, {name: "opt/tools", typeflag: tar.TypeDir}}}})
 	ociTestIndex(t, layout, img)
 	doc, out, code := ociTestScan(t, layout)
 	if code != 0 || len(doc.Components) != 1 || len(doc.Edges) != 1 || doc.Edges[0].Kind != "observed" {
@@ -120,5 +121,88 @@ func TestOCISharedObjectRequiresCorroboration(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Append a linker-style note section to an ELF64 fixture. Relocate the
+// section names and headers so the existing Go or SONAME data stays intact.
+func withPackageNotes(input []byte, records ...string) []byte {
+	b := append([]byte(nil), input...)
+	le := binary.LittleEndian
+	pos := int(le.Uint64(b[40:]))
+	count := int(le.Uint16(b[60:]))
+	headers := append([]byte(nil), b[pos:pos+64*count]...)
+	names := headers[int(le.Uint16(b[62:]))*64:]
+	start, size := le.Uint64(names[24:]), le.Uint64(names[32:])
+	le.PutUint64(names[24:], uint64(len(b)))
+	b = append(b, b[start:start+size]...)
+	const title = ".note.package\x00"
+	b = append(b, title...)
+	le.PutUint64(names[32:], size+uint64(len(title)))
+	b = append(b, make([]byte, (-len(b))&3)...)
+	off := len(b)
+	for _, s := range records {
+		data := make([]byte, 16+(len(s)+4)&^3)
+		le.PutUint32(data, 4)
+		le.PutUint32(data[4:], uint32(len(s)+1))
+		le.PutUint32(data[8:], 0xcafe1a7e)
+		copy(data[12:], "FDO\x00"+s)
+		b = append(b, data...)
+	}
+	h := make([]byte, 64)
+	le.PutUint32(h, uint32(size))
+	le.PutUint32(h[4:], uint32(elf.SHT_NOTE))
+	le.PutUint64(h[8:], uint64(elf.SHF_ALLOC))
+	le.PutUint64(h[24:], uint64(off))
+	le.PutUint64(h[32:], uint64(len(b)-off))
+	le.PutUint64(h[48:], 4)
+	b = append(b, make([]byte, (-len(b))&7)...)
+	le.PutUint64(b[40:], uint64(len(b)))
+	le.PutUint16(b[60:], uint16(count+1))
+	return append(append(b, headers...), h...)
+}
+
+func TestOCIMergedNotesAndNotedProvider(t *testing.T) {
+	const first = `{"name":"suite","version":"1"}`
+	const second = `{"name":"helper","version":"2"}`
+	so := metadataELF(t, "", elf.DT_SONAME)
+	layout := ociTestLayout(t)
+	img := ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{
+		{name: "lib/libquartz.so.16.1", data: so},
+		{name: "lib/libquartz.so.16.2", data: withPackageNotes(so, first, second, first)},
+		{name: "lib/pkgconfig/quartz.pc", data: []byte("libdir=/lib\nName: Quartz\nVersion: 3.7.2\nLibs: -L/lib -lquartz\n")},
+	}}})
+	ociTestIndex(t, layout, img)
+	doc, out, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 2 {
+		t.Fatalf("%d %s %+v", code, out, doc)
+	}
+	want := map[string]string{"suite": "1", "helper": "2"}
+	for _, c := range doc.Components {
+		if c.Kind != "package" || want[c.Name] != c.Version || len(c.Evidence) != 1 {
+			t.Fatal(c)
+		}
+		delete(want, c.Name)
+	}
+	if len(want) > 0 {
+		t.Fatal(want)
+	}
+}
+
+func TestOCIGoAndPackageNoteCoexist(t *testing.T) {
+	data, _, _ := ociGoBinaryFixture(t)
+	layout := ociTestLayout(t)
+	img := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
+		{name: "bin/example", mode: 0755, data: withPackageNotes(data, `{"name":"suite","version":"4.5.6"}`)},
+	}}})
+	ociTestIndex(t, layout, img)
+	doc, out, code := ociTestScan(t, layout)
+	var app, note bool
+	for _, c := range doc.Components {
+		app = app || c.Kind == "application"
+		note = note || c.Name == "suite" && c.Version == "4.5.6"
+	}
+	if code != 0 || !app || !note {
+		t.Fatalf("%d %s %+v", code, out, doc.Components)
 	}
 }

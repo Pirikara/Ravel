@@ -146,7 +146,7 @@ func fetchNPM(ctx context.Context, client *http.Client, registry, name, version,
 		return metadataResult{Issue: "unsafe_or_invalid_development_source"}
 	}
 	digest := sha256.Sum256(data)
-	return metadataResult{URL: endpoint, Digest: hex.EncodeToString(digest[:]), ObservedAt: now().UTC().Format(time.RFC3339), Source: clean}
+	return metadataResult{RedactedTarball: download != "" && metadata.Dist.Tarball != download, URL: endpoint, Digest: hex.EncodeToString(digest[:]), ObservedAt: now().UTC().Format(time.RFC3339), Source: clean}
 }
 
 func npmRepository(raw json.RawMessage) string {

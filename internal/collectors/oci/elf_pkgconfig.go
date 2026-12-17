@@ -193,7 +193,8 @@ func resolveSharedObjects(binaries map[string]elfBinaryState, files map[string]i
 		}
 	}
 	for name, b := range binaries {
-		if b.library == nil {
+		// Count every SONAME provider above, but never overwrite a stronger identity.
+		if b.library == nil || len(b.notes) != 0 || len(b.document.Components) != 0 || b.status != "" {
 			continue
 		}
 		delete(binaries, name)

@@ -87,7 +87,8 @@ func (result *Result) collectFile(directory, name string) {
 		result.Issues = append(result.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: name, Scope: file})
 		return
 	}
-	if declarations.HasDeclarations() {
+	result.Issues = append(result.Issues, declarations.Issues...)
+	if declarations.HasDeclarations() || len(declarations.Issues) != 0 {
 		result.Sources = append(result.Sources, file)
 		result.Requirements = append(result.Requirements, declarations.Requirements...)
 		result.Tools = append(result.Tools, declarations.Tools...)
@@ -256,7 +257,10 @@ func parse(name, file, scope string, data []byte) (*Result, error) {
 			return nil, err
 		}
 	case "package.json":
-		if err := packageJSON(data, add, tool, sourced); err != nil {
+		invalid := func(pointer string) {
+			out.Issues = append(out.Issues, model.Issue{Code: "runtime_declaration_invalid", Name: pointer, Scope: file})
+		}
+		if err := packageJSON(data, add, tool, sourced, invalid); err != nil {
 			return nil, err
 		}
 	case "pyproject.toml":

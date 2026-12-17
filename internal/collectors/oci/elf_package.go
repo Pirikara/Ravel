@@ -26,7 +26,7 @@ var metadataToken = regexp.MustCompile(`^[a-zA-Z0-9_+~][a-zA-Z0-9_.+~:@-]{0,254}
 
 // UAPI.8 identifies the package that built the file. It does not prove that
 // the package manager installed it, or that its other files were copied.
-func (e imageELF) packageNote() *packageNote {
+func (e imageELF) packageNotes() []packageNote {
 	s := e.file.Section(".note.package")
 	if s == nil || s.Type != elf.SHT_NOTE || s.Addralign != 4 || s.Flags&elf.SHF_ALLOC == 0 || s.Flags&elf.SHF_WRITE != 0 || s.Size > 64<<10 {
 		return nil
@@ -36,7 +36,34 @@ func (e imageELF) packageNote() *packageNote {
 			return nil
 		}
 	}
-	return parsePackageNote(e.section(s))
+	return parsePackageNotes(e.section(s))
+}
+
+// Linkers can concatenate aligned notes. Keep each distinct build identity
+// once per file, and reject a broken frame instead of guessing its boundary.
+func parsePackageNotes(data []byte) []packageNote {
+	var notes []packageNote
+	seen := map[noteKey]bool{}
+	for len(data) != 0 {
+		if len(data) < 16 {
+			return nil
+		}
+		n := uint64(binary.LittleEndian.Uint32(data[4:]))
+		end := 16 + (n+3)&^uint64(3)
+		if end > uint64(len(data)) {
+			return nil
+		}
+		note := parsePackageNote(data[:end])
+		if note == nil {
+			return nil
+		}
+		if !seen[note.noteKey] {
+			notes = append(notes, *note)
+			seen[note.noteKey] = true
+		}
+		data = data[end:]
+	}
+	return notes
 }
 
 func parsePackageNote(data []byte) *packageNote {
@@ -92,13 +119,13 @@ func collectImageRPM(data []byte, source, project string, binaries map[string]el
 	digests := map[string]string{}
 	actual := map[string]string{}
 	for name, b := range binaries {
-		if b.note != nil && b.note.format == "rpm" {
-			digests["/"+name] = b.note.evidence.InputDigest
+		if len(b.notes) == 1 && b.notes[0].format == "rpm" {
+			digests["/"+name] = b.notes[0].evidence.InputDigest
 			actual["/"+name] = name
 			if alias, ok := strings.CutPrefix(name, "usr/"); ok {
 				top, _, _ := strings.Cut(alias, "/")
 				if aliases[top] {
-					digests["/"+alias] = b.note.evidence.InputDigest
+					digests["/"+alias] = b.notes[0].evidence.InputDigest
 					actual["/"+alias] = name
 				}
 			}
@@ -119,12 +146,14 @@ func collectImageRPM(data []byte, source, project string, binaries map[string]el
 	sort.Strings(paths)
 	for _, absolute := range paths {
 		name := actual[absolute]
-		if binaries[name].note == nil || absolute != "/"+name && owners["/"+name] != "" {
+		b := binaries[name]
+		if len(b.notes) != 1 || absolute != "/"+name && owners["/"+name] != "" {
 			continue
 		}
 		if i, ok := index[owners[absolute]]; ok {
-			doc.Components[i].Evidence = append(doc.Components[i].Evidence, binaries[name].note.evidence)
-			delete(binaries, name)
+			doc.Components[i].Evidence = append(doc.Components[i].Evidence, b.notes[0].evidence)
+			b.notes = nil
+			binaries[name] = b
 		}
 	}
 	return doc, nil

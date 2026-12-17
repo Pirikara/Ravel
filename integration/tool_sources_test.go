@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/report"
 	"github.com/Pirikara/Ravel/internal/sbomschema"
 )
 
@@ -44,7 +45,7 @@ url="https://runtime.example/node.tgz"
 	if len(a.Sources) != 6 || len(b.Sources) != 2 || !strings.HasPrefix(a.PURL, "pkg:npm/%40sample/cli@1.2.3?repository_url=") || a.PURL == b.PURL || a.Sources[5].SafeURL != "https://mirror.example/repo" || b.Sources[1].SafeURL != "https://other.example" {
 		t.Fatalf("source identity mismatch %+v %+v", a, b)
 	}
-	if a.Sources[0].Platform != "linux-x64" || a.Sources[1].Kind != "download_api" || a.Sources[2].Kind != "additional_download" || a.Sources[3].Platform != "macos-arm64" || a.Sources[4].SafeURL != "https://github.com/example/cli" || a.Sources[4].Status != "recorded_provenance" || a.Sources[5].Status != "artifact_inferred" {
+	if !a.Sources[0].Redacted || a.Sources[3].Redacted || a.Sources[0].Platform != "linux-x64" || a.Sources[1].Kind != "download_api" || a.Sources[2].Kind != "additional_download" || a.Sources[3].Platform != "macos-arm64" || a.Sources[4].SafeURL != "https://github.com/example/cli" || a.Sources[4].Status != "recorded_provenance" || a.Sources[5].Status != "artifact_inferred" {
 		t.Fatalf("%+v", a.Sources)
 	}
 	if len(doc.Runtimes[0].Sources) != 1 || doc.Runtimes[0].Sources[0].SafeURL != "https://runtime.example/node.tgz" {
@@ -168,6 +169,61 @@ func TestInstallerAndPackagingSourcesAreNotUpstream(t *testing.T) {
 		}
 		if v.PURL != "" || len(v.Sources) != 1 || v.Sources[0].Kind != kind || v.Sources[0].Status != "declared" {
 			t.Fatal(v)
+		}
+	}
+}
+
+func TestCorepackIntegrityAndPartialDevEngines(t *testing.T) {
+	root := t.TempDir()
+	scan := func(digit string) model.Document {
+		hash := "sha512." + strings.Repeat(digit, 128)
+		runtimeTestWrite(t, root, "package.json", `{"engines":{"node":">=20"},"packageManager":"pnpm@12.15.0+`+hash+`","devEngines":{"packageManager":"invalid","runtime":{"name":"node","version":">=22"}}}`)
+		doc, msg, code := runtimeTestScan(t, root)
+		if code != 0 || len(doc.Runtimes) != 2 || len(doc.Tools) != 1 || doc.Tools[0].Integrity != hash || doc.Tools[0].PURL != "pkg:npm/pnpm@12.15.0" {
+			t.Fatalf("%d %s %+v", code, msg, doc)
+		}
+		for _, issue := range doc.Coverage.Issues {
+			if issue.Code == "runtime_declaration_invalid" && issue.Name == "/devEngines/packageManager" {
+				return doc
+			}
+		}
+		t.Fatalf("missing field diagnostic: %+v", doc.Coverage.Issues)
+		return doc
+	}
+	diff := report.Compare(scan("a"), scan("b"))
+	if len(diff.AddedTools) != 1 || len(diff.RemovedTools) != 1 || len(diff.AddedRuntimes)+len(diff.RemovedRuntimes) != 0 {
+		t.Fatal(diff)
+	}
+}
+
+func TestMiseRegistryOverride(t *testing.T) {
+	root := t.TempDir()
+	runtimeTestWrite(t, root, "mise.toml", `[settings.pypi]
+registry_url="https://packages.example/{}/json"
+[tools]
+"pypi:example"={version="1.2.3",registry_url="https://mirror.example"}
+`)
+	runtimeTestWrite(t, root, "mise.lock", `[[tools.cli]]
+backend="npm:cli"
+version="1.2.3"
+options={registry_url="https://mirror.example"}
+[tools.cli.platforms.linux-x64]
+url="https://registry.npmjs.org/cli/-/cli-1.2.3.tgz"
+`)
+	doc, msg, code := runtimeTestScan(t, root)
+	if code != 0 || len(doc.Tools) != 2 {
+		t.Fatalf("%d %s %+v", code, msg, doc)
+	}
+	for _, tool := range doc.Tools {
+		if len(tool.Sources) == 0 {
+			t.Fatal(tool)
+		}
+		r := tool.Sources[len(tool.Sources)-1]
+		if r.Kind != "registry" || r.Status != "declared" || r.SafeURL != "https://mirror.example" {
+			t.Fatal(tool)
+		}
+		if tool.Name == "npm:cli" && (len(tool.Sources) != 2 || tool.Sources[0].Kind != "download_url" || !strings.Contains(tool.PURL, "mirror.example")) {
+			t.Fatal(tool)
 		}
 	}
 }

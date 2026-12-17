@@ -522,6 +522,13 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				osReleases[name] = osReleaseState{data: update.data, link: update.link, layer: layer.Digest}
 			}
 		}
+		// Replacing a file with a directory removes that exact binary.
+		// A directory metadata update leaves the children intact.
+		for _, name := range change.directoryEntries {
+			delete(elfBinaries, name)
+			delete(rustBinaries, name)
+			delete(denoBinaries, name)
+		}
 		for _, removed := range change.whiteouts {
 			if removed == "." {
 				clear(usrAliases)
@@ -1003,7 +1010,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		}
 		elfComponents := 0
 		for _, state := range elfBinaries {
-			elfComponents += len(state.document.Components)
+			elfComponents += len(state.document.Components) + len(state.notes)
 		}
 		if elfComponents > 50000 {
 			return model.Document{}, errors.New("OCI image has too many ELF component records")
@@ -1520,9 +1527,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	notes := noteIndex{}
 	for _, name := range elfNames {
 		state := elfBinaries[name]
-		if state.note != nil {
-			notes.append(&doc, *state.note)
-			continue
+		for _, note := range state.notes {
+			notes.append(&doc, note)
 		}
 		if state.status != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_" + state.status, Name: name})
@@ -2000,6 +2006,7 @@ type layerChange struct {
 	rubyPlatformConfigs      map[string]rubyPlatformConfigState
 	nodeRuntimeBinaries      map[string]nodeRuntimeBinaryState
 	nodeRuntimeHeader        *nodeRuntimeHeaderState
+	directoryEntries         []string
 	whiteouts                []string
 }
 
@@ -2107,6 +2114,8 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		}
 		if header.Typeflag != tar.TypeDir {
 			nonDirectoryPaths[name] = true
+		} else if relevantLanguagePaths[name] {
+			change.directoryEntries = append(change.directoryEntries, name)
 		}
 		base := path.Base(name)
 		if strings.HasPrefix(base, ".wh.") {
@@ -3056,10 +3065,14 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 							status = "scan_limited"
 						}
 						change.elfBinaries[name] = elfBinaryState{status: status}
-					} else if recognized {
-						change.elfBinaries[name] = elfBinaryState{document: binaryDoc}
-					} else if standalone, ok := inspectStandaloneELF(data, input, project, name, architecture, header.Mode&0111 != 0); ok {
-						change.elfBinaries[name] = standalone
+					} else {
+						standalone, ok := inspectStandaloneELF(data, input, project, name, architecture, header.Mode&0111 != 0, recognized)
+						if recognized {
+							standalone.document = binaryDoc
+						}
+						if recognized || ok {
+							change.elfBinaries[name] = standalone
+						}
 					}
 					rustDoc, rustRecognized, rustErr := inspectRustAuditableBinary(data, input, project, name)
 					if rustErr != nil && rustRecognized {

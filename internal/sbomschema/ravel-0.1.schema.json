@@ -161,6 +161,7 @@
         "properties": {
           "purl": { "type": "string" },
           "purlBasis": { "type": "string" },
+          "integrity": { "type": "string" },
           "sources": {
             "type": "array",
             "items": {
@@ -171,6 +172,7 @@
                 "safeUrl": { "type": "string", "minLength": 1 },
                 "status": { "type": "string" },
                 "platform": { "type": "string" },
+                "redacted": { "type": "boolean" },
                 "pointer": { "type": "string" },
                 "evidence": { "$ref": "#/$defs/evidence" }
               }
@@ -259,6 +261,7 @@
               "code"
             ],
             "properties": {
+              "toolLookup": { "type": "string" },
               "code": {
                 "type": "string"
               }

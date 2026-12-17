@@ -40,12 +40,13 @@ type rubyGemsMetadata struct {
 }
 
 type metadataResult struct {
-	URL        string
-	Digest     string
-	ObservedAt string
-	Source     string
-	Pointer    string
-	Issue      string
+	RedactedTarball bool
+	URL             string
+	Digest          string
+	ObservedAt      string
+	Source          string
+	Pointer         string
+	Issue           string
 }
 
 // RubyGems fetches version-specific metadata only for GEM occurrences whose
