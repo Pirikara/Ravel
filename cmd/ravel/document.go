@@ -10,6 +10,7 @@ import (
 
 type documentOptions struct {
 	result       *model.Document
+	gitDiff      bool
 	Author       string
 	Email        string
 	Organization string

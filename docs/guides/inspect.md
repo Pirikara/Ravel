@@ -13,6 +13,24 @@ ravel graph --input project.ravel.json --format dot --focus package-name --depth
 
 `graph` reads the same Ravel JSON and produces a self-contained HTML graph, Graphviz DOT, or text. Its arrows run from the depender to its dependency; conditional relationships are dashed and retain their conditions and edge kinds. The HTML lists package identities and recorded origins, marks unlinked components, and shows graph coverage. It works offline and does not resolve additional dependencies. Use `--focus` with a unique name, PURL, component ID, or `root`; `--direction dependents` follows incoming relationships, and `--depth N` limits hops (`0` shows only the focus). A full graph is limited to 1,000 nodes and 5,000 edges; HTML is limited to 300 nodes and 1,500 edges. Use a focused graph or DOT for larger scans.
 
+## Review a pull request
+
+```sh
+ravel diff https://github.com/OWNER/PROJECT/pull/123
+ravel diff --pr 123
+ravel diff main...HEAD --format json > changes.json
+```
+
+A GitHub.com pull request URL works outside a checkout. Inside a checkout, `--pr` reads the owner and repository from the GitHub `origin` remote. Both forms contact GitHub by default. Use `--network deny` to disallow PR requests. The REST API accepts an optional `RAVEL_GITHUB_TOKEN`. For private repositories, grant it read access to pull requests and contents, and configure your Git HTTPS credential helper separately for the fetch.
+
+Ravel pins the PR base and head commits and asks GitHub for their merge base. The local `BASE...HEAD` form uses the same comparison with locally available commits and requires enough history to find a unique merge base. Neither staged nor unstaged edits participate. Changes made only on the target branch after the split stay out of the report.
+
+Each side uses a fresh checkout and the static `--all --recursive` discovery rules. Git must be installed. Ravel runs no package managers, skips submodules and leaves Git LFS pointers unexpanded. The [Git checkout limits](repositories.md) apply per revision. If one side has no supported inputs, the report flags it so you can distinguish a first lockfile or a removed project from verified absence of dependencies. A failed checkout or parse stops the comparison.
+
+The text report lists changed packages with their input paths, dependency edges, sources, runtimes and tools. A unique package within the same collector, input, platform and context can be paired across versions. npm lockfile placements are distinguished where present. Ambiguous versions remain separate additions and removals. A move to another input can also appear as removal and addition.
+
+JSON includes `revisions.base`, `revisions.mergeBase`, `revisions.head` and the canonical `revisions.pullRequest` URL for GitHub. The compared snapshots are `mergeBase` and `head`. Matched version changes share the comparison ID from the earlier snapshot. The `endpoints` map labels occurrences referenced by edge and source changes, including unchanged packages. Check `beforeCoverage` and `afterCoverage` for unsupported or skipped inputs. A completed comparison exits successfully even when it finds changes.
+
 ## Compare two inventories
 
 ```sh

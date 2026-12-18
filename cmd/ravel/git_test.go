@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/export"
+	"github.com/Pirikara/Ravel/internal/gitenv"
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
@@ -19,7 +20,7 @@ func testGit(t *testing.T, directory string, args ...string) string {
 		t.Skip("git is not installed")
 	}
 	cmd := exec.Command("git", append([]string{"-C", directory}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(gitenv.ForDirectory(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, output)

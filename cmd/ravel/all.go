@@ -353,7 +353,9 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			inputs = append(inputs, doc)
 		}
 	}
-	if len(inputs) == 0 && !runtimeDeclarations.HasDeclarations() {
+	gitDiff := len(options) > 0 && options[0].gitDiff
+	empty := len(inputs) == 0 && !runtimeDeclarations.HasDeclarations()
+	if empty && !gitDiff {
 		fmt.Fprintln(os.Stderr, "ravel: no statically scannable inputs found; Go, Cargo, Gradle, and SwiftPM manifests without lock data require --resolve --allow-exec in a separate scan")
 		return 2
 	}
@@ -364,8 +366,16 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		doc.Coverage.GraphState = "unknown"
 		doc.Coverage.OriginState = "unknown"
 	}
-	if len(inputs) > 1 {
-		doc, err = merge.Documents(project, inputs)
+	if empty {
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "no_static_inputs"})
+	}
+	if len(inputs) > 1 || gitDiff && len(inputs) > 0 {
+		if gitDiff {
+			for i := range inputs {
+				rewriteGitPaths(&inputs[i], path, ".")
+			}
+		}
+		doc, err = merge.Snapshot(project, inputs)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "ravel:", err)
 			return 1
