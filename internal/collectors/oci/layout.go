@@ -283,8 +283,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	}
 	databases := map[string]databaseState{}
 	osReleases := map[string]osReleaseState{}
-	dpkgNodeLists := map[string]dpkgNodeFileListState{}
+	dpkgLists := map[string]dpkgFileListState{}
 	dpkgNodeListLimited := false
+	dpkgELFLimited := false
 	pythonMetadata := map[string]databaseState{}
 	setuptoolsVendor := map[string]databaseState{}
 	pythonEggRequirements := map[string]pythonEggRequirementsState{}
@@ -389,7 +390,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				}
 			}
 		}
-		for name := range dpkgNodeLists {
+		for name := range dpkgLists {
 			for current := name; ; current = path.Dir(current) {
 				relevantPaths[current] = true
 				if current == "." {
@@ -525,6 +526,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		// Replacing a file with a directory removes that exact binary.
 		// A directory metadata update leaves the children intact.
 		for _, name := range change.directoryEntries {
+			delete(dpkgLists, name)
 			delete(elfBinaries, name)
 			delete(rustBinaries, name)
 			delete(denoBinaries, name)
@@ -557,9 +559,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 					delete(nodePackageLinks, name)
 				}
 			}
-			for name := range dpkgNodeLists {
+			for name := range dpkgLists {
 				if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
-					delete(dpkgNodeLists, name)
+					delete(dpkgLists, name)
 				}
 			}
 			for name := range nodeRuntimeBinaries {
@@ -735,11 +737,12 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		for name, data := range change.python {
 			pythonMetadata[name] = databaseState{data: data, layer: layer.Digest}
 		}
-		for name, state := range change.dpkgNodeLists {
+		for name, state := range change.dpkgLists {
 			state.layer = layer.Digest
-			dpkgNodeLists[name] = state
+			dpkgLists[name] = state
 		}
 		dpkgNodeListLimited = dpkgNodeListLimited || change.dpkgNodeListLimited
+		dpkgELFLimited = dpkgELFLimited || change.dpkgELFLimited
 		for name, data := range change.setuptoolsVendor {
 			setuptoolsVendor[name] = databaseState{data: data, layer: layer.Digest}
 		}
@@ -943,12 +946,27 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		if len(nodeMetadata) > maxNodeMetadataFiles {
 			return model.Document{}, errors.New("OCI image has too many installed Node package manifests")
 		}
-		if len(dpkgNodeLists) > maxDPKGInfoListFiles {
-			return model.Document{}, errors.New("OCI image has too many dpkg Node ownership lists")
-		}
-		dpkgNodePaths := 0
-		for _, state := range dpkgNodeLists {
+		dpkgNodePaths, dpkgNodeFiles, dpkgBytes := 0, 0, 0
+		for _, state := range dpkgLists {
+			if len(state.paths) > 0 {
+				dpkgNodeFiles++
+			}
 			dpkgNodePaths += len(state.paths)
+			dpkgBytes += len(state.data)
+		}
+		if dpkgELFLimited || dpkgBytes > maxDPKGInfoListLayerBytes || len(dpkgLists) > 2*maxDPKGInfoListFiles {
+			dpkgELFLimited = true
+			for name, state := range dpkgLists {
+				if len(state.paths) == 0 {
+					delete(dpkgLists, name)
+					continue
+				}
+				state.data = nil
+				dpkgLists[name] = state
+			}
+		}
+		if dpkgNodeFiles > maxDPKGInfoListFiles {
+			return model.Document{}, errors.New("OCI image has too many dpkg Node ownership lists")
 		}
 		if dpkgNodePaths > maxDPKGNodeOwnedPaths {
 			return model.Document{}, errors.New("OCI image has too many dpkg-owned Node manifests")
@@ -1119,6 +1137,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		return model.Document{}, errors.New("OCI image has multiple APK databases; active database is ambiguous")
 	}
 
+	owners := elfOwnerRequests(elfBinaries, usrAliases)
 	rpmDatabases := 0
 	for _, name := range rpm.DatabasePaths {
 		if _, found := databases[name]; found {
@@ -1138,9 +1157,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		if name == statusPath {
 			database, err = dpkg.CollectImageStatus(state.data, evidencePath, project)
 		} else if slices.Contains(apk.DatabasePaths, name) {
-			database, err = apk.CollectBytes(state.data, evidencePath, project)
+			database, err = apk.CollectBytesWithOwners(state.data, evidencePath, project, owners)
 		} else {
-			database, err = collectImageRPM(state.data, evidencePath, project, elfBinaries, usrAliases)
+			database, err = rpm.CollectBytesWithOwners(state.data, evidencePath, project, owners)
 		}
 		if err != nil {
 			return model.Document{}, fmt.Errorf("invalid %s database in OCI image: %w", name, err)
@@ -1159,6 +1178,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		doc.Development = append(doc.Development, database.Development...)
 		doc.Coverage.Issues = append(doc.Coverage.Issues, database.Coverage.Issues...)
 	}
+	recordDPKGOwners(&doc, owners, dpkgLists, dpkgELFLimited, hasMainStatus)
+	resolveELFOwners(&doc, elfBinaries, owners)
 	condaNames := make([]string, 0, len(condaMetadata))
 	for name := range condaMetadata {
 		condaNames = append(condaNames, name)
@@ -1393,7 +1414,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		}
 	}
 	npm.LinkInstalledDependencies(&doc, installedNodeRecords, nodeAliases)
-	linkSystemNodeOwners(&doc, installedNodeRecords, dpkgNodeLists, dpkgNodeListLimited)
+	linkSystemNodeOwners(&doc, installedNodeRecords, dpkgLists, dpkgNodeListLimited)
 	rubyNames := make([]string, 0, len(rubySpecs))
 	for name := range rubySpecs {
 		rubyNames = append(rubyNames, name)
@@ -1965,8 +1986,9 @@ type layerChange struct {
 	omittedGradle            omittedGradleLocks
 	files                    map[string]databaseChange
 	osReleases               map[string]osReleaseChange
-	dpkgNodeLists            map[string]dpkgNodeFileListState
+	dpkgLists                map[string]dpkgFileListState
 	dpkgNodeListLimited      bool
+	dpkgELFLimited           bool
 	python                   map[string][]byte
 	setuptoolsVendor         map[string][]byte
 	pythonEggRequirements    map[string]pythonEggRequirementsState
@@ -2041,7 +2063,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	limited := &io.LimitedReader{R: uncompressed, N: maxExpandedLayer + 1}
 	stream := io.TeeReader(limited, diffHash)
 	reader := tar.NewReader(stream)
-	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgNodeLists: map[string]dpkgNodeFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, elfBinaries: map[string]elfBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
+	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgLists: map[string]dpkgFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, elfBinaries: map[string]elfBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
 	change.denoBinaries = map[string]denoBinaryState{}
 	change.projectFiles = map[string]imageProjectFile{}
 	change.systemFiles = map[string]imageSystemFile{}
@@ -2053,8 +2075,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	nonDirectoryPaths := map[string]bool{}
 	entries := 0
 	pythonBytes := 0
-	dpkgListFiles := 0
-	dpkgListBytes := 0
+	var dpkgListFiles, dpkgListBytes [2]int
 	pythonEggBytes := 0
 	pythonEggLines := 0
 	pipVendorBytes := 0
@@ -2238,7 +2259,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			change.projectFiles[name] = state
 			continue
 		}
-		if header.Typeflag != tar.TypeDir && isDPKGInfoListPath(name) {
+		if header.Typeflag != tar.TypeDir && (isDPKGInfoListPath(name) || isDPKGChecksumPath(name)) {
 			if seenDPKGLists[name] {
 				return layerChange{}, "", fmt.Errorf("duplicate OCI dpkg file list entry: %s", name)
 			}
@@ -2246,19 +2267,24 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			if relevantLanguagePaths[name] {
 				change.whiteouts = append(change.whiteouts, name)
 			}
-			dpkgListFiles++
-			if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA || header.Size < 0 || header.Size > maxDPKGInfoListBytes || dpkgListFiles > maxDPKGInfoListFiles || int64(dpkgListBytes)+header.Size > maxDPKGInfoListLayerBytes {
-				change.dpkgNodeListLimited = true
+			kind := 0
+			if isDPKGChecksumPath(name) {
+				kind = 1
+			}
+			dpkgListFiles[kind]++
+			if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA || header.Size < 0 || header.Size > maxDPKGInfoListBytes || dpkgListFiles[kind] > maxDPKGInfoListFiles || int64(dpkgListBytes[kind])+header.Size > maxDPKGInfoListLayerBytes {
+				if kind == 0 {
+					change.dpkgNodeListLimited = true
+				}
+				change.dpkgELFLimited = true
 				continue
 			}
-			state, err := inspectDPKGNodeFileList(reader, header.Size)
+			state, err := readDPKGFileList(reader, header.Size, kind == 1)
 			if err != nil {
 				return layerChange{}, "", fmt.Errorf("invalid OCI dpkg file list entry: %w", err)
 			}
-			dpkgListBytes += int(header.Size)
-			if len(state.paths) > 0 {
-				change.dpkgNodeLists[name] = state
-			}
+			dpkgListBytes[kind] += len(state.data)
+			change.dpkgLists[name] = state
 			continue
 		}
 		if header.Typeflag != tar.TypeDir && python.IsInstalledEggRequirementsPath(name) {
@@ -3067,6 +3093,9 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						change.elfBinaries[name] = elfBinaryState{status: status}
 					} else {
 						standalone, ok := inspectStandaloneELF(data, input, project, name, architecture, header.Mode&0111 != 0, recognized)
+						if ok {
+							standalone.recordLegacyDigests(data)
+						}
 						if recognized {
 							standalone.document = binaryDoc
 						}

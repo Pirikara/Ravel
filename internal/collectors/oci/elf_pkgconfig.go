@@ -209,6 +209,7 @@ func resolveSharedObjects(binaries map[string]elfBinaryState, files map[string]i
 		doc := elfDocument(project, name, lib.stem, "library", rec.version, lib.evidence)
 		pc := elfEvidence(rec.file.data, source+rec.name, "Version", "pkg-config")
 		doc.Components[0].Evidence = append(doc.Components[0].Evidence, pc)
-		binaries[name] = elfBinaryState{document: doc}
+		b.document = doc
+		binaries[name] = b
 	}
 }

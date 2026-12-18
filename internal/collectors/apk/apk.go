@@ -50,6 +50,8 @@ func DatabaseRoot(file string) (string, bool) {
 }
 
 type installedPackage struct {
+	filesIncomplete             bool
+	files                       map[string]*apkFile
 	name, version, arch, origin string
 	license                     string
 	licenseLine                 int
@@ -86,6 +88,11 @@ func Collect(file, project string) (model.Document, error) {
 // CollectBytes parses a verified database from a container layer. source
 // identifies the bytes used as evidence, rather than a temporary host file.
 func CollectBytes(data []byte, source, project string) (model.Document, error) {
+	return CollectBytesWithOwners(data, source, project, nil)
+}
+
+// CollectBytesWithOwners also reports installed file records for selected paths.
+func CollectBytesWithOwners(data []byte, source, project string, owners common.FileOwners) (model.Document, error) {
 	if len(data) > maxInstalledBytes {
 		return model.Document{}, errors.New("APK installed database exceeded size limit")
 	}
@@ -93,14 +100,14 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 	var err error
 	collector := "apk-installed"
 	if len(data) >= 4 && bytes.Equal(data[:3], []byte("ADB")) {
-		packages, err = parseInstalledADB(data)
+		packages, err = parseInstalledADB(data, owners)
 		collector = "apk-installed-adb"
 	} else if strings.HasSuffix(source, "installed.adb") {
 		return model.Document{}, errors.New("invalid APK v3 installed database header")
 	} else if bytes.IndexByte(data, 0) >= 0 {
 		return model.Document{}, errors.New("unsupported binary APK installed database")
 	} else {
-		packages, err = parseInstalled(data)
+		packages, err = parseInstalled(data, owners)
 	}
 	if err != nil {
 		return model.Document{}, err
@@ -123,6 +130,12 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 		}
 		seen[key] = true
 		p.ref = "apk:" + common.ID(key+"\x00"+p.version)
+		if p.filesIncomplete {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "apk_file_inventory_unavailable", Name: p.name})
+		}
+		for name, file := range p.files {
+			owners.Record(name, p.ref, file.digest, evidence(file.line))
+		}
 		var src *model.SourcePackage
 		if packageName.MatchString(p.origin) {
 			src = &model.SourcePackage{Name: p.origin, Version: p.version}
@@ -208,11 +221,12 @@ func CollectBytes(data []byte, source, project string) (model.Document, error) {
 	return doc, nil
 }
 
-func parseInstalled(data []byte) ([]installedPackage, error) {
+func parseInstalled(data []byte, owners common.FileOwners) ([]installedPackage, error) {
 	var packages []installedPackage
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 4<<20)
 	current := installedPackage{}
+	var files apkFileReader
 	seen := map[byte]bool{}
 	active := false
 	line := 0
@@ -225,6 +239,7 @@ func parseInstalled(data []byte) ([]installedPackage, error) {
 		}
 		packages = append(packages, current)
 		current = installedPackage{}
+		files = apkFileReader{}
 		seen = map[byte]bool{}
 		active = false
 		return nil
@@ -273,7 +288,12 @@ func parseInstalled(data []byte) ([]installedPackage, error) {
 		case 'p':
 			current.provides += " " + value
 		case 'f':
-			current.broken = value != ""
+			current.broken = strings.Trim(value, "S") != ""
+			files.truncated = strings.Contains(value, "S")
+		case 'F', 'R', 'Z':
+			if len(owners) > 0 {
+				files.read(&current, owners, field, value, line)
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {

@@ -75,21 +75,11 @@ func Collect(file, project string) (model.Document, error) {
 
 // CollectBytes reads a database already verified from a container layer.
 func CollectBytes(data []byte, source, project string) (model.Document, error) {
-	return collectBytes(data, source, project, nil, nil)
+	return CollectBytesWithOwners(data, source, project, nil)
 }
 
-// CollectBytesWithOwners also resolves selected absolute paths to installed
-// package IDs. A unique owner and a matching file SHA-256 are both required.
-func CollectBytesWithOwners(data []byte, source, project string, digests map[string]string) (model.Document, map[string]string, error) {
-	owners := map[string]string{}
-	doc, err := collectBytes(data, source, project, digests, owners)
-	if err != nil {
-		return model.Document{}, nil, err
-	}
-	return doc, owners, nil
-}
-
-func collectBytes(data []byte, source, project string, digests, owners map[string]string) (model.Document, error) {
+// CollectBytesWithOwners also reports installed file records for selected paths.
+func CollectBytesWithOwners(data []byte, source, project string, owners common.FileOwners) (model.Document, error) {
 	if len(data) == 0 || len(data) > MaxDatabaseBytes {
 		return model.Document{}, errors.New("RPM database is empty or exceeds size limit")
 	}
@@ -192,16 +182,19 @@ func collectBytes(data []byte, source, project string, digests, owners map[strin
 			}
 		}
 	}
-	for name := range digests {
+	for name := range owners {
 		if validRPMFileRequirement(name) {
 			wantedFiles[name] = true
 		}
 	}
 	fileOwners, fileIssues := indexFileOwners(packages, wantedFiles)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, fileIssues...)
+	if len(fileIssues) > 0 {
+		clear(owners)
+	}
 	for name, candidates := range fileOwners {
-		if digest := digests[name]; len(candidates) == 1 && digest != "" && candidates[0].fileSHA256 == digest {
-			owners[name] = candidates[0].ref
+		for _, candidate := range candidates {
+			owners.Record(name, candidate.ref, candidate.fileSHA256, evidence)
 		}
 		providers[name] = append(providers[name], candidates...)
 	}

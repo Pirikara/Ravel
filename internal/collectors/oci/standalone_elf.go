@@ -15,10 +15,11 @@ import (
 // Standalone files share the OCI ELF byte budget and final-layer path index
 // with the Go collector. No filename on its own establishes an identity.
 type elfBinaryState struct {
-	document model.Document
-	status   string
-	library  *sharedObject
-	notes    []packageNote
+	document  model.Document
+	status    string
+	library   *sharedObject
+	notes     []packageNote
+	md5, sha1 string
 }
 
 func inspectStandaloneELF(data []byte, source, project, name, arch string, executable, goRecognized bool) (state elfBinaryState, found bool) {

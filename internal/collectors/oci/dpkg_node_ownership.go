@@ -1,11 +1,9 @@
 package oci
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"path"
 	"sort"
@@ -22,7 +20,8 @@ const (
 	maxDPKGNodeOwnedPaths     = 100000
 )
 
-type dpkgNodeFileListState struct {
+type dpkgFileListState struct {
+	data   []byte
 	paths  map[string]int
 	digest string
 	layer  string
@@ -39,21 +38,26 @@ func isDPKGInfoListPath(name string) bool {
 	return true
 }
 
-// inspectDPKGNodeFileList retains only exact global Node package manifests;
-// the complete dpkg list is hashed while it is streamed from the image layer.
-func inspectDPKGNodeFileList(input io.Reader, size int64) (dpkgNodeFileListState, error) {
-	if size < 0 || size > maxDPKGInfoListBytes {
-		return dpkgNodeFileListState{}, errors.New("invalid dpkg file list size")
+func isDPKGChecksumPath(name string) bool {
+	dir := path.Dir(name)
+	return (dir == "var/lib/dpkg/info" || dir == "var/lib/dpkg/status.d") && path.Clean(name) == name && strings.HasSuffix(name, ".md5sums") && path.Base(name) != ".md5sums"
+}
+
+// File lists can precede the ELF in this layer or an earlier layer.
+func readDPKGFileList(input io.Reader, size int64, checksums bool) (dpkgFileListState, error) {
+	data := make([]byte, size)
+	if _, err := io.ReadFull(input, data); err != nil {
+		return dpkgFileListState{}, err
 	}
-	hash := sha256.New()
-	limited := &io.LimitedReader{R: input, N: size}
-	scanner := bufio.NewScanner(io.TeeReader(limited, hash))
-	scanner.Buffer(make([]byte, 4096), maxDPKGInfoListBytes)
-	state := dpkgNodeFileListState{}
+	sum := sha256.Sum256(data)
+	state := dpkgFileListState{data: data, digest: hex.EncodeToString(sum[:])}
+	if checksums {
+		return state, nil
+	}
 	lineNumber := 0
-	for scanner.Scan() {
+	for line := range bytes.Lines(data) {
 		lineNumber++
-		line := scanner.Bytes()
+		line = bytes.TrimRight(line, "\r\n")
 		if !bytes.HasPrefix(line, []byte("/usr/share/nodejs/")) {
 			continue
 		}
@@ -65,23 +69,39 @@ func inspectDPKGNodeFileList(input io.Reader, size int64) (dpkgNodeFileListState
 			state.paths[name] = lineNumber
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return dpkgNodeFileListState{}, err
-	}
-	if limited.N != 0 {
-		return dpkgNodeFileListState{}, errors.New("truncated dpkg file list")
-	}
-	state.digest = hex.EncodeToString(hash.Sum(nil))
 	return state, nil
 }
 
-func linkSystemNodeOwners(doc *model.Document, records []npm.InstalledRecord, lists map[string]dpkgNodeFileListState, limited bool) {
-	byPackage := map[string][]model.Component{}
+type dpkgIndex map[string][]model.Component
+
+func installedDPKG(doc *model.Document) dpkgIndex {
+	byPackage := dpkgIndex{}
 	for _, component := range doc.Components {
 		if strings.HasPrefix(component.ID, "dpkg:") {
 			byPackage[component.Name] = append(byPackage[component.Name], component)
 		}
 	}
+	return byPackage
+}
+
+func (byPackage dpkgIndex) matches(name string) []model.Component {
+	packageName := strings.TrimSuffix(path.Base(name), path.Ext(name))
+	arch := ""
+	if index := strings.LastIndexByte(packageName, ':'); index >= 0 {
+		arch = packageName[index+1:]
+		packageName = packageName[:index]
+	}
+	matches := []model.Component{}
+	for _, component := range byPackage[packageName] {
+		if arch == "" || component.Platform == arch {
+			matches = append(matches, component)
+		}
+	}
+	return matches
+}
+
+func linkSystemNodeOwners(doc *model.Document, records []npm.InstalledRecord, lists map[string]dpkgFileListState, limited bool) {
+	byPackage := installedDPKG(doc)
 	type owner struct {
 		id       string
 		evidence model.Evidence
@@ -94,18 +114,10 @@ func linkSystemNodeOwners(doc *model.Document, records []npm.InstalledRecord, li
 	sort.Strings(names)
 	for _, name := range names {
 		state := lists[name]
-		packageName := strings.TrimSuffix(path.Base(name), ".list")
-		arch := ""
-		if index := strings.LastIndexByte(packageName, ':'); index >= 0 {
-			arch = packageName[index+1:]
-			packageName = packageName[:index]
+		if len(state.paths) == 0 {
+			continue
 		}
-		matches := []model.Component{}
-		for _, component := range byPackage[packageName] {
-			if arch == "" || component.Platform == arch {
-				matches = append(matches, component)
-			}
-		}
+		matches := byPackage.matches(name)
 		if len(matches) != 1 {
 			continue
 		}
