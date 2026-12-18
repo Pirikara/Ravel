@@ -85,38 +85,8 @@ func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
 		return 1
 	}
 	defer os.RemoveAll(root)
-	checkout := filepath.Join(root, "checkout")
-	if err := os.Mkdir(checkout, 0o700); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if _, err := remoteGitCommand(root, checkout, repository.Scheme, false, "init", "--quiet"); err == nil {
-		_, err = remoteGitCommand(root, checkout, repository.Scheme, false, "remote", "add", "origin", rawURL)
-	}
+	checkout, commit, err := checkoutGitRevision(root, repository.Scheme, rawURL, options.Ref)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "ravel: could not initialize temporary Git checkout")
-		return 1
-	}
-	qualified, err := remoteGitRef(root, checkout, repository.Scheme, options.Ref)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 1
-	}
-	if _, err := remoteGitCommand(root, checkout, repository.Scheme, false, "fetch", "--depth", "1", "--no-tags", "origin", qualified); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel: Git fetch failed or exceeded its time or size limit")
-		return 1
-	}
-	commit, err := remoteGitCommand(root, checkout, repository.Scheme, false, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
-	commit = strings.TrimSpace(commit)
-	if err != nil || !gitCommitID.MatchString(commit) {
-		fmt.Fprintln(os.Stderr, "ravel: fetched Git ref does not resolve to a commit")
-		return 1
-	}
-	if _, err := remoteGitCommand(root, checkout, repository.Scheme, true, "-c", "core.hooksPath="+os.DevNull, "checkout", "--detach", "--force", commit); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel: Git checkout failed or exceeded its time or size limit")
-		return 1
-	}
-	if err := checkRemoteGitTree(root, checkout); err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
@@ -178,6 +148,11 @@ func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "git_submodule_depth_limit", Scope: scope})
 		doc.Coverage.GraphState = "partial"
 	}
+	addGitCoverage(&doc, checkout, options.Submodules, lfsPointers, lfsLimited)
+	return writeScanResult(doc, options.Format, options.Output, options.Report, options.Strict, options.Document)
+}
+
+func addGitCoverage(doc *model.Document, checkout string, submodules bool, lfsPointers []string, lfsLimited bool) {
 	for _, pointer := range lfsPointers {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "git_lfs_pointer_not_materialized", Scope: pointer})
 	}
@@ -187,13 +162,50 @@ func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
 	if len(lfsPointers) != 0 {
 		doc.Coverage.GraphState = "partial"
 	}
-	if !options.Submodules {
+	if !submodules {
 		if _, err := os.Stat(filepath.Join(checkout, ".gitmodules")); err == nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "git_submodules_not_scanned"})
 			doc.Coverage.GraphState = "partial"
 		}
 	}
-	return writeScanResult(doc, options.Format, options.Output, options.Report, options.Strict, options.Document)
+}
+
+// checkoutGitRevision materializes one revision in a fresh, bounded checkout.
+// Scans and comparisons use the same Git transport and tree checks.
+func checkoutGitRevision(root, scheme, rawURL, ref string) (string, string, error) {
+	checkout := filepath.Join(root, "checkout")
+	if err := os.Mkdir(checkout, 0o700); err != nil {
+		return "", "", err
+	}
+	initArgs := []string{"init", "--quiet"}
+	if gitCommitID.MatchString(ref) && len(ref) == 64 {
+		initArgs = append(initArgs, "--object-format=sha256")
+	}
+	if _, err := remoteGitCommand(root, checkout, scheme, true, initArgs...); err != nil {
+		return "", "", errors.New("could not initialize temporary Git checkout")
+	}
+	if _, err := remoteGitCommand(root, checkout, scheme, true, "remote", "add", "origin", rawURL); err != nil {
+		return "", "", errors.New("could not configure temporary Git checkout")
+	}
+	qualified, err := remoteGitRef(root, checkout, scheme, ref)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := remoteGitCommand(root, checkout, scheme, false, "fetch", "--depth", "1", "--no-tags", "--no-recurse-submodules", "origin", qualified); err != nil {
+		return "", "", errors.New("Git fetch failed or exceeded its time or size limit")
+	}
+	commit, err := remoteGitCommand(root, checkout, scheme, true, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	commit = strings.TrimSpace(commit)
+	if err != nil || !gitCommitID.MatchString(commit) || gitCommitID.MatchString(ref) && commit != ref {
+		return "", "", errors.New("fetched Git ref does not resolve to the requested commit")
+	}
+	if _, err := remoteGitCommand(root, checkout, scheme, true, "-c", "core.hooksPath="+os.DevNull, "checkout", "--detach", "--force", commit); err != nil {
+		return "", "", errors.New("Git checkout failed or exceeded its time or size limit")
+	}
+	if err := checkRemoteGitTree(root, checkout); err != nil {
+		return "", "", err
+	}
+	return checkout, commit, nil
 }
 
 func validateGitURL(raw string) (*url.URL, error) {
@@ -275,7 +287,17 @@ func remoteGitCommandWithLimit(root, checkout, scheme string, safeCheckout bool,
 	defer cancel()
 	gitArgs := append([]string{"-c", "protocol.allow=never", "-c", "protocol." + scheme + ".allow=always", "-C", checkout}, args...)
 	cmd := exec.CommandContext(ctx, "git", gitArgs...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1")
+	// A caller running in a Git hook can inherit paths to another index or
+	// working tree. Temporary checkouts must use their own repository.
+	for _, v := range os.Environ() {
+		key, _, _ := strings.Cut(v, "=")
+		switch strings.ToUpper(key) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "RAVEL_GITHUB_TOKEN":
+			continue
+		}
+		cmd.Env = append(cmd.Env, v)
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "GIT_NO_LAZY_FETCH=1")
 	if scheme == "ssh" {
 		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15", "GIT_SSH_VARIANT=ssh")
 	}
@@ -379,15 +401,31 @@ func rewriteGitPaths(doc *model.Document, checkout, stable string) {
 		return strings.ReplaceAll(value, checkout, stable)
 	}
 	evidence := func(item *model.Evidence) { item.InputPath = change(item.InputPath) }
+	identity := func(licenses []model.LicenseDeclaration, entities ...*model.EntityAssertion) {
+		for _, license := range licenses {
+			for j := range license.Evidence {
+				evidence(&license.Evidence[j])
+			}
+		}
+		for _, entity := range entities {
+			if entity != nil {
+				for j := range entity.Evidence {
+					evidence(&entity.Evidence[j])
+				}
+			}
+		}
+	}
 	doc.Source = change(doc.Source)
 	for i := range doc.Sources {
 		doc.Sources[i] = change(doc.Sources[i])
 	}
 	if doc.Root != nil {
 		evidence(&doc.Root.Evidence)
+		identity(doc.Root.Licenses, doc.Root.Supplier, doc.Root.Manufacturer)
 	}
 	for i := range doc.Components {
 		c := &doc.Components[i]
+		identity(c.Licenses, c.Supplier, c.Manufacturer)
 		c.Context = change(c.Context)
 		for j := range c.Evidence {
 			evidence(&c.Evidence[j])
@@ -413,6 +451,11 @@ func rewriteGitPaths(doc *model.Document, checkout, stable string) {
 		for i := range group {
 			group[i].Scope = change(group[i].Scope)
 			evidence(&group[i].Evidence)
+			for _, source := range group[i].Sources {
+				if source.Evidence != nil {
+					evidence(source.Evidence)
+				}
+			}
 		}
 	}
 	for i := range doc.Coverage.Issues {

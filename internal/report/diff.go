@@ -12,9 +12,19 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
+// Revisions pins the comparison endpoints selected by a three-dot Git diff.
+type Revisions struct {
+	PullRequest string `json:"pullRequest,omitempty"`
+	Base        string `json:"base"`
+	MergeBase   string `json:"mergeBase"`
+	Head        string `json:"head"`
+}
+
 // Diff compares two Ravel documents by occurrence ID. Evidence file paths and
 // digests are intentionally excluded from change detection.
 type Diff struct {
+	Endpoints          map[string]string          `json:"endpoints,omitempty"`
+	Revisions          *Revisions                 `json:"revisions,omitempty"`
 	AddedComponents    []model.Component          `json:"addedComponents"`
 	RemovedComponents  []model.Component          `json:"removedComponents"`
 	ChangedComponents  []ComponentChange          `json:"changedComponents"`
@@ -256,6 +266,30 @@ func originKey(origin model.Origin) string {
 
 func DiffText(diff Diff) string {
 	var lines []string
+	scope := func(c model.Component) string { return c.ID }
+	if diff.Revisions != nil {
+		lines = revisionHeader(diff)
+		scope = inputLabel
+	}
+	edgeKind := func(e model.Edge) string {
+		if diff.Revisions != nil && e.Condition != "" {
+			return e.Kind + ", " + e.Condition
+		}
+		return e.Kind
+	}
+	originLabel := func(o model.Origin) string {
+		value := o.SafeURL + o.LocalPath + o.Target
+		if diff.Revisions != nil && o.Revision != "" {
+			value += "@" + o.Revision
+		}
+		return value
+	}
+	label := func(id string) string {
+		if name := diff.Endpoints[id]; name != "" {
+			return name
+		}
+		return id
+	}
 	if change := diff.RootChange; change != nil {
 		switch {
 		case change.Before == nil:
@@ -281,33 +315,33 @@ func DiffText(diff Diff) string {
 		lines = append(lines, "+ tool "+runtimeLabel(tool))
 	}
 	for _, component := range diff.RemovedComponents {
-		lines = append(lines, "- package "+component.Name+"@"+component.Version+" ["+component.ID+"]")
+		lines = append(lines, "- package "+component.Name+"@"+component.Version+" ["+scope(component)+"]")
 	}
 	for _, component := range diff.AddedComponents {
-		lines = append(lines, "+ package "+component.Name+"@"+component.Version+" ["+component.ID+"]")
+		lines = append(lines, "+ package "+component.Name+"@"+component.Version+" ["+scope(component)+"]")
 	}
 	for _, change := range diff.ChangedComponents {
-		lines = append(lines, "~ package "+change.Before.Name+"@"+change.Before.Version+" -> "+change.After.Name+"@"+change.After.Version+" ["+change.Before.ID+"]")
+		lines = append(lines, "~ package "+change.Before.Name+"@"+change.Before.Version+" -> "+change.After.Name+"@"+change.After.Version+" ["+scope(change.Before)+"]")
 		lines = append(lines, entityChange("supplier", change.Before.Supplier, change.After.Supplier)...)
 		lines = append(lines, entityChange("manufacturer", change.Before.Manufacturer, change.After.Manufacturer)...)
 	}
 	for _, edge := range diff.RemovedEdges {
-		lines = append(lines, "- edge "+edge.From+" -> "+edge.To+" ("+edge.Kind+")")
+		lines = append(lines, "- edge "+label(edge.From)+" -> "+label(edge.To)+" ("+edgeKind(edge)+")")
 	}
 	for _, edge := range diff.AddedEdges {
-		lines = append(lines, "+ edge "+edge.From+" -> "+edge.To+" ("+edge.Kind+")")
+		lines = append(lines, "+ edge "+label(edge.From)+" -> "+label(edge.To)+" ("+edgeKind(edge)+")")
 	}
 	for _, origin := range diff.RemovedOrigins {
-		lines = append(lines, "- origin "+origin.Occurrence+" "+origin.Kind+" "+origin.SafeURL+origin.LocalPath+origin.Target)
+		lines = append(lines, "- origin "+label(origin.Occurrence)+" "+origin.Kind+" "+originLabel(origin))
 	}
 	for _, origin := range diff.AddedOrigins {
-		lines = append(lines, "+ origin "+origin.Occurrence+" "+origin.Kind+" "+origin.SafeURL+origin.LocalPath+origin.Target)
+		lines = append(lines, "+ origin "+label(origin.Occurrence)+" "+origin.Kind+" "+originLabel(origin))
 	}
 	for _, source := range diff.RemovedDevelopment {
-		lines = append(lines, "- development "+source.Occurrence+" "+source.SafeURL)
+		lines = append(lines, "- development "+label(source.Occurrence)+" "+source.SafeURL)
 	}
 	for _, source := range diff.AddedDevelopment {
-		lines = append(lines, "+ development "+source.Occurrence+" "+source.SafeURL)
+		lines = append(lines, "+ development "+label(source.Occurrence)+" "+source.SafeURL)
 	}
 	lines = append(lines, fmt.Sprintf("coverage: graph %s -> %s; origin %s -> %s", diff.BeforeCoverage.GraphState, diff.AfterCoverage.GraphState, diff.BeforeCoverage.OriginState, diff.AfterCoverage.OriginState))
 	return strings.Join(lines, "\n") + "\n"

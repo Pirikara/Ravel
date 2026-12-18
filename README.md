@@ -38,6 +38,16 @@ This writes a CycloneDX SBOM and a coverage report. Local SBOM generation is off
 - **Keep the context.** Inspect package occurrences, dependency scopes, platform conditions, and [license declarations](docs/reference/licenses.md), with their input evidence.
 - **See the gaps.** Coverage reports surface unresolved information and details lost in export. Use `--strict` when those issues should fail a CI job.
 
+## Review a pull request
+
+```sh
+ravel diff https://github.com/OWNER/PROJECT/pull/123
+ravel diff --pr 123                  # GitHub origin of the current repository
+ravel diff main...HEAD --format json # Local commits, offline
+```
+
+Ravel compares the merge base with the proposed head. It scans both snapshots in temporary directories, leaving your working tree untouched. [See what the diff includes](docs/guides/inspect.md#review-a-pull-request).
+
 ## Inputs
 
 Point Ravel at the input you have:

@@ -98,6 +98,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
+	fmt.Fprintln(os.Stderr, "       ravel diff PR_URL | --pr NUMBER | BASE...HEAD [--format text|json] [--network allow|deny]")
 	fmt.Fprintln(os.Stderr, "       ravel merge [--name PROJECT] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] INPUT.ravel.json...")
 	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem rubygems|npm|pypi] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
 	fmt.Fprintln(os.Stderr, "       ravel vuln PATH|IMAGE|--input SBOM [--network allow|deny] [--snapshot FILE|--save-snapshot FILE] [--cve-list PATH] [--format text|json] [--output FILE] [--strict] [--fail-on SEVERITY]")
@@ -178,26 +179,39 @@ func readRavelDocument(path string) (model.Document, error) {
 }
 
 func runDiff(args []string) int {
-	beforePath, afterPath := "", ""
-	if len(args) >= 2 && !strings.HasPrefix(args[0], "-") && !strings.HasPrefix(args[1], "-") {
-		beforePath, afterPath, args = args[0], args[1], args[2:]
-	}
 	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	format := fs.String("format", "text", "text or json")
+	pr := fs.String("pr", "", "GitHub pull request number for origin")
+	network := fs.String("network", "allow", "GitHub access: allow or deny")
+	var paths []string
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		paths = append(paths, args[0])
+		args = args[1:]
+	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if beforePath == "" && fs.NArg() == 2 {
-		beforePath, afterPath = fs.Arg(0), fs.Arg(1)
-	} else if fs.NArg() != 0 {
+	paths = append(paths, fs.Args()...)
+	if (*format != "text" && *format != "json") || (*network != "allow" && *network != "deny") {
 		usage()
 		return 2
 	}
-	if beforePath == "" || afterPath == "" || (*format != "text" && *format != "json") {
+	if *pr != "" {
+		if len(paths) != 0 || !prNumber.MatchString(*pr) {
+			fmt.Fprintln(os.Stderr, "ravel: --pr expects one positive pull request number")
+			return 2
+		}
+		return runGitDiff("", *pr, *network, *format)
+	}
+	if len(paths) == 1 {
+		return runGitDiff(paths[0], "", *network, *format)
+	}
+	if len(paths) != 2 || paths[0] == "" || paths[1] == "" {
 		usage()
 		return 2
 	}
+	beforePath, afterPath := paths[0], paths[1]
 	before, err := readRavelDocument(beforePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
@@ -208,8 +222,11 @@ func runDiff(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	difference := report.Compare(before, after)
-	if *format == "json" {
+	return writeDiff(report.Compare(before, after), *format)
+}
+
+func writeDiff(difference report.Diff, format string) int {
+	if format == "json" {
 		out, err := json.MarshalIndent(difference, "", "  ")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "ravel:", err)

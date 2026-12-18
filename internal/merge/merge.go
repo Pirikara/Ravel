@@ -16,6 +16,15 @@ func Documents(project string, inputs []model.Document) (model.Document, error) 
 	if project == "" || len(inputs) < 2 {
 		return model.Document{}, fmt.Errorf("merge requires a project name and at least two inputs")
 	}
+	return Snapshot(project, inputs)
+}
+
+// Snapshot scopes occurrences by input even for a single input. Git comparisons
+// need stable IDs when a revision adds or removes a second project.
+func Snapshot(project string, inputs []model.Document) (model.Document, error) {
+	if project == "" || len(inputs) == 0 {
+		return model.Document{}, fmt.Errorf("snapshot requires a project and at least one input")
+	}
 	doc := common.NewDocument("merged", project, "multi", nil)
 	doc.Sources = []string{}
 	doc.Coverage.Inputs = []model.InputCoverage{}
