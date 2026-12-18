@@ -1,6 +1,7 @@
 package apk
 
 import (
+	"encoding/binary"
 	"os"
 	"testing"
 
@@ -35,5 +36,28 @@ func TestAPKFileOwnersConvertedDatabase(t *testing.T) {
 		if owners["/bin/absent"].ID != "" || len(owners) != 3 {
 			t.Fatal("unexpected APK file record")
 		}
+	}
+}
+
+func TestAPKFileBudget(t *testing.T) {
+	r := adbReader{data: make([]byte, 12)}
+	binary.LittleEndian.PutUint32(r.data, 3)
+	const tag = adbTypeObject << 28
+	b := fileBudget{entries: 2, words: 6}
+	if values, err := r.fileArray(tag, &b); err != nil || len(values) != 2 || b.entries != 0 || b.words != 3 {
+		t.Fatalf("array failed: %+v %v", b, err)
+	}
+	if values, err := r.fileArray(tag, &b); err == nil || values != nil || b.words != 3 {
+		t.Fatal("array exceeded entry budget")
+	}
+	if _, err := r.readObject(tag, adbTypeObject, &b); err != nil || b.words != 0 {
+		t.Fatalf("exact budget: %+v %v", b, err)
+	}
+	if values, err := r.readObject(tag, adbTypeObject, &b); err == nil || values != nil {
+		t.Fatal("repeat read exceeded word budget")
+	}
+	b = fileBudget{entries: 2, words: 2}
+	if values, err := r.fileArray(tag, &b); err == nil || values != nil || b.entries != 2 {
+		t.Fatal("array exceeded word budget")
 	}
 }

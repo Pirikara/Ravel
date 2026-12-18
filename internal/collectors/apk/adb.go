@@ -75,7 +75,7 @@ func parseInstalledADB(data []byte, owners common.FileOwners) ([]installedPackag
 	if len(entries)-1 > maxADBPackages {
 		return nil, errors.New("APK v3 database has too many packages")
 	}
-	budget := 1_000_000
+	budget := fileBudget{entries: 1_000_000, words: 8_000_000}
 	packages := make([]installedPackage, 0, len(entries)-1)
 	for i := 1; i < len(entries); i++ {
 		blob, err := outer.blob(entries[i])
@@ -199,6 +199,10 @@ func adbBlockPayload(data []byte) (adbReader, error) {
 func (r adbReader) root() uint32 { return binary.LittleEndian.Uint32(r.data[4:8]) }
 
 func (r adbReader) object(tag uint32, want uint32) ([]uint32, error) {
+	return r.readObject(tag, want, nil)
+}
+
+func (r adbReader) readObject(tag, want uint32, budget *fileBudget) ([]uint32, error) {
 	if tag>>28 != want && !(want == adbTypeArray && tag>>28 == adbTypeObject) {
 		return nil, errors.New("unexpected APK v3 value type")
 	}
@@ -209,6 +213,15 @@ func (r adbReader) object(tag uint32, want uint32) ([]uint32, error) {
 	count := int(binary.LittleEndian.Uint32(r.data[offset:]))
 	if count < 1 || count > (len(r.data)-offset)/4 {
 		return nil, errors.New("invalid APK v3 object size")
+	}
+	if budget != nil {
+		if count > budget.words || (want == adbTypeArray && count-1 > budget.entries) {
+			return nil, errors.New("APK file inventory exceeds limit")
+		}
+		budget.words -= count
+		if want == adbTypeArray {
+			budget.entries -= count - 1
+		}
 	}
 	values := make([]uint32, count)
 	for i := range values {

@@ -3,7 +3,6 @@ package apk
 import (
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -74,30 +73,33 @@ func (r *apkFileReader) read(p *installedPackage, owners common.FileOwners, fiel
 	}
 }
 
-func (r adbReader) fileArray(tag uint32, budget *int) ([]uint32, error) {
+// Charge every decoded directory, file and array before allocation,
+// including repeated references to the same ADB object.
+type fileBudget struct {
+	entries int
+	words   int
+}
+
+func (r adbReader) fileArray(tag uint32, budget *fileBudget) ([]uint32, error) {
 	if tag == 0 {
 		return nil, nil
 	}
-	values, err := r.object(tag, adbTypeArray)
+	values, err := r.readObject(tag, adbTypeArray, budget)
 	if err != nil {
 		return nil, err
-	}
-	*budget -= len(values) - 1
-	if *budget < 0 {
-		return nil, errors.New("APK file inventory exceeds limit")
 	}
 	return values[1:], nil
 }
 
 // apk-tools ADB package.paths -> directory.files -> file.hashes.
 // Skip link targets, whose digest describes a link, not regular file bytes.
-func (r adbReader) fileOwners(tag uint32, p *installedPackage, owners common.FileOwners, budget *int) error {
+func (r adbReader) fileOwners(tag uint32, p *installedPackage, owners common.FileOwners, budget *fileBudget) error {
 	dirs, err := r.fileArray(tag, budget)
 	if err != nil {
 		return err
 	}
 	for _, d := range dirs {
-		dir, err := r.object(d, adbTypeObject)
+		dir, err := r.readObject(d, adbTypeObject, budget)
 		if err != nil {
 			return err
 		}
@@ -110,7 +112,7 @@ func (r adbReader) fileOwners(tag uint32, p *installedPackage, owners common.Fil
 			return err
 		}
 		for _, v := range files {
-			entry, err := r.object(v, adbTypeObject)
+			entry, err := r.readObject(v, adbTypeObject, budget)
 			if err != nil {
 				return err
 			}
