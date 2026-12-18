@@ -24,7 +24,8 @@ func uniquePackages(doc model.Document) map[packageSlot]*model.Component {
 		}
 		e := c.Evidence[0]
 		key := packageSlot{path: e.InputPath, collector: e.Collector, name: c.Name, platform: c.Platform, context: c.Context}
-		if strings.HasPrefix(e.Pointer, "/packages/node_modules") {
+		switch e.Collector {
+		case "npm-lock", "npm-lock-v1", "bun-lock":
 			key.location = e.Pointer
 		}
 		if _, exists := index[key]; exists {
@@ -103,11 +104,51 @@ func CompareRevisions(before, after model.Document, revisions Revisions) Diff {
 		}
 	}
 	delete(labels, "root")
+	// Give a changed edge a readable version even when neither endpoint
+	// is itself in the component diff. Preserve distinct placements.
+	versions := map[string]string{}
+	for _, change := range diff.ChangedComponents {
+		if change.Before.Version != change.After.Version {
+			versions[change.After.ID] = change.Before.Version + " -> " + change.After.Version
+		}
+	}
+	byLabel := map[string][]string{}
+	pointers := map[string]string{}
 	for _, doc := range []model.Document{before, after} {
 		for _, c := range doc.Components {
-			if _, ok := labels[c.ID]; ok {
-				labels[c.ID] = c.Name + " [" + inputLabel(c) + "]"
+			if current, ok := labels[c.ID]; !ok || current != "" {
+				continue
 			}
+			version := c.Version
+			if v, ok := versions[c.ID]; ok {
+				version = v
+			}
+			label := c.Name
+			if version != "" {
+				label += "@" + version
+			}
+			label += " [" + inputLabel(c) + "]"
+			labels[c.ID] = label
+			byLabel[label] = append(byLabel[label], c.ID)
+			if len(c.Evidence) > 0 {
+				pointers[c.ID] = c.Evidence[0].Pointer
+			}
+		}
+	}
+	for _, ids := range byLabel {
+		if len(ids) < 2 {
+			continue
+		}
+		counts := map[string]int{}
+		for _, id := range ids {
+			counts[pointers[id]]++
+		}
+		for _, id := range ids {
+			suffix := pointers[id]
+			if suffix == "" || counts[suffix] > 1 {
+				suffix = id
+			}
+			labels[id] += " " + suffix
 		}
 	}
 	diff.Endpoints = labels

@@ -16,7 +16,7 @@ func Documents(project string, inputs []model.Document) (model.Document, error) 
 	if project == "" || len(inputs) < 2 {
 		return model.Document{}, fmt.Errorf("merge requires a project name and at least two inputs")
 	}
-	return Snapshot(project, inputs)
+	return combine(project, inputs, false)
 }
 
 // Snapshot scopes occurrences by input even for a single input. Git comparisons
@@ -25,6 +25,10 @@ func Snapshot(project string, inputs []model.Document) (model.Document, error) {
 	if project == "" || len(inputs) == 0 {
 		return model.Document{}, fmt.Errorf("snapshot requires a project and at least one input")
 	}
+	return combine(project, inputs, true)
+}
+
+func combine(project string, inputs []model.Document, fromCollectors bool) (model.Document, error) {
 	doc := common.NewDocument("merged", project, "multi", nil)
 	doc.Sources = []string{}
 	doc.Coverage.Inputs = []model.InputCoverage{}
@@ -139,7 +143,9 @@ func Snapshot(project string, inputs []model.Document) (model.Document, error) {
 			}
 			if origin.SafeURL != "" && safeurl.Clean(origin.SafeURL) != origin.SafeURL &&
 				!(hasGitHubActions && safeurl.IsGitHubActionsRepository(origin.SafeURL, componentNames[origin.Occurrence])) &&
-				safeurl.CleanNpmTarball(origin.SafeURL, componentNames[origin.Occurrence], componentVersions[origin.Occurrence]) != origin.SafeURL {
+				safeurl.CleanNpmTarball(origin.SafeURL, componentNames[origin.Occurrence], componentVersions[origin.Occurrence]) != origin.SafeURL &&
+				!(fromCollectors && input.Coverage.Manager == "npm" && origin.Kind == "download_url" &&
+					safeurl.CleanNpmArtifact(origin.SafeURL, componentNames[origin.Occurrence], componentVersions[origin.Occurrence]) == origin.SafeURL) {
 				return model.Document{}, fmt.Errorf("input %d has unsafe origin URL", index)
 			}
 			origin.Occurrence = id

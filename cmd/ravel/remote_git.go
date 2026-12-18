@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Pirikara/Ravel/internal/gitenv"
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
@@ -287,17 +288,7 @@ func remoteGitCommandWithLimit(root, checkout, scheme string, safeCheckout bool,
 	defer cancel()
 	gitArgs := append([]string{"-c", "protocol.allow=never", "-c", "protocol." + scheme + ".allow=always", "-C", checkout}, args...)
 	cmd := exec.CommandContext(ctx, "git", gitArgs...)
-	// A caller running in a Git hook can inherit paths to another index or
-	// working tree. Temporary checkouts must use their own repository.
-	for _, v := range os.Environ() {
-		key, _, _ := strings.Cut(v, "=")
-		switch strings.ToUpper(key) {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "RAVEL_GITHUB_TOKEN":
-			continue
-		}
-		cmd.Env = append(cmd.Env, v)
-	}
-	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "GIT_NO_LAZY_FETCH=1")
+	cmd.Env = gitenv.ForDirectory()
 	if scheme == "ssh" {
 		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15", "GIT_SSH_VARIANT=ssh")
 	}

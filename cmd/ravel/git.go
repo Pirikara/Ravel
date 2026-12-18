@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Pirikara/Ravel/internal/gitenv"
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
@@ -101,7 +102,7 @@ func gitOutput(directory string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", directory}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = gitenv.ForDirectory()
 	var output boundedGitOutput
 	cmd.Stdout = &output
 	cmd.Stderr = nil

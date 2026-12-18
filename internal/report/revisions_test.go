@@ -32,7 +32,7 @@ func TestRevisionChangesKeepRelationships(t *testing.T) {
 
 func TestRevisionComparisonKeepsDistinctOccurrences(t *testing.T) {
 	component := func(id, version, path, pointer string) model.Component {
-		return model.Component{ID: id, Kind: "package", Name: "demo", Version: version, Evidence: []model.Evidence{{InputPath: path, Pointer: pointer}}}
+		return model.Component{ID: id, Kind: "package", Name: "demo", Version: version, Evidence: []model.Evidence{{Collector: "npm-lock", InputPath: path, Pointer: pointer}}}
 	}
 	old := component("old", "1", "a/lock", "")
 	for _, tc := range []struct {
@@ -49,5 +49,28 @@ func TestRevisionComparisonKeepsDistinctOccurrences(t *testing.T) {
 				t.Fatalf("incorrectly paired packages: %s", DiffText(d))
 			}
 		})
+	}
+}
+
+func TestRevisionWorkspacePlacements(t *testing.T) {
+	for _, collector := range []string{"npm-lock", "bun-lock"} {
+		component := func(id, version, location string) model.Component {
+			return model.Component{ID: id, Name: "leaf", Kind: "package", Version: version, Evidence: []model.Evidence{{Collector: collector, InputPath: "lock", Pointer: "/packages/" + location}}}
+		}
+		a := component("a", "1", "packages~1a~1node_modules~1leaf")
+		b := component("b", "2", "packages~1b~1node_modules~1leaf")
+		moved := CompareRevisions(model.Document{Components: []model.Component{a}}, model.Document{Components: []model.Component{b}}, Revisions{})
+		if len(moved.ChangedComponents) != 0 || len(moved.AddedComponents) != 1 || len(moved.RemovedComponents) != 1 {
+			t.Fatalf("%s: paired different workspaces", collector)
+		}
+		for _, version := range []string{"1", "2"} {
+			b.Version = version
+			before := model.Document{Components: []model.Component{a, b}, Edges: []model.Edge{{From: "root", To: a.ID, Kind: "direct"}}}
+			after := model.Document{Components: []model.Component{a, b}, Edges: []model.Edge{{From: "root", To: b.ID, Kind: "direct"}}}
+			d := CompareRevisions(before, after, Revisions{})
+			if d.Endpoints["a"] == d.Endpoints["b"] || !strings.Contains(d.Endpoints["b"], "leaf@"+version) || (version == "1" && !strings.Contains(d.Endpoints["b"], b.Evidence[0].Pointer)) {
+				t.Fatalf("%s: ambiguous labels: %s", collector, DiffText(d))
+			}
+		}
 	}
 }

@@ -97,3 +97,19 @@ func TestDiffGitUsage(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalComparisonIgnoresGitHookPaths(t *testing.T) {
+	dir, sha := testGitRepository(t)
+	t.Chdir(dir)
+	t.Setenv("GIT_DIR", t.TempDir())
+	t.Setenv("GIT_WORK_TREE", t.TempDir())
+	t.Setenv("GIT_INDEX_FILE", t.TempDir()+"/index")
+	c, err := localComparison("HEAD", "HEAD")
+	if err != nil || c.revisions.MergeBase != sha {
+		t.Fatalf("wrong worktree: %+v %v", c, err)
+	}
+	d, err := c.compare()
+	if err != nil || len(d.BeforeCoverage.Inputs) == 0 || len(d.ChangedComponents) != 0 {
+		t.Fatalf("checkout: %v %+v", err, d)
+	}
+}

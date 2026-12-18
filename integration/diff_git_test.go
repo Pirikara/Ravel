@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Pirikara/Ravel/internal/gitenv"
 	"github.com/Pirikara/Ravel/internal/report"
 )
 
@@ -18,7 +19,7 @@ func diffGit(t *testing.T, dir string, args ...string) string {
 		t.Skip("git unavailable")
 	}
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Ravel", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=" + os.DevNull}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+	cmd.Env = append(gitenv.ForDirectory(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v %s", args, err, out)
@@ -37,6 +38,7 @@ func revisionDiff(t *testing.T, dir, rangeSpec string) report.Diff {
 	t.Helper()
 	cmd := exec.Command(executable, "diff", rangeSpec, "--network", "deny", "--format", "json")
 	cmd.Dir = dir
+	cmd.Env = gitenv.ForDirectory()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("diff %v: %s", err, out)
@@ -84,6 +86,7 @@ func TestGitDiffMergeBaseAndScopes(t *testing.T) {
 	}
 	cmd := exec.Command(executable, "diff", "main...HEAD")
 	cmd.Dir = dir
+	cmd.Env = gitenv.ForDirectory()
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "leaf@1.0.0 -> leaf@2.0.0 [package-lock.json]") || strings.Contains(string(out), "unrelated") {
 		t.Fatalf("unexpected text diff: %v %s", err, out)
@@ -114,8 +117,22 @@ func TestGitDiffEmptyAndInvalidInputs(t *testing.T) {
 	for _, target := range []string{"HEAD~1...HEAD", "missing...HEAD"} {
 		cmd := exec.Command(executable, "diff", target, "--format", "json")
 		cmd.Dir = dir
+		cmd.Env = gitenv.ForDirectory()
 		if out, err := cmd.Output(); err == nil || len(out) != 0 {
 			t.Fatalf("%s: failed input produced a diff: %v %s", target, err, out)
 		}
+	}
+}
+
+func TestGitDiffNpmRegistryChange(t *testing.T) {
+	dir := t.TempDir()
+	diffGit(t, dir, "init", "-q")
+	for _, host := range []string{"registry.npmjs.org", "registry.example.org"} {
+		runtimeTestWrite(t, dir, "package-lock.json", fmt.Sprintf(`{"lockfileVersion":3,"packages":{"node_modules/js-tokens":{"version":"1.0.0","resolved":"https://%s/js-tokens/-/js-tokens-1.0.0.tgz"}}}`, host))
+		diffCommit(t, dir)
+	}
+	d := revisionDiff(t, dir, "HEAD~1...HEAD")
+	if len(d.RemovedOrigins) != 1 || len(d.AddedOrigins) != 1 || d.AddedOrigins[0].SafeURL != "https://registry.example.org/js-tokens/-/js-tokens-1.0.0.tgz" {
+		t.Fatalf("registry change missing: %+v", d)
 	}
 }
