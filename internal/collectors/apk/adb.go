@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -23,7 +24,7 @@ const (
 // parseInstalledADB reads the package-info subset of apk-tools' v3 installed
 // database. The outer database embeds one package ADB block per array item.
 // File contents and scripts in those blocks are outside this collector's scope.
-func parseInstalledADB(data []byte) ([]installedPackage, error) {
+func parseInstalledADB(data []byte, owners common.FileOwners) ([]installedPackage, error) {
 	if len(data) < 4 || !bytes.Equal(data[:3], []byte("ADB")) {
 		return nil, errors.New("invalid APK v3 header")
 	}
@@ -74,6 +75,7 @@ func parseInstalledADB(data []byte) ([]installedPackage, error) {
 	if len(entries)-1 > maxADBPackages {
 		return nil, errors.New("APK v3 database has too many packages")
 	}
+	budget := 1_000_000
 	packages := make([]installedPackage, 0, len(entries)-1)
 	for i := 1; i < len(entries); i++ {
 		blob, err := outer.blob(entries[i])
@@ -124,7 +126,16 @@ func parseInstalledADB(data []byte) ([]installedPackage, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid APK v3 package %d provides: %w", i, err)
 		}
-		packages = append(packages, installedPackage{name: name, origin: origin, version: version, arch: arch, license: license, depends: strings.Join(depends, " "), provides: strings.Join(provides, " ")})
+		p := installedPackage{name: name, origin: origin, version: version, arch: arch, license: license, depends: strings.Join(depends, " "), provides: strings.Join(provides, " ")}
+		if len(owners) > 0 {
+			if err := packageData.fileOwners(adbField(packageRoot, 2), &p, owners, &budget); err != nil {
+				// A partial file index cannot prove unique ownership. Package
+				// identities and dependency records remain independently usable.
+				clear(owners)
+				p.filesIncomplete = true
+			}
+		}
+		packages = append(packages, p)
 	}
 	return packages, nil
 }
