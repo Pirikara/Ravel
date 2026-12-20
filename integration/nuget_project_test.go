@@ -101,6 +101,9 @@ func TestNuGetReferencedProjectRestore(t *testing.T) {
 		{"lock", parent, child, lock, 1, false},
 		{"assets and RID", parent, child, assets, 2, false},
 		{"framework-specific versions", parent, twoTFM, twoLocks, 2, false},
+		{"only one parent target references child", parent, child, `{"version":2,"dependencies":{"net8.0":` + target + `,"net9.0":{}}}`, 1, false},
+		{"shared between projects", parent, child, strings.Replace(lock, `"Fixture.Child":`, `"Sibling":{"type":"Project","dependencies":{"Example":"1.0.0"}},"Fixture.Child":`, 1), 1, true},
+		{"duplicate reference", strings.Replace(parent, "</ItemGroup>", `<ProjectReference Include="lib/Leaf.csproj"/></ItemGroup>`, 1), child, lock, 1, true},
 		{"absent framework", parent, twoTFM, lock, 1, true},
 		{"assets path disagrees", parent, child, strings.Replace(assets, "lib/Leaf", "other/Leaf", 1), 2, true},
 		{"no project reference", "<Project/>", child, lock, 1, true},
@@ -177,8 +180,23 @@ func TestNuGetReferencedProjectRestore(t *testing.T) {
 			if len(d.Edges) != 2*tc.targets {
 				t.Fatal(d.Edges)
 			}
+			var restore struct {
+				Dependencies map[string]json.RawMessage
+				Targets      map[string]json.RawMessage
+			}
+			if err := json.Unmarshal([]byte(tc.restore), &restore); err != nil {
+				t.Fatal(err)
+			}
+			multi := len(restore.Dependencies)+len(restore.Targets) > 1
 			for _, e := range d.Edges {
 				from, to := byID[e.From], byID[e.To]
+				want := ""
+				if multi {
+					want = "tfm=" + to.Platform
+				}
+				if e.Condition != want {
+					t.Fatalf("wrong target condition %#v", e)
+				}
 				if e.From == "root" {
 					if to.Name != "Fixture.Child" || len(to.Evidence) != 2 || filepath.Base(to.Evidence[1].InputPath) != "App.csproj" {
 						t.Fatalf("lost project link %#v", e)

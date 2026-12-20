@@ -133,10 +133,11 @@ func projectReferences(dir string) []reference {
 }
 
 type resolution struct {
-	project  *model.Component
-	record   restoredProject
-	packages map[string]*model.Component
-	direct   bool
+	project   *model.Component
+	record    restoredProject
+	packages  map[string]*model.Component
+	direct    bool
+	condition string
 }
 
 func projectTargets(doc *model.Document, restored restoredProjects) map[string][]*resolution {
@@ -170,6 +171,9 @@ func projectTargets(doc *model.Document, restored restoredProjects) map[string][
 		}
 		from, to := byID[e.From], packages[e.To]
 		if from != nil && to != nil && e.Kind == "depends_on" && from.project.Platform == to.Platform {
+			// A project can appear in only one of several restore targets.
+			// The restore collector sets the same condition on all its edges.
+			from.condition = e.Condition
 			name := strings.ToLower(to.Name)
 			// A package shared by multiple projects cannot carry a single
 			// project-specific constraint without losing its owner.
@@ -306,10 +310,7 @@ func (b binding) attach(child *model.Document) {
 	for _, t := range b.targets {
 		t.project.Evidence = append(t.project.Evidence, b.ref.evidence)
 		if !t.direct {
-			edge := model.Edge{From: "root", To: t.project.ID, Kind: "direct", Evidence: b.ref.evidence}
-			if len(b.targets) > 1 {
-				edge.Condition = "tfm=" + t.project.Platform
-			}
+			edge := model.Edge{From: "root", To: t.project.ID, Kind: "direct", Condition: t.condition, Evidence: b.ref.evidence}
 			b.parent.Edges = append(b.parent.Edges, edge)
 		}
 		for _, declaration := range child.Components {
