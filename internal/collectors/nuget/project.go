@@ -44,16 +44,17 @@ type projectXML struct {
 }
 
 type projectItem struct {
-	XMLName   xml.Name
-	Include   string `xml:"Include,attr"`
-	Exclude   string `xml:"Exclude,attr"`
-	Update    string `xml:"Update,attr"`
-	Remove    string `xml:"Remove,attr"`
-	Condition string `xml:"Condition,attr"`
-	Version   string `xml:"Version,attr"`
-	Override  string `xml:"VersionOverride,attr"`
-	Private   string `xml:"PrivateAssets,attr"`
-	Metadata  []struct {
+	OtherAttrs []xml.Attr `xml:",any,attr"`
+	XMLName    xml.Name
+	Include    string `xml:"Include,attr"`
+	Exclude    string `xml:"Exclude,attr"`
+	Update     string `xml:"Update,attr"`
+	Remove     string `xml:"Remove,attr"`
+	Condition  string `xml:"Condition,attr"`
+	Version    string `xml:"Version,attr"`
+	Override   string `xml:"VersionOverride,attr"`
+	Private    string `xml:"PrivateAssets,attr"`
+	Metadata   []struct {
 		XMLName   xml.Name
 		Condition string `xml:"Condition,attr"`
 		Text      string `xml:",chardata"`
@@ -131,31 +132,40 @@ func importsParentProps(input []byte, name string) bool {
 	}
 }
 
-func (p *projectInputs) read(file, root string, depth int) error {
+func readProjectXML(file string) (projectXML, []byte, error) {
 	info, err := os.Lstat(file)
 	if err != nil {
-		return err
+		return projectXML{}, nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxPackagesConfigBytes {
-		return fmt.Errorf("invalid NuGet project input %s", file)
+		return projectXML{}, nil, fmt.Errorf("invalid NuGet project input %s", file)
 	}
 	f, err := os.Open(file)
 	if err != nil {
-		return err
+		return projectXML{}, nil, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxPackagesConfigBytes+1))
 	if err != nil {
-		return err
+		return projectXML{}, nil, err
 	}
 	if len(data) > maxPackagesConfigBytes {
-		return fmt.Errorf("oversized NuGet project input %s", file)
+		return projectXML{}, nil, fmt.Errorf("oversized NuGet project input %s", file)
 	}
 	var project projectXML
 	input := bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if err := xml.Unmarshal(input, &project); err != nil {
-		return fmt.Errorf("invalid project XML %s: %w", file, err)
+		return projectXML{}, nil, fmt.Errorf("invalid project XML %s: %w", file, err)
 	}
+	return project, data, nil
+}
+
+func (p *projectInputs) read(file, root string, depth int) error {
+	project, data, err := readProjectXML(file)
+	if err != nil {
+		return err
+	}
+	input := bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	dir, name := filepath.Dir(file), filepath.Base(file)
 	if len(project.Imports) == 1 && dir != root && depth < 8 && importsParentProps(input, name) {
 		parent, err := nearestProps(filepath.Dir(dir), root, name)
@@ -425,6 +435,10 @@ func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm
 // CollectProject records static direct declarations, never a restore result.
 // The scan root bounds ancestor discovery for recursive repository scans.
 func CollectProject(file, project, root string) (model.Document, error) {
+	return collectProject(file, project, root, nil)
+}
+
+func collectProject(file, project, root string, declarations map[string]projectIdentity) (model.Document, error) {
 	dir := filepath.Dir(file)
 	root = filepath.Clean(root)
 	rel, err := filepath.Rel(root, dir)
@@ -497,6 +511,9 @@ func CollectProject(file, project, root string) (model.Document, error) {
 				p.emit(ref, &v, v.version, tfm)
 			}
 		}
+	}
+	if declarations != nil {
+		declarations[file] = identity(file, p.props)
 	}
 	common.Finalize(&p.doc)
 	return p.doc, nil

@@ -25,6 +25,10 @@ type packageEntry struct {
 }
 
 func Collect(file, project string) (model.Document, error) {
+	return collectLock(file, project, nil)
+}
+
+func collectLock(file, project string, projects restoredProjects) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return model.Document{}, err
@@ -56,6 +60,9 @@ func Collect(file, project string) (model.Document, error) {
 					ID: ref, Kind: "application", Name: name, Version: entry.Resolved,
 					Platform: target, Evidence: []model.Evidence{ev},
 				})
+				if projects != nil {
+					projects[ref] = restoredProject{requirements: entry.Dependencies}
+				}
 				hasProjects = true
 				continue
 			}
