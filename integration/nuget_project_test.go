@@ -174,6 +174,15 @@ func TestNuGetReferencedProjectRestore(t *testing.T) {
 			if restored != tc.targets || (declared == 1) != tc.separate || declared > 1 {
 				t.Fatalf("unexpected inventory %#v", d.Components)
 			}
+			for _, name := range []string{"App.csproj", "lib/Leaf.csproj"} {
+				path := filepath.Join(root, name)
+				for _, flag := range []string{"--output", "--report"} {
+					cmd := exec.Command(executable, "scan", root, "--all", "--recursive", flag, path)
+					if cmd.Run() == nil || cmd.ProcessState.ExitCode() != 2 {
+						t.Fatalf("missing %s input guard for %s", flag, name)
+					}
+				}
+			}
 			if tc.separate {
 				return
 			}
@@ -203,13 +212,6 @@ func TestNuGetReferencedProjectRestore(t *testing.T) {
 					}
 				} else if from.Name != "Fixture.Child" || to.Name != "Example" || from.Platform != to.Platform {
 					t.Fatalf("crossed targets %#v", e)
-				}
-			}
-			for _, name := range []string{"App.csproj", "lib/Leaf.csproj"} {
-				path := filepath.Join(root, name)
-				cmd := exec.Command(executable, "scan", root, "--all", "--recursive", "--output", path)
-				if cmd.Run() == nil || cmd.ProcessState.ExitCode() != 2 {
-					t.Fatalf("missing input guard for %s", name)
 				}
 			}
 		})

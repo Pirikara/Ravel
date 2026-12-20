@@ -88,7 +88,7 @@ type reference struct {
 
 // Do not follow paths from MSBuild. Only match literal references against
 // files the recursive scan already discovered within its own boundary.
-func projectReferences(dir string) []reference {
+func projectReferences(dir string, parent *model.Document) []reference {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -105,6 +105,11 @@ func projectReferences(dir string) []reference {
 	}
 	if file == "" {
 		return nil
+	}
+	// Restore discovery skipped this manifest. Protect it as an input
+	// even if parsing fails or no child can be reconciled.
+	if !slices.Contains(parent.Sources, file) {
+		parent.Sources = append(parent.Sources, file)
 	}
 	project, data, err := readProjectXML(file)
 	if err != nil || len(project.Imports)+len(project.Choices) > 0 {
@@ -217,7 +222,7 @@ func (r *Repository) Reconcile(inputs []model.Document) []model.Document {
 			dir = filepath.Dir(dir)
 		}
 		targets := projectTargets(parent, restored)
-		refs := projectReferences(dir)
+		refs := projectReferences(dir, parent)
 		counts := map[string]int{}
 		for _, ref := range refs {
 			counts[r.declarations[ref.path].name]++
@@ -318,9 +323,6 @@ func (b binding) attach(child *model.Document) {
 			c.Context = "nuget=resolved" + strings.TrimPrefix(declaration.Context, "nuget=declared")
 			c.Evidence = append(c.Evidence, declaration.Evidence...)
 		}
-	}
-	if !slices.Contains(b.parent.Sources, b.ref.evidence.InputPath) {
-		b.parent.Sources = append(b.parent.Sources, b.ref.evidence.InputPath)
 	}
 	b.parent.Sources = append(b.parent.Sources, child.Source)
 	b.parent.Sources = append(b.parent.Sources, child.Sources...)

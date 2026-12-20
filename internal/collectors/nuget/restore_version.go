@@ -19,8 +19,13 @@ func restoreSatisfies(spec, recorded, version string) bool {
 		return v
 	}
 	spec, recorded = minimum(spec), minimum(recorded)
-	if strings.HasPrefix(spec, "[") && strings.HasSuffix(spec, "]") {
-		return spec == recorded && strings.TrimSpace(spec[1:len(spec)-1]) == version
+	exact := strings.HasPrefix(spec, "[") && strings.HasSuffix(spec, "]")
+	if exact {
+		if !strings.HasPrefix(recorded, "[") || !strings.HasSuffix(recorded, "]") {
+			return false
+		}
+		spec = strings.TrimSpace(spec[1 : len(spec)-1])
+		recorded = strings.TrimSpace(recorded[1 : len(recorded)-1])
 	}
 	if spec == recorded && spec == version && projectVersion.MatchString(spec) {
 		return true
@@ -28,7 +33,13 @@ func restoreSatisfies(spec, recorded, version string) bool {
 	a, ok1 := numericRelease(spec)
 	b, ok2 := numericRelease(recorded)
 	v, ok3 := numericRelease(version)
-	return ok1 && ok2 && ok3 && a == b && slices.Compare(v[:], a[:]) >= 0
+	if !ok1 || !ok2 || !ok3 || a != b {
+		return false
+	}
+	if exact {
+		return v == a
+	}
+	return slices.Compare(v[:], a[:]) >= 0
 }
 
 func numericRelease(text string) ([4]int, bool) {
