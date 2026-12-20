@@ -51,9 +51,12 @@ The cross-tool report and machine-readable results include:
 ## Source-level regression seeds
 
 With `source_faults=true`, the workflow archives the selected Ravel commit into
-temporary storage, builds an unmodified baseline, and independently applies ten
+temporary storage, builds an unmodified baseline, and independently applies thirteen
 single-expression edits to production collectors:
 
+- Ignore Poetry ranges when a name has multiple locked candidates.
+- Accept a sole Poetry candidate without checking its range.
+- Treat all apk fuzzy constraints as unverified.
 - Remove pnpm's development declaration group.
 - Remove Yarn Classic's development declaration group.
 - Disable Berry's parent-bound patch-descriptor lookup.
@@ -61,7 +64,7 @@ single-expression edits to production collectors:
 - For each of npm and Bun, drop regular package edges, stop traversal after
   direct dependencies, or suppress unreachable-package diagnostics.
 
-The first four seeds model historical regressions. The six graph edits are
+The first seven seeds model historical regressions. The six graph edits are
 controlled experiments. Applicability follows input filenames, not expected package
 names. All applicable inputs are scanned through the normal CLI, sequentially,
 offline, read-only, with two CPUs and a combined 1 GiB memory/swap limit. Inputs
@@ -168,7 +171,7 @@ limitation. Four more change dependency matching or conditions. Nine alter
 exported identifiers, hashes, locations, conditional edges, completeness
 annotations or deduplication.
 Each edit must trigger its expected assertion after a passing baseline. These
-checks do not change the ten source edits scored against fixed cases.
+checks do not change the thirteen source edits scored against fixed cases.
 
 ### Executable graph specifications
 
