@@ -36,7 +36,17 @@ func TestAPKConstraintMatching(t *testing.T) {
 		{"=", "1.2-r0", "1.2-r0", true, true},
 		{"=", "1.2-r0", "1.2", false, true},
 		{">=", "", "1.0", false, true},
-		{"~", "1.2-r0", "1.2", false, false},
+		{"~", "1.2-r0", "1.2", true, true},
+		{"~", "1.37.0-r20", "1.37", true, true},
+		{"~", "1.37.0-r20", "1.3", false, true},
+		{"~", "1.37.0-r20", "1.37.0-r2", false, true},
+		{"~", "1.37.0-r20", "1.37.0-r20", true, true},
+		{"~", "1.37.0-r20", "1.37.0.1", false, false},
+		{"~", "1.37.0-r20", "1.37-r1", false, false},
+		{"~", "1.37.0-r20", "1.37.", false, false},
+		{"~", "1.37.0-r20", "1.037", false, false},
+		{"~", "1.37x!", "1.37", false, false},
+		{"~", "", "1.37", false, true},
 	} {
 		matched, verified := matchesVersion(tc.op, tc.installed, tc.required)
 		if matched != tc.matched || verified != tc.verified {

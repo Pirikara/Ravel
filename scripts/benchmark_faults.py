@@ -16,6 +16,24 @@ import benchmark_corpus as corpus
 # Each seed changes exactly one production expression. Match-count and compile
 # failures are invalid experiments, not detected faults.
 FAULTS = {
+    'poetry-ignore-fork-ranges': {
+        'mode': 'ambiguous-range-forks', 'input': 'poetry.lock',
+        'file': 'internal/collectors/python/poetry.go',
+        'before': 'constraint != "" && constraint != "*"',
+        'after': 'constraint != "" && constraint != "*" && (len(matches) == 1 || poetryLiteralPin.MatchString(constraint))',
+    },
+    'poetry-trust-sole-range': {
+        'mode': 'incompatible-sole-candidate', 'input': 'poetry.lock',
+        'file': 'internal/collectors/python/poetry.go',
+        'before': 'constraint != "" && constraint != "*"',
+        'after': 'constraint != "" && constraint != "*" && (len(matches) != 1 || poetryLiteralPin.MatchString(constraint))',
+    },
+    'apk-ignore-fuzzy': {
+        'mode': 'lost-fuzzy-edges', 'input': 'installed',
+        'file': 'internal/collectors/apk/version.go',
+        'before': 'return matchesFuzzy(installed, required)',
+        'after': 'return false, false',
+    },
     'pnpm-dev-scope': {
         'mode': 'declaration-scope-loss', 'input': 'pnpm-lock.yaml',
         'file': 'internal/collectors/pnpm/pnpm.go',

@@ -19,6 +19,9 @@ MODES = {
 }
 
 EDIT_LABELS = {
+    'poetry-ignore-fork-ranges': 'Poetryで複数候補をバージョン範囲で絞り込まない',
+    'poetry-trust-sole-range': 'Poetryで候補が1件なら範囲外でも依存先にする',
+    'apk-ignore-fuzzy': 'Alpineで ~ 制約による依存を落とす',
     'pnpm-dev-scope': 'pnpmで開発用の区分を消す',
     'classic-dev-scope': 'Yarn Classicで開発用の区分を消す',
     'berry-parent-binding': 'Yarn Berryでパッチ対象の親を見落とす',

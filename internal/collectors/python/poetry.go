@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -147,19 +148,24 @@ func CollectPoetry(file, project string) (model.Document, error) {
 	}
 	resolve := func(name string, spec any) poetryNode {
 		matches := byName[normalized(name)]
-		if pin := poetryExactPin(spec); pin != "" {
+		constraint := poetryVersionText(spec)
+		if constraint != "" && constraint != "*" {
 			var filtered []poetryNode
-			unverified := map[string]bool{}
+			unverified := false
 			for _, candidate := range matches {
-				matched, verified := poetryPinnedMatch(pin, candidate.pkg.Version)
+				matched, verified := poetryConstraintMatch(constraint, candidate.pkg.Version)
 				if matched || !verified {
 					filtered = append(filtered, candidate)
-					unverified[candidate.ref] = !verified
+					unverified = unverified || !verified
 				}
 			}
 			matches = filtered
-			if len(matches) == 1 && unverified[matches[0].ref] {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: pin})
+			if len(matches) == 1 && unverified {
+				issue := model.Issue{Code: "dependency_constraint_unverified", Name: name}
+				if poetryLiteralPin.MatchString(constraint) {
+					issue.Scope = constraint
+				}
+				doc.Coverage.Issues = append(doc.Coverage.Issues, issue)
 			}
 		}
 		if len(matches) == 1 {
@@ -180,7 +186,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 					if to.ref == "" {
 						continue
 					}
-					condition := strings.Join(nonempty(n.condition, poetryDependencyCondition(variant), to.condition), " && ")
+					condition := poetryEdgeCondition(n.condition, poetryDependencyCondition(variant), to.condition)
 					if condition != "" {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
 					}
@@ -346,52 +352,14 @@ func poetryVersionText(spec any) string {
 	return ""
 }
 
-var poetryLiteralPin = regexp.MustCompile(`^(?:===|==|=)?[vV]?[0-9][A-Za-z0-9.!+_-]*$`)
-var poetryReleaseVersion = regexp.MustCompile(`^[vV]?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)$`)
-
-// Only literal pins disambiguate multiple lock candidates. Ranges and marker
-// activation are not solved here, and must not select an arbitrary candidate.
-func poetryExactPin(spec any) string {
-	value := poetryVersionText(spec)
-	if poetryLiteralPin.MatchString(value) {
-		return value
-	}
-	return ""
-}
-
-func poetryPinnedMatch(pin, version string) (bool, bool) {
-	if strings.HasPrefix(pin, "===") {
-		return strings.TrimPrefix(pin, "===") == version, true
-	}
-	pin = strings.TrimLeft(pin, "=")
-	if pin == version {
-		return true, true
-	}
-	// PEP 440 zero-padding equivalence for plain release pins. Other spellings
-	// require literal equality rather than an incomplete pre/post/dev solver.
-	canonical := func(value string) string {
-		match := poetryReleaseVersion.FindStringSubmatch(value)
-		if match == nil {
-			return ""
+func poetryEdgeCondition(parts ...string) string {
+	var conditions []string
+	for _, part := range parts {
+		if part != "" && !slices.Contains(conditions, part) {
+			conditions = append(conditions, part)
 		}
-		number := func(s string) string {
-			s = strings.TrimLeft(s, "0")
-			if s == "" {
-				return "0"
-			}
-			return s
-		}
-		parts := strings.Split(match[2], ".")
-		for i := range parts {
-			parts[i] = number(parts[i])
-		}
-		for len(parts) > 1 && parts[len(parts)-1] == "0" {
-			parts = parts[:len(parts)-1]
-		}
-		return number(match[1]) + "!" + strings.Join(parts, ".")
 	}
-	a, b := canonical(pin), canonical(version)
-	return a != "" && a == b, a != "" && b != ""
+	return strings.Join(conditions, " && ")
 }
 
 func poetryPackageCondition(pkg poetryPackage) string {

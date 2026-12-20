@@ -81,7 +81,7 @@ func TestAPKDependencyCases(t *testing.T) {
 		conditional           int
 	}{
 		{"apk-virtual", "partial", "conditional_graph", 3, 5, 2},
-		{"apk-versioned", "partial", "dependency_constraint_unverified", 2, 3, 0},
+		{"apk-versioned", "complete_for_scope", "", 2, 3, 0},
 		{"apk-missing", "partial", "unresolved_dependency", 1, 1, 0},
 		{"apk-broken", "partial", "apk_package_unhealthy", 1, 1, 0},
 		{"apk-conflict", "complete_for_scope", "", 2, 3, 0},
@@ -138,5 +138,44 @@ func TestAPKRecursiveAndInvalidDatabase(t *testing.T) {
 		if _, output, code := scanAPK(t, installed); code != 1 || !strings.Contains(output, "ravel:") {
 			t.Fatalf("invalid APK database accepted: code=%d output=%s", code, output)
 		}
+	}
+}
+
+func TestAPKFuzzyDependencyBoundaries(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "lib", "apk", "db")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	input := "P:app\nV:1-r0\nA:noarch\nD:leaf~1.37 other~1.3 unknown~1.37-r1\n\n"
+	for _, name := range []string{"leaf", "other", "unknown"} {
+		input += "P:" + name + "\nV:1.37.0-r20\nA:aarch64\n\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "installed"), []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, output, code := scanAPK(t, root)
+	if code != 0 || len(doc.Components) != 4 {
+		t.Fatalf("scan failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
+	}
+	names := map[string]string{}
+	for _, c := range doc.Components {
+		names[c.ID] = c.Name
+	}
+	count := 0
+	for _, edge := range doc.Edges {
+		if edge.Kind == "depends_on" {
+			count++
+			if names[edge.From] != "app" || names[edge.To] != "leaf" || edge.Condition != "" {
+				t.Fatalf("unexpected fuzzy dependency: %#v", edge)
+			}
+		}
+	}
+	issues := map[string]string{}
+	for _, issue := range doc.Coverage.Issues {
+		issues[issue.Name] = issue.Code
+	}
+	if count != 1 || issues["other~1.3"] != "unresolved_dependency" || issues["unknown~1.37-r1"] != "dependency_constraint_unverified" {
+		t.Fatalf("unexpected fuzzy resolution: %#v %#v", doc.Edges, doc.Coverage.Issues)
 	}
 }
