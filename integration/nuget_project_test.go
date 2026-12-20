@@ -99,6 +99,7 @@ func TestNuGetReferencedProjectRestore(t *testing.T) {
 		separate                     bool
 	}{
 		{"lock", parent, child, lock, 1, false},
+		{"normalized exact pin in lock", parent, strings.Replace(child, "1.0.0", "[1.1]", 1), strings.Replace(lock, "[1.0.0, )", "[1.1.0, 1.1.0]", 1), 1, false},
 		{"assets and RID", parent, child, assets, 2, false},
 		{"framework-specific versions", parent, twoTFM, twoLocks, 2, false},
 		{"only one parent target references child", parent, child, `{"version":2,"dependencies":{"net8.0":` + target + `,"net9.0":{}}}`, 1, false},
@@ -160,7 +161,11 @@ func TestNuGetReferencedProjectRestore(t *testing.T) {
 					}
 					continue
 				}
-				if c.Context != "nuget=resolved;requirement=1.0.0" || len(c.Evidence) != 2 || c.Evidence[1].Collector != "nuget-project" || c.Evidence[1].InputDigest == "" || filepath.Base(c.Evidence[1].InputPath) != "Leaf.csproj" {
+				requirement := "1.0.0"
+				if strings.Contains(tc.child, `Version="[1.1]"`) {
+					requirement = "[1.1]"
+				}
+				if c.Context != "nuget=resolved;requirement="+requirement || len(c.Evidence) != 2 || c.Evidence[1].Collector != "nuget-project" || c.Evidence[1].InputDigest == "" || filepath.Base(c.Evidence[1].InputPath) != "Leaf.csproj" {
 					t.Fatalf("lost declaration: %#v", c)
 				}
 				want := "1.1.0"

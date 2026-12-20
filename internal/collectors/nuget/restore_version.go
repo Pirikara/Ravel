@@ -12,6 +12,9 @@ func restoreSatisfies(spec, recorded, version string) bool {
 	if spec == "" || recorded == "" || version == "" {
 		return false
 	}
+	if strings.HasSuffix(spec, "]") || strings.HasSuffix(recorded, "]") {
+		return pinnedTo(spec, version) && pinnedTo(recorded, version)
+	}
 	minimum := func(v string) string {
 		if lower, upper, ok := strings.Cut(v, ","); ok && strings.HasPrefix(lower, "[") && strings.TrimSpace(upper) == ")" {
 			return strings.TrimSpace(lower[1:])
@@ -19,27 +22,32 @@ func restoreSatisfies(spec, recorded, version string) bool {
 		return v
 	}
 	spec, recorded = minimum(spec), minimum(recorded)
-	exact := strings.HasPrefix(spec, "[") && strings.HasSuffix(spec, "]")
-	if exact {
-		if !strings.HasPrefix(recorded, "[") || !strings.HasSuffix(recorded, "]") {
-			return false
-		}
-		spec = strings.TrimSpace(spec[1 : len(spec)-1])
-		recorded = strings.TrimSpace(recorded[1 : len(recorded)-1])
-	}
 	if spec == recorded && spec == version && projectVersion.MatchString(spec) {
 		return true
 	}
 	a, ok1 := numericRelease(spec)
 	b, ok2 := numericRelease(recorded)
 	v, ok3 := numericRelease(version)
-	if !ok1 || !ok2 || !ok3 || a != b {
+	return ok1 && ok2 && ok3 && a == b && slices.Compare(v[:], a[:]) >= 0
+}
+
+// For the same pin, assets can record [v] and a lock can record [v, v].
+// Both inclusive endpoints must independently match the resolved version.
+func pinnedTo(spec, version string) bool {
+	if !strings.HasPrefix(spec, "[") || !strings.HasSuffix(spec, "]") {
 		return false
 	}
-	if exact {
-		return v == a
+	matches := func(endpoint string) bool {
+		endpoint = strings.TrimSpace(endpoint)
+		if endpoint == version {
+			return projectVersion.MatchString(endpoint)
+		}
+		a, ok1 := numericRelease(endpoint)
+		b, ok2 := numericRelease(version)
+		return ok1 && ok2 && a == b
 	}
-	return slices.Compare(v[:], a[:]) >= 0
+	lower, upper, pair := strings.Cut(spec[1:len(spec)-1], ",")
+	return matches(lower) && (!pair || matches(upper))
 }
 
 func numericRelease(text string) ([4]int, bool) {
