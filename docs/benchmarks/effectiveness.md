@@ -12,7 +12,7 @@ gh workflow run benchmark-effectiveness.yml --repo Pirikara/Ravel --ref main \
 
 The Japanese Actions summary separates three questions. Did unmodified Ravel
 pass the selected inputs? Did each test suite detect its intentional edits?
-Which edits did the fixed inputs miss even with diagnostic checks? Counts for
+Which edits did the fixed inputs miss after all checks? Counts for
 the two suites have different denominators. Expand the tables for individual
 formats and edits. The artifact contains the same report in
 `analysis/report-ja.md` and the measurements in `analysis/results.json`.
@@ -51,9 +51,10 @@ The cross-tool report and machine-readable results include:
 ## Source-level regression seeds
 
 With `source_faults=true`, the workflow archives the selected Ravel commit into
-temporary storage, builds an unmodified baseline, and independently applies thirteen
-single-expression edits to production collectors:
+temporary storage, builds an unmodified baseline, and independently applies fourteen
+isolated edits to the scanner:
 
+- Leave NuGet child declarations separate from the parent restore result.
 - Ignore Poetry ranges when a name has multiple locked candidates.
 - Accept a sole Poetry candidate without checking its range.
 - Treat all apk fuzzy constraints as unverified.
@@ -64,7 +65,7 @@ single-expression edits to production collectors:
 - For each of npm and Bun, drop regular package edges, stop traversal after
   direct dependencies, or suppress unreachable-package diagnostics.
 
-The first seven seeds model historical regressions. The six graph edits are
+The first eight seeds model historical regressions. The six graph edits are
 controlled experiments. Applicability follows input filenames, not expected package
 names. All applicable inputs are scanned through the normal CLI, sequentially,
 offline, read-only, with two CPUs and a combined 1 GiB memory/swap limit. Inputs
@@ -80,7 +81,17 @@ a passing score. Source/patch/image identities and raw results are retained.
 
 ## Graph checks and selection
 
-The shared assertions score the declared metrics. Separately, on single-manager
+The native assertions check each lifecycle separately. The regular benchmark
+and the effectiveness replay also apply the common comparison adapter to
+saved Ravel output for authored package cases. This checks distinct names and
+versions across stages within each ecosystem and role. An extra versionless
+declaration can pass a restore-only assertion and still fail this check.
+Identical coordinates count once. This check does not assess occurrence counts.
+Observed images and runtime-only cases are excluded. The regular workflow
+records differences in `inventory.json` and fails on any mismatch.
+An unclassified inventory invalidates the measurement.
+
+Separately, on single-manager
 npm and Bun documents, the analyzer follows all emitted edges from the
 project root and each Bun workspace application until the set stops growing.
 The remaining names, including multiplicities, must match the
@@ -90,10 +101,10 @@ This checks internal consistency. Missing edges can still produce consistent
 diagnostics, and equal names can hide a swap between IDs.
 
 The report gives the smallest set of fixed cases detecting every seed caught by
-either check. Dynamic programming retains the shortest witness for each attainable
+any of these checks. Dynamic programming retains the shortest witness for each attainable
 set of seed IDs, breaking ties by case ID. Undetected seeds stay visible. This
 minimum only preserves observed detections. The broader smoke suite also preserves
-factor pairs and keeps contract and diagnostic detections separate.
+factor pairs and keeps contract, inventory and diagnostic detections separate.
 
 ## Generated graph checks
 
@@ -171,7 +182,7 @@ limitation. Four more change dependency matching or conditions. Nine alter
 exported identifiers, hashes, locations, conditional edges, completeness
 annotations or deduplication.
 Each edit must trigger its expected assertion after a passing baseline. These
-checks do not change the thirteen source edits scored against fixed cases.
+checks do not change the fourteen source edits scored against fixed cases.
 
 ### Executable graph specifications
 

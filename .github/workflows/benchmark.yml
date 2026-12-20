@@ -100,6 +100,12 @@ jobs:
         run: |
           go test -count=1 -p 2 ./integration -run '^TestBenchmarkExports$'
           cat "$RAVEL_BENCHMARK_RESULTS_DIR/exports.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the whole inventory against the comparison projection
+        run: |
+          set -o pipefail
+          python3 scripts/benchmark_inventory.py \
+            --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --output "$RUNNER_TEMP/ravel-benchmark-results" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish the benchmark summary
         if: always()
         run: |

@@ -14,6 +14,7 @@ import zipfile
 
 import benchmark_corpus as corpus
 import benchmark_faults as faults
+from benchmark_inventory import inventory_difference
 import benchmark_summary as report
 import compare_benchmark as comparison
 
@@ -254,7 +255,7 @@ def minimum_witnesses(seeds):
     """Minimum set cover of detected seed IDs only, bounded by the small operator list."""
     masks = defaultdict(int)
     for bit, seed in enumerate(seeds):
-        for cid in seed['killed_by'] + seed['diagnostic_mismatches']:
+        for cid in seed['killed_by'] + seed['diagnostic_mismatches'] + seed['inventory_mismatches']:
             masks[cid] |= 1 << bit
     # Keep the shortest, then lexicographically first, witness for every
     # attainable union of detections after processing each prefix of case IDs.
@@ -287,6 +288,7 @@ def source_fault_evidence(path, cases, catalog_sha256):
     expected = {cid for cid, c in cases.items() if any(faults.eligible(c, f) for f in faults.FAULTS.values())}
     corpus.need(set(baseline) == expected and all(r['status'] == 'passed' for r in baseline.values()), 'invalid baseline coverage')
     checked, mismatches = defaultdict(set), defaultdict(set)
+    inventories = defaultdict(dict)
     for phase, rows in [('baseline', data['baseline']), *[(f['id'], f['cases']) for f in data['faults']]]:
         corpus.need(len(rows) == len({r['id'] for r in rows}), 'duplicate source fault row')
         if phase != 'baseline':
@@ -303,11 +305,15 @@ def source_fault_evidence(path, cases, catalog_sha256):
             state = 'passed' if all(p['status'] == 'passed' for p in pops) else 'mismatch'
             corpus.need(row['status'] == state and all(p['status'] in {'passed', 'mismatch'} for p in pops), 'source fault score mismatch')
             corpus.need(row['failed_metrics'] == faults.failed_metrics({'populations': pops}), 'source fault metric attribution mismatch')
+            differences = inventory_difference(doc, cases[row['id']])
+            if differences:
+                inventories[phase][row['id']] = differences
             mismatch = orphan_mismatch(doc)
             if mismatch is not None:
                 checked[phase].add(row['id'])
                 if mismatch:
                     mismatches[phase].add(row['id'])
+    corpus.need(not inventories['baseline'], 'inconsistent baseline inventories')
     corpus.need(not mismatches['baseline'], 'inconsistent baseline diagnostics')
     data['diagnostic_baseline'] = sorted(checked['baseline'])
     for fault in data['faults']:
@@ -322,6 +328,8 @@ def source_fault_evidence(path, cases, catalog_sha256):
         phase = fault['id']
         corpus.need(checked[phase] == checked['baseline'].intersection(r['id'] for r in fault['cases']),
                     'diagnostic scope changed')
+        fault['inventory_mismatches'] = sorted(inventories[phase])
+        fault['inventory_differences'] = inventories[phase]
         fault['diagnostic_checks'] = len(checked[phase])
         fault['diagnostic_mismatches'] = sorted(mismatches[phase])
     return data
@@ -329,7 +337,8 @@ def source_fault_evidence(path, cases, catalog_sha256):
 
 def mutation_summary(source):
     seeds = source['faults']
-    fields = ('id', 'mode', 'state', 'killed_by', 'diagnostic_checks', 'diagnostic_mismatches')
+    fields = ('id', 'mode', 'state', 'killed_by', 'diagnostic_checks', 'diagnostic_mismatches',
+              'inventory_mismatches', 'inventory_differences')
     return {'state': source['state'], 'source_commit': source.get('source_commit'),
             'runner_sha256': source.get('runner_sha256'),
             'baseline_cases': len(source.get('baseline', [])), 'operators': len(seeds), 'mode_families': len({f['mode'] for f in seeds}),
@@ -337,7 +346,9 @@ def mutation_summary(source):
             'coordinate_only_detected': sum(any(metric.startswith('coordinate_') for row in f['cases']
                 for _, metric in row['failed_metrics']) for f in seeds),
             'diagnostic_baseline': source.get('diagnostic_baseline', []),
-            'combined_detected': sum(bool(f['killed_by'] or f['diagnostic_mismatches']) for f in seeds),
+            'with_diagnostics': sum(bool(f['killed_by'] or f['diagnostic_mismatches']) for f in seeds),
+            'combined_detected': sum(bool(f['killed_by'] or f['diagnostic_mismatches'] or f['inventory_mismatches'])
+                                     for f in seeds),
             'minimum_combined_witnesses': minimum_witnesses(seeds),
             'faults': [{**{k: f[k] for k in fields}, 'tested_cases': len(f['cases'])} for f in seeds]}
 
@@ -419,6 +430,8 @@ def evaluate(root, reader, fault_path=None):
         for fault in source['faults']:
             if cid in fault['killed_by']:
                 tokens.add(('source-fault', fault['id']))
+            if cid in fault['inventory_mismatches']:
+                tokens.add(('inventory-fault', fault['id']))
             if cid in fault['diagnostic_mismatches']:
                 tokens.add(('diagnostic-fault', fault['id']))
         coverage[cid] = tokens
@@ -448,7 +461,8 @@ def evaluate(root, reader, fault_path=None):
     for i, row in enumerate(summaries, 1):
         seen.update(coverage[row['id']])
         curves.append({'cases': i, 'observed_outcomes': sum(t[0] == 'observed-outcome' for t in seen),
-                       'source_seeds_detected': sum(t[0] == 'source-fault' for t in seen),
+                       'source_seeds_detected': len({t[1] for t in seen if t[0] in
+                           {'source-fault', 'inventory-fault', 'diagnostic-fault'}}),
                        'factor_pairs': sum(t[0] == 'pair' for t in seen)})
     macro = {}
     macro['population_weighted'] = {t: stats['metric']['coordinates'][t]['exact']/sum(stats['metric']['coordinates'][t].values()) for t in TOOLS}
@@ -488,13 +502,16 @@ def mutation_report(mutation):
              '各列は不一致を検出した入力数と、その検査を実施した入力数です。'
              '1つでも不一致があれば、その変更を検出できたと判定します。'
              f"診断の照合は npm と Bun の {len(mutation['diagnostic_baseline'])} 入力が対象です。", '',
-             '| 意図的な変更 | 正解との不一致 | 診断の不一致 | 判定 |', '| --- | ---: | ---: | --- |']
+             '| 意図的な変更 | 対象別の不一致 | 入力全体の不一致 | 診断の不一致 | 判定 |', '| --- | ---: | ---: | ---: | --- |']
     for fault in mutation['faults']:
         checks = fault['diagnostic_checks']
         ratio = f"{len(fault['diagnostic_mismatches'])} / {checks}" if checks else '対象外'
-        verdict = '正解で検出' if fault['killed_by'] else '診断で検出' if fault['diagnostic_mismatches'] else '**未検出**'
+        signals = [label for key, label in [('killed_by', '対象別'), ('inventory_mismatches', '入力全体'),
+                                             ('diagnostic_mismatches', '診断')] if fault[key]]
+        verdict = '・'.join(signals)+'で検出' if signals else '**未検出**'
         label = report.EDIT_LABELS.get(fault['id'], fault['id'])
-        lines.append(f"| {label} | {len(fault['killed_by'])} / {fault['tested_cases']} | {ratio} | {verdict} |")
+        lines.append(f"| {label} | {len(fault['killed_by'])} / {fault['tested_cases']} | "
+                     f"{len(fault['inventory_mismatches'])} / {fault['tested_cases']} | {ratio} | {verdict} |")
     witnesses = mutation['minimum_combined_witnesses']
     lines += ['', f"今回検出できた変更をすべて再現するには、最少で次の{len(witnesses)}件の入力が必要です。"
               "この絞り込みは、他の不具合を検出できるかまでは考慮していません。",
@@ -512,7 +529,7 @@ def write_report(path, result):
              f"- 固定ツール版での観測結果パターン: {len(result['symptom_groups'])}種類。独立欠陥数ではない。",
              f"- 同一正解ファイルのグループ: {len(result['identical_expected_files'])}。入力が異なれば冗長とは断定しない。",
              f"- 同一入力ファイル集合のグループ: {len(result['identical_input_files'])}。",
-             *([f"- 名前・版の照合だけで検出できた変更は {mutation['coordinate_only_detected']} 種類です。"]
+             *([f"- 評価対象別の名前・版の照合だけで検出できた変更は {mutation['coordinate_only_detected']} 種類です。"]
                if mutation['state'] == 'completed' else []), '',
              '| 座標完全一致率の平均方法 | Ravel | Syft | Trivy |', '| --- | ---: | ---: | ---: |']
     rates = result['coordinate_macro_by_population']['population_weighted']
