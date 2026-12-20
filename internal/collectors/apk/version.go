@@ -22,7 +22,7 @@ func matchesVersion(op, installed, required string) (bool, bool) {
 		return installed == required, true
 	}
 	if op == "~" {
-		return false, false
+		return matchesFuzzy(installed, required)
 	}
 	comparison, verified := CompareVersions(installed, required)
 	if !verified {
@@ -37,6 +37,32 @@ func matchesVersion(op, installed, required string) (bool, bool) {
 		return comparison < 0, true
 	case "<=":
 		return comparison <= 0, true
+	}
+	return false, false
+}
+
+// A numeric fuzzy requirement consumes whole version components. apk-tools
+// 2 and 3 can disagree when the requirement extends past the installed
+// numeric components or the suffix types differ. Leave those cases open.
+func matchesFuzzy(installed, required string) (bool, bool) {
+	have, tail, ok := numericPrefix(installed)
+	want, suffix, valid := numericPrefix(required)
+	if !ok || !valid || !versionTail.MatchString(tail) || !versionTail.MatchString(suffix) {
+		return false, false
+	}
+	for i, component := range want {
+		if i >= len(have) {
+			return false, false
+		}
+		if have[i] != component {
+			return false, true
+		}
+	}
+	if suffix == "" || installed == required {
+		return true, true
+	}
+	if len(have) == len(want) && strings.HasPrefix(tail, "-r") && simpleRevision(tail) && simpleRevision(suffix) {
+		return tail == suffix, true
 	}
 	return false, false
 }
