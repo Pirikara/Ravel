@@ -109,7 +109,8 @@ func poetryReleaseMatches(installed []string, op string, required []string) bool
 		prefix = min(3, len(required))
 	case "^":
 		prefix = 2
-		for prefix < len(required) && required[prefix-1] == "0" {
+		// Caret upper bounds advance at most the patch component.
+		for prefix < min(len(required), 4) && required[prefix-1] == "0" {
 			prefix++
 		}
 	default:
