@@ -232,6 +232,17 @@ project as well as any separate legacy `packages.config` inventory. A single
 directory scan prefers the legacy inventory and otherwise requires an unambiguous
 project. Select a project file directly to inspect its declarations.
 
+In recursive scans, a child project may have no restore output of its own.
+Ravel can attach its declarations to packages already resolved by the parent
+when one literal `ProjectReference` identifies the child and its project ID,
+target frameworks and outgoing dependency requirements agree with the restore.
+Each framework and runtime identifier keeps its own resolved version. The
+package retains both evidence paths and the original requirement in Ravel JSON.
+For example, a minimum of `1.0.0` can resolve to `1.1.0`, while `[1.0.0]`
+requires that exact release. Ravel keeps a separate declaration inventory for
+ambiguous, conditional or incomplete matches. This check does not establish
+restore freshness or run MSBuild.
+
 A `PackageVersion` entry supplies a constraint only for a matching reference.
 A `GlobalPackageReference` adds a development dependency. Static analysis
 recognizes literal version properties, project opt-out, `VersionOverride` and

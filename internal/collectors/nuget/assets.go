@@ -16,7 +16,9 @@ type assetsFile struct {
 	Version   int                        `json:"version"`
 	Targets   map[string]json.RawMessage `json:"targets"`
 	Libraries map[string]struct {
-		SHA512 string `json:"sha512"`
+		SHA512         string `json:"sha512"`
+		MSBuildProject string `json:"msbuildProject"`
+		Path           string `json:"path"`
 	} `json:"libraries"`
 	ProjectFileDependencyGroups map[string][]string `json:"projectFileDependencyGroups"`
 	Project                     struct {
@@ -34,6 +36,10 @@ type assetsEntry struct {
 // CollectAssets reads the graph produced by NuGet restore. Restore sources in
 // this file are configuration, not proof of which feed supplied each package.
 func CollectAssets(file, project string) (model.Document, error) {
+	return collectAssets(file, project, nil)
+}
+
+func collectAssets(file, project string, restored restoredProjects) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return model.Document{}, err
@@ -83,6 +89,14 @@ func CollectAssets(file, project string) (model.Document, error) {
 				ref = "nuget-project:" + common.ID(target+"|"+strings.ToLower(key))
 				component.ID, component.Kind = ref, "application"
 				projects[ref] = true
+				if restored != nil {
+					lib := assets.Libraries[key]
+					path := lib.MSBuildProject
+					if path == "" {
+						path = lib.Path
+					}
+					restored[ref] = restoredProject{path: path, requirements: entry.Dependencies}
+				}
 			} else {
 				component.PURL = packageurl.NewPackageURL("nuget", "", name, version, nil, "").ToString()
 				component.PURLBasis = "ecosystem_inferred"

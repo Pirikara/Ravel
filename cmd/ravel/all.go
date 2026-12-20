@@ -74,6 +74,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 	}
 	path = filepath.Clean(path)
 	var inputs []model.Document
+	var nugetRepo nuget.Repository
 	var skipped []model.Issue
 	var observed []string
 	rememberRequirements := func(err error) {
@@ -208,8 +209,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 						lock = valid[0]
 						doc, err = python.CollectRequirementsFiles(valid, project)
 					}
-				} else if manager == "nuget" && nuget.IsProject(lock) {
-					doc, err = nuget.CollectProject(lock, filepath.Base(directory), path)
+				} else if manager == "nuget" {
+					doc, err = nugetRepo.Collect(lock, filepath.Base(directory), path)
 				} else {
 					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
 				}
@@ -352,6 +353,9 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			}
 			inputs = append(inputs, doc)
 		}
+	}
+	if recursive {
+		inputs = nugetRepo.Reconcile(inputs)
 	}
 	gitDiff := len(options) > 0 && options[0].gitDiff
 	empty := len(inputs) == 0 && !runtimeDeclarations.HasDeclarations()
