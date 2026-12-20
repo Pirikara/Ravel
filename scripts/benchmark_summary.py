@@ -19,6 +19,7 @@ MODES = {
 }
 
 EDIT_LABELS = {
+    'nuget-unlinked-project': 'NuGetで子の宣言を親の復元結果と別々に出力する',
     'poetry-ignore-fork-ranges': 'Poetryで複数候補をバージョン範囲で絞り込まない',
     'poetry-trust-sole-range': 'Poetryで候補が1件なら範囲外でも依存先にする',
     'apk-ignore-fuzzy': 'Alpineで ~ 制約による依存を落とす',
@@ -110,8 +111,9 @@ def mutation_overview(mutation, graphs=None):
         return ['**今回はツール間比較のみです。** 意図的な変更を検出できるかは未検証です。', '']
     total = mutation['operators']
     detected = mutation['detected']
+    diagnostics = mutation['with_diagnostics']
     combined = mutation['combined_detected']
-    missed = [f['id'] for f in mutation['faults'] if not (f['killed_by'] or f['diagnostic_mismatches'])]
+    missed = [f['id'] for f in mutation['faults'] if not (f['killed_by'] or f['diagnostic_mismatches'] or f['inventory_mismatches'])]
     lines = ['## SBOMの検証結果（拡張）' if graphs else '## 共有ベンチマークの検証結果', '',
              '**Ravelは今回の対象入力すべてで期待どおりに動作しました。**', '']
     if missed:
@@ -120,19 +122,21 @@ def mutation_overview(mutation, graphs=None):
             extra = '同じ変更を生成テストでは検出しました。' if graphs and name in graphs['detected_edits'] else ''
             lines.append(f'- {EDIT_LABELS.get(name, name)}（`{name}`）。{extra}')
     else:
-        lines.append(f'**共有ベンチマークで診断も照合すると、試した {total} 種類の変更をすべて検出できました。**')
+        lines.append(f'**評価対象別の正解、診断、入力全体の部品一覧を照合し、試した {total} 種類の変更をすべて検出できました。**')
     lines += ['', 'テストの検出力を調べるため、Ravelのコードに意図的に誤りを入れました。'
               '「検出」は、その変更でテストが想定どおり失敗したことを示します。', '',
               '| 検査 | 結果 | 確認したこと |', '| --- | --- | --- |']
     if graphs:
         lines += graph_rows(graphs)
     lines += [f"| 誤りを入れる前のRavel | **{mutation['baseline_cases']:,}件すべて合格** | 共有ベンチマークのうち今回の変更に関係する入力のみ |",
-              f'| 共有ベンチマークの正解と照合 | **{detected} / {total} 種類を検出** | 誤りを1種類ずつ入れ、正解との差を検出 |',
-              f'| 同じ変更に診断の照合を追加 | **{combined} / {total} 種類を検出** | '
-              f'依存関係と到達不能の警告を照合し、さらに {combined-detected} 種類を検出 |', '']
+              f'| 評価対象別の正解と照合 | **{detected} / {total} 種類を検出** | 誤りを1種類ずつ入れ、正解との差を検出 |',
+              f'| 同じ変更に診断の照合を追加 | **{diagnostics} / {total} 種類を検出** | '
+              f'依存関係と到達不能の警告を照合し、さらに {diagnostics-detected} 種類を検出 |',
+              f'| 入力全体の名前・版の照合を追加 | **{combined} / {total} 種類を検出** | '
+              f'宣言と復元結果をまとめて照合し、さらに {combined-diagnostics} 種類を検出 |', '']
     if graphs:
         lines += ['生成テストは依存関係の組み合わせから入力を作ります。共有ベンチマークは固定の入力を使います。試した変更の範囲も異なります。'
-                  '診断を加えた行は直前の行と同じ変更を再評価した結果です。', *graph_details(graphs), '']
+                  '診断と入力全体の照合は同じ変更への累積結果です。', *graph_details(graphs), '']
     lines += ['**未評価**　実プロジェクトや公開イメージ全体での検出精度は、今回の検査範囲外です。', '']
     return lines
 

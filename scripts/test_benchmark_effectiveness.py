@@ -168,12 +168,22 @@ class SourceFaultTests(unittest.TestCase):
 
     def test_minimum_witnesses_beats_largest_first_and_excludes_survivors(self):
         # a detects four, but taking a first requires both b and c afterwards.
-        seeds = [{'killed_by': list(ids), 'diagnostic_mismatches': []}
+        seeds = [{'killed_by': list(ids), 'diagnostic_mismatches': [], 'inventory_mismatches': []}
                  for ids in ['ab', 'ab', 'ac', 'ac', 'b', '']]
-        seeds.append({'killed_by': [], 'diagnostic_mismatches': ['c', 'd']})
+        seeds.append({'killed_by': [], 'diagnostic_mismatches': ['c', 'd'], 'inventory_mismatches': []})
         self.assertEqual(analysis.minimum_witnesses(seeds), ['b', 'c'])
         self.assertEqual(analysis.minimum_witnesses([]), [])
         self.assertEqual(analysis.minimum_witnesses([seeds[-1]]), ['c'])
+
+        seeds.append({'killed_by': [], 'diagnostic_mismatches': [], 'inventory_mismatches': ['e']})
+        self.assertEqual(analysis.minimum_witnesses(seeds), ['b', 'c', 'e'])
+
+    def test_nuget_regression_applies_to_both_restore_formats(self):
+        seed = faults.FAULTS['nuget-unlinked-project']
+        for name in ['packages.lock.json', 'obj/project.assets.json', 'Child.csproj']:
+            case = {'descriptor': {'category': 'authored-contract', 'target': {'files': [{'path': name}]}},
+                    'expected': {'populations': [{}]}}
+            self.assertEqual(faults.eligible(case, seed), name != 'Child.csproj')
 
     def test_source_edits_must_match_once(self):
         seed = {'before': 'normal', 'after': 'wrong'}

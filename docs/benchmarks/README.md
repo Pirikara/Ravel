@@ -20,6 +20,10 @@ Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel bran
 or tag to build. The default inputs run all cases from corpus commit
 `c4fbb6d94fe74b9a43f9be7a5aef9bfc462bf387`: **700 authored cases and 16 observed images**, with 702 package populations.
 Eight archive cases score immediate containment and member-level declarations or lock records separately. Two additional cases compare each embedded JAR by parent, path, SHA-256 and identity, including file-only records. These metrics are part of the Ravel contract run. The cross-tool comparison keeps its existing coordinate and dependency projections.
+The workflow also checks the saved package inventory across lifecycles for each
+selected authored package case. See [inventory checks](effectiveness.md#graph-checks-and-selection)
+for the scope and the `inventory.json` artifact.
+
 The repository cases score 130 runtime declarations. The image cases check ten
 executable version records and six exact tool inventories, including absent
 compilers or SDKs. For Java and .NET distributions the CycloneDX adapter reads

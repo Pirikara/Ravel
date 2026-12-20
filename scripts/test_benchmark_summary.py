@@ -60,17 +60,32 @@ class SummaryTests(unittest.TestCase):
         ]:
             source['faults'].append({'id': name, 'mode': 'test', 'state': 'detected' if ordinary else 'survived',
                                      'cases': [{'failed_metrics': []}], 'killed_by': ordinary,
-                                     'diagnostic_checks': 1, 'diagnostic_mismatches': diagnostics})
+                                     'diagnostic_checks': 1, 'diagnostic_mismatches': diagnostics,
+                                     'inventory_mismatches': [], 'inventory_differences': {}})
         summary = analysis.mutation_summary(source)
         text = '\n'.join(report.mutation_overview(summary, graphs) + analysis.mutation_report(summary))
         self.assertIn('1 / 3 種類を検出', text)
         self.assertIn('2 / 3 種類を検出', text)
         self.assertIn('bun-silent-orphans', text)
         self.assertIn('同じ変更を生成テストでは検出', text)
-        self.assertIn('0 / 1 | 0 / 1 | **未検出**', text)
+        self.assertIn('0 / 1 | 0 / 1 | 0 / 1 | **未検出**', text)
         self.assertNotIn('同じ変更を生成テストでは検出', '\n'.join(report.mutation_overview(summary)))
         summary['faults'][-1]['id'] = 'classic-dev-scope'
         self.assertNotIn('同じ変更を生成テストでは検出', '\n'.join(report.mutation_overview(summary, graphs)))
+
+    def test_inventory_witness_does_not_count_as_a_native_or_diagnostic_detection(self):
+        fault = {'id': 'nuget-unlinked-project', 'mode': 'test', 'state': 'survived',
+                 'cases': [{'failed_metrics': []}], 'killed_by': [], 'diagnostic_checks': 0,
+                 'diagnostic_mismatches': [], 'inventory_mismatches': ['x'],
+                 'inventory_differences': {'x': [{'extra': [['child', None]]}]}}
+        summary = analysis.mutation_summary({'state': 'completed', 'baseline': [{}], 'faults': [fault]})
+        self.assertEqual((summary['detected'], summary['with_diagnostics'], summary['combined_detected']), (0, 0, 1))
+        self.assertEqual(summary['minimum_combined_witnesses'], ['x'])
+        text = '\n'.join(report.mutation_overview(summary) + analysis.mutation_report(summary))
+        self.assertIn('0 / 1 | 1 / 1 | 対象外 | 入力全体で検出', text)
+        self.assertNotIn('未検出', text)
+        fault['killed_by'] = ['x']
+        self.assertEqual(analysis.mutation_summary({'state': 'completed', 'faults': [fault]})['combined_detected'], 1)
 
     def test_comparison_only_does_not_claim_zero_detections(self):
         text = '\n'.join(report.mutation_overview({'state': 'not_run'}))

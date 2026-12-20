@@ -16,6 +16,12 @@ import benchmark_corpus as corpus
 # Each seed changes exactly one production expression. Match-count and compile
 # failures are invalid experiments, not detected faults.
 FAULTS = {
+    'nuget-unlinked-project': {
+        'mode': 'unlinked-child-declarations', 'input': ['packages.lock.json', 'project.assets.json'],
+        'file': 'cmd/ravel/all.go',
+        'before': 'inputs = nugetRepo.Reconcile(inputs)',
+        'after': '// Leave restored project declarations separate.',
+    },
     'poetry-ignore-fork-ranges': {
         'mode': 'ambiguous-range-forks', 'input': 'poetry.lock',
         'file': 'internal/collectors/python/poetry.go',
@@ -89,7 +95,8 @@ def apply_fault(source, fault):
 def eligible(case, fault):
     if case['descriptor']['category'] != 'authored-contract' or not case['expected']['populations']:
         return False
-    return any(Path(ref['path']).name == fault['input'] for ref in case['descriptor']['target']['files'])
+    names = fault['input'] if isinstance(fault['input'], list) else [fault['input']]
+    return any(Path(ref['path']).name in names for ref in case['descriptor']['target']['files'])
 
 
 def failed_metrics(row):
