@@ -496,13 +496,29 @@ func TestOCIApkDatabaseOverlayAndWhiteout(t *testing.T) {
 	})
 	ociTestIndex(t, layout, manifest)
 	doc, output, code := ociTestScan(t, layout)
-	if code != 0 || doc.Coverage.Packages != 2 || doc.Coverage.Edges != 3 || doc.Coverage.GraphState != "partial" {
+	if code != 0 || doc.Coverage.Packages != 2 || doc.Coverage.Edges != 3 || doc.Coverage.GraphState != "complete_for_scope" || doc.Coverage.OriginState != "partial" {
 		t.Fatalf("OCI APK overlay failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 	}
+	names := make(map[string]string)
 	for _, component := range doc.Components {
+		names[component.ID] = component.Name
 		if !strings.Contains(component.Evidence[0].InputPath, "!/lib/apk/db/installed") || component.Evidence[0].Collector != "apk-installed" {
 			t.Fatalf("OCI APK evidence incorrect: %#v", component)
 		}
+	}
+	for _, issue := range doc.Coverage.Issues {
+		if issue.Code == "dependency_constraint_unverified" {
+			t.Fatalf("unverified numeric apk prefix after overlay: %#v", issue)
+		}
+	}
+	links := 0
+	for _, edge := range doc.Edges {
+		if edge.Kind == "depends_on" && names[edge.From] == "app" && names[edge.To] == "library" && edge.Condition == "" {
+			links++
+		}
+	}
+	if links != 1 {
+		t.Fatalf("expected one resolved app dependency after overlay: %#v", doc.Edges)
 	}
 	removed := ociTestLayout(t)
 	removedManifest := ociTestImage(t, removed, "linux", "amd64", []ociTestLayer{
