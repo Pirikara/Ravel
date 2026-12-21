@@ -130,11 +130,11 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 	noDefault := map[upstream.Coordinate]bool{}
 	for _, c := range doc.Components {
 		os := origins[c.ID]
-		if len(os) == 0 && !c.RegistryAmbiguous && c.PURLBasis != "source_ambiguous" && c.PURLBasis != "source_qualified" {
+		if len(os) == 0 && !blocked[c.ID] && !c.RegistryAmbiguous && c.PURLBasis != "source_ambiguous" && c.PURLBasis != "source_qualified" {
 			continue
 		}
 		key := packageKey(c)
-		if c.RegistryAmbiguous || !upstream.PublicPackage(key, c, os) || !upstream.RecordedRegistry(key, os) {
+		if blocked[c.ID] || c.RegistryAmbiguous || !upstream.PublicPackage(key, c, os) || !upstream.RecordedRegistry(key, os) {
 			noDefault[key] = true
 		}
 	}
@@ -178,6 +178,13 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 }
 
 var errLimit = errors.New("upstream request limit reached")
+
+func metadataRequestFailure(err error) metadataResult {
+	if errors.Is(err, errLimit) {
+		return metadataResult{Issue: "registry_metadata_request_limit"}
+	}
+	return metadataResult{Issue: "registry_metadata_unavailable"}
+}
 
 // One budget includes archived CRAN lookups and Maven parent requests.
 type requestBudget struct {

@@ -26,8 +26,9 @@ func RegistryEndpoint(k Coordinate, version string) (string, string) {
 	case "golang":
 		v := "v" + version
 		escaped, err := module.EscapePath(k.Name)
-		if err == nil && module.Check(k.Name, v) == nil {
-			return "https://proxy.golang.org/" + escaped + "/@v/" + url.PathEscape(v) + ".info", v
+		escapedVersion, versionErr := module.EscapeVersion(v)
+		if err == nil && versionErr == nil && module.Check(k.Name, v) == nil {
+			return "https://proxy.golang.org/" + escaped + "/@v/" + escapedVersion + ".info", v
 		}
 	case "nuget":
 		if registryNamePart.MatchString(k.Name) {

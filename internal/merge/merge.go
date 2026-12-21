@@ -85,12 +85,6 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 		if input.Coverage.OriginState != "complete_for_scope" {
 			allOriginComplete = false
 		}
-		for _, issue := range input.Coverage.Issues {
-			if issue.Scope == "" {
-				issue.Scope = input.Source
-			}
-			doc.Coverage.Issues = append(doc.Coverage.Issues, issue)
-		}
 		ids := map[string]string{"root": "root"}
 		if input.Root != nil && input.Root.Name != "" {
 			id := occurrenceID(input, "root")
@@ -126,6 +120,19 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 			componentVersions[component.ID] = component.Version
 			component.ID = id
 			doc.Components = append(doc.Components, component)
+		}
+		// Keep the original per-input diagnostics in Coverage.Inputs, but
+		// bind document-level occurrence references to the merged IDs.
+		for _, issue := range input.Coverage.Issues {
+			if id, ok := ids[issue.Name]; ok && issue.Name != "root" {
+				issue.Name = id
+			}
+			if id, ok := ids[issue.Scope]; ok && issue.Scope != "root" {
+				issue.Scope = id
+			} else if issue.Scope == "" {
+				issue.Scope = input.Source
+			}
+			doc.Coverage.Issues = append(doc.Coverage.Issues, issue)
 		}
 		for _, edge := range input.Edges {
 			from, fromOK := ids[edge.From]

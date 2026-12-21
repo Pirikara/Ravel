@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/upstream"
 )
 
 func TestRepositoriesEligibility(t *testing.T) {
@@ -226,6 +227,17 @@ func TestRegistryInferencePerOccurrence(t *testing.T) {
 		}
 		if tc.want == 2 && (got.Development[0].Status != "inferred_from_default_registry" || got.Development[1].Status != "registry_metadata_candidate") {
 			t.Errorf("merged evidence %+v", got.Development)
+		}
+	}
+}
+
+func TestExhaustedBudgetClassifiedByMetadataReaders(t *testing.T) {
+	for _, eco := range []string{"npm", "pypi", "gem"} {
+		q := query{url: "https://packages.example", key: upstream.Coordinate{Ecosystem: eco, Name: "leaf"}, version: "1.2.3", platform: "ruby"}
+		client := &http.Client{Transport: &requestBudget{}}
+		_, issue, err := q.lookup(t.Context(), Options{Client: client})
+		if err != nil || issue != "registry_metadata_request_limit" {
+			t.Errorf("%s: got %q, %v", eco, issue, err)
 		}
 	}
 }

@@ -143,7 +143,7 @@ func fetchRubyGems(ctx context.Context, client *http.Client, registry, name, ver
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return metadataResult{Issue: "registry_metadata_unavailable"}
+		return metadataRequestFailure(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.Request == nil || response.Request.URL.String() != endpoint {

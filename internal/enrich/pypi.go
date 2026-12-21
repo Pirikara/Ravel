@@ -132,7 +132,7 @@ func fetchPyPI(ctx context.Context, client *http.Client, registry, name, version
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return metadataResult{Issue: "registry_metadata_unavailable"}
+		return metadataRequestFailure(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.Request == nil || response.Request.URL.String() != endpoint {
@@ -143,7 +143,8 @@ func fetchPyPI(ctx context.Context, client *http.Client, registry, name, version
 		return metadataResult{Issue: "registry_metadata_unavailable"}
 	}
 	var metadata pyPIMetadata
-	if err := json.Unmarshal(data, &metadata); err != nil || !pythonProjectName.MatchString(metadata.Info.Name) || canonicalPythonName(metadata.Info.Name) != name || !upstream.SameRelease("pypi", version, metadata.Info.Version) {
+	if err := json.Unmarshal(data, &metadata); err != nil || !pythonProjectName.MatchString(metadata.Info.Name) || canonicalPythonName(metadata.Info.Name) != name ||
+		(metadata.Info.Version != version && !upstream.SameRelease("pypi", version, metadata.Info.Version)) {
 		return metadataResult{Issue: "registry_metadata_identity_mismatch"}
 	}
 	verified := false

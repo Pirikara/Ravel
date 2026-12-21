@@ -58,3 +58,27 @@ func TestDocumentsValidateOfficialNpmTarballAgainstPackage(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotBindsCoverageToNewOccurrenceIDs(t *testing.T) {
+	input := common.NewDocument("test.lock", "app", "npm", nil)
+	input.Components = []model.Component{{ID: "npm:leaf", Name: "leaf", Kind: "package"}}
+	input.Coverage.Issues = []model.Issue{
+		{Code: "source_unresolved", Name: "npm:leaf"},
+		{Code: "purl_source_ambiguous", Name: "leaf", Scope: "npm:leaf"},
+	}
+	for range 2 {
+		doc, err := Snapshot("combined", []model.Document{input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := doc.Components[0].ID
+		want := []model.Issue{
+			{Code: "purl_source_ambiguous", Name: "leaf", Scope: id},
+			{Code: "source_unresolved", Name: id, Scope: "test.lock"},
+		}
+		if !reflect.DeepEqual(doc.Coverage.Issues, want) || doc.Coverage.Inputs[0].Issues[0].Name != "npm:leaf" {
+			t.Fatalf("coverage: %+v", doc.Coverage)
+		}
+		input = doc
+	}
+}

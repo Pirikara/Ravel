@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -258,6 +259,42 @@ func TestNetworkAccessCompatibility(t *testing.T) {
 		access, err := read()
 		if err != nil || access.allowed != tt.allowed || opts.upstreamRequests != tt.requests {
 			t.Errorf("%v: access %+v requests %d error %v", tt.args, access, opts.upstreamRequests, err)
+		}
+	}
+}
+
+func TestMergedScanKeepsUnresolvedSources(t *testing.T) {
+	root := t.TempDir()
+	const unresolved = `{"lockfileVersion":3,"packages":{"":{"dependencies":{"leaf":"1.2.3"}},"node_modules/leaf":{"version":"1.2.3","resolved":"registry.npmjs.org"}}}`
+	const absent = `{"lockfileVersion":3,"packages":{"":{"dependencies":{"plain":"1.2.3"}},"node_modules/plain":{"version":"1.2.3"}}}`
+	for name, data := range map[string]string{"one": unresolved, "two": absent, "three": strings.ReplaceAll(absent, "plain", "leaf")} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeUpstreamInput(t, filepath.Join(dir, "package-lock.json"), []byte(data))
+	}
+	count := stubUpstreams(t, map[string]string{
+		"https://registry.npmjs.org/plain/1.2.3": `{"name":"plain","version":"1.2.3","repository":"https://github.com/acme/plain"}`,
+	})
+	out := filepath.Join(t.TempDir(), "scan.json")
+	for _, online := range []bool{true, false} {
+		args := []string{root, "--all", "--recursive", "--format", "ravel-json", "--output", out}
+		if online {
+			args = append(args, "--allow-network")
+		}
+		if rc := runScan(args); rc != 0 {
+			t.Fatal(rc)
+		}
+		if !online {
+			if rc := runEnrich([]string{out, "--allow-network", "--ecosystem", "all", "--output", out + ".json"}); rc != 0 {
+				t.Fatal(rc)
+			}
+			out += ".json"
+		}
+		doc, err := readRavelDocument(out)
+		if err != nil || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/acme/plain" || count.Swap(0) != 1 {
+			t.Fatalf("online=%v: %v, development=%+v, issues=%+v", online, err, doc.Development, doc.Coverage.Issues)
 		}
 	}
 }

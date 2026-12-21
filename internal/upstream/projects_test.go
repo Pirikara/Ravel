@@ -21,3 +21,10 @@ func TestSameRelease(t *testing.T) {
 		}
 	}
 }
+
+func TestGoRegistryVersionEscaping(t *testing.T) {
+	endpoint, version := RegistryEndpoint(Coordinate{Ecosystem: "golang", Name: "example.com/Leaf"}, "1.2.3-RC1")
+	if endpoint != "https://proxy.golang.org/example.com/!leaf/@v/v1.2.3-!r!c1.info" || version != "v1.2.3-RC1" {
+		t.Fatalf("endpoint %s, version %s", endpoint, version)
+	}
+}
