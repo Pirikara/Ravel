@@ -697,6 +697,11 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		return 2
 	}
 	if repositoryManager(selected) {
+		base := path
+		if !info.IsDir() {
+			base = filepath.Dir(path)
+		}
+		markRegistryOverrides(&doc, base)
 		attachLocalGit(&doc, path)
 	}
 	return writeScanResultWithProgress(doc, *format, *output, *report, *strict, progress, *document)

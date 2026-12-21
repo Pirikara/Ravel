@@ -199,3 +199,33 @@ func TestNoImplicitPublicDisclosure(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRegistryInferencePerOccurrence(t *testing.T) {
+	for _, tc := range []struct {
+		origin string
+		want   int
+	}{
+		{"https://api.nuget.org/v3/index.json", 2},
+		{"https://nuget.pkg.github.com/team/index.json", 0},
+	} {
+		doc := model.Document{Origins: []model.Origin{{Occurrence: "known", Kind: "declared_registry", Status: "declared", SafeURL: tc.origin}}}
+		for _, id := range []string{"unknown", "known"} {
+			doc.Components = append(doc.Components, model.Component{ID: id, Name: "Leaf", Kind: "package", PURL: "pkg:nuget/Leaf@1.2.3", Version: "1.2.3"})
+		}
+		var count atomic.Int32
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			count.Add(1)
+			if r.URL.String() != "https://api.nuget.org/v3-flatcontainer/leaf/1.2.3/leaf.nuspec" {
+				t.Errorf("unexpected URL %s", r.URL)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`<package><metadata><id>Leaf</id><version>1.2.3</version><repository url="https://github.com/acme/leaf"/></metadata></package>`))}, nil
+		})}
+		got, err := Repositories(t.Context(), doc, "nuget", Options{Client: client, MaxRequests: 1})
+		if err != nil || len(got.Development) != tc.want || int(count.Load()) != tc.want/2 || len(got.Origins) != 1 {
+			t.Fatalf("unexpected response %v %v requests %d", err, got.Development, count.Load())
+		}
+		if tc.want == 2 && (got.Development[0].Status != "inferred_from_default_registry" || got.Development[1].Status != "registry_metadata_candidate") {
+			t.Errorf("merged evidence %+v", got.Development)
+		}
+	}
+}

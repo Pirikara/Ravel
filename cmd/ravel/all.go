@@ -419,6 +419,7 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 		fmt.Fprintln(os.Stderr, "ravel: output and report cannot overwrite an included input")
 		return 2
 	}
+	markRegistryOverrides(&doc, path)
 	attachLocalGit(&doc, path)
 	return writeScanResultWithProgress(doc, format, output, report, strict, progress, options...)
 }

@@ -124,6 +124,9 @@ func baseOriginPURL(manager string, c model.Component) packageurl.PackageURL {
 	return *packageurl.NewPackageURL(typ, namespace, name, c.Version, nil, "")
 }
 
+// DefaultNuGetFeed recognizes the public service URLs used by PURL handling.
+func DefaultNuGetFeed(raw string) bool { return defaultOriginRepository("nuget", raw) }
+
 func defaultOriginRepository(typ, raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Port() != "" && u.Port() != "443" {

@@ -122,13 +122,25 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		}
 		return got
 	}
-	// An ecosystem alone cannot authorize external disclosure.
-	for _, source := range []string{"", "https://npm.pkg.github.com", "https://private.example/repo"} {
+	inferred := run(positive)
+	if len(inferred.Origins) != 0 || len(inferred.Development) != len(cases) || len(inferred.Coverage.Issues) != 0 {
+		t.Fatalf("default lookup changed origins or missed candidates: %+v %+v", inferred.Origins, inferred.Coverage.Issues)
+	}
+	expected := map[string]example{}
+	for _, tc := range cases {
+		expected[tc.id] = tc
+	}
+	for _, d := range inferred.Development {
+		tc, ok := expected[d.Occurrence]
+		if !ok || d.Status != "inferred_from_default_registry" || d.SafeURL != "https://"+tc.repository || d.Directory != tc.directory || d.Evidence.InputPath != tc.endpoint {
+			t.Errorf("incorrect default registry evidence: %+v", d)
+		}
+		delete(expected, d.Occurrence)
+	}
+	for _, source := range []string{"https://npm.pkg.github.com", "https://private.example/repo"} {
 		doc.Origins = nil
-		if source != "" {
-			for _, tc := range cases {
-				doc.Origins = append(doc.Origins, model.Origin{Occurrence: tc.id, Kind: "declared_registry", Status: "declared", SafeURL: source})
-			}
+		for _, tc := range cases {
+			doc.Origins = append(doc.Origins, model.Origin{Occurrence: tc.id, Kind: "declared_registry", Status: "declared", SafeURL: source})
 		}
 		if skipped := run(nil); len(skipped.Development) != 0 {
 			t.Fatalf("unexpected metadata for %q", source)
@@ -174,7 +186,7 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		delete(byID, issue.Scope)
 	}
 	if path := os.Getenv("RAVEL_UPSTREAM_BENCHMARK_SUMMARY"); path != "" && !t.Failed() {
-		s := fmt.Sprintf("### 上流リポジトリの補完（独立したオフライン検証）\n\n- 取得先URL・サブディレクトリ・根拠が一致 **%d/%d**\n- 別バージョンまたは別UUIDの情報を採用しなかった **%d/%d**\n- 取得元不明・GitHub Packages・社内レジストリでの外部照会 **0件**\n\n公開サービスの応答を模した固定データを使っています。共有コーパスの件数には含めません。\n", len(got.Development), len(cases), len(miss.Coverage.Issues), len(cases))
+		s := fmt.Sprintf("### 上流リポジトリの補完（独立したオフライン検証）\n\n- 取得先URL・サブディレクトリ・根拠が一致 **%d/%d**\n- 別バージョンまたは別UUIDの情報を採用しなかった **%d/%d**\n- 既定レジストリを推定して取得し、実際の取得元と区別 **%d/%d**\n- GitHub Packages・社内レジストリでの外部照会 **0件**\n\n公開サービスの応答を模した固定データを使っています。共有コーパスの件数には含めません。\n", len(got.Development), len(cases), len(miss.Coverage.Issues), len(cases), len(inferred.Development), len(cases))
 		writeUpstreamInput(t, path, []byte(s))
 	}
 }

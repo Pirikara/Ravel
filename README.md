@@ -105,7 +105,7 @@ Replace `package-name` with a package name or component ID from the scan. Open `
 
 Native JSON retains conditional relationships, source records, runtime declarations, and coverage details. Registry and distribution sources stay separate from development repositories. The [evidence model](docs/reference/evidence.md) explains what each record establishes.
 
-To look up missing [development repositories](docs/guides/resolution.md#enrich-upstream-repository-evidence) across 14 ecosystems, add `--enrich --network allow` to a scan or run the following on a saved inventory. Lookups send package names and versions to the corresponding public registry service only when the inventory records a matching source. Packages with unknown registries and scoped npm packages stay local in this mode.
+To look up missing [development repositories](docs/guides/resolution.md#enrich-upstream-repository-evidence) across 14 ecosystems, add `--enrich --network allow` to a scan or run the following on a saved inventory. These lookups send eligible package names and versions to public registry services. If the input omits the source, Ravel can query the ecosystem default and label the result as inferred. Review private inventories before enabling lookups.
 
 ```sh
 ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.ravel.json

@@ -69,7 +69,7 @@ digest, or evidence-only changes do not change the repository's semantic identit
 | Ecosystem selector | Source of repository evidence |
 | --- | --- |
 | `npm`, `pypi`, `rubygems` | npm, PyPI and RubyGems metadata with tarball URL, artifact digest or platform checks where applicable. A contradictory registry response stops the lookup. |
-| `go` | GitHub module paths are interpreted locally. Releases with a recorded public Go proxy use the proxy's version-specific `.info` file and its Git origin. |
+| `go` | GitHub module paths are interpreted locally. Other eligible releases use the public Go proxy's version-specific `.info` file and its Git origin. |
 | `cargo` | crates.io release repository |
 | `nuget` | nuget.org package manifest (`.nuspec`) repository |
 | `maven` | Maven Central POM SCM URL or Git connection. When SCM is absent, Ravel checks up to two parents with the same group and version. Inherited candidates carry the parent POM URL and the method `maven-parent-scm`. |
@@ -81,7 +81,9 @@ digest, or evidence-only changes do not change the repository's semantic identit
 | `cran` | Matching current or archived package DESCRIPTION |
 | `cocoapods` | Release podspec Git URL from the public Specs index |
 
-The table describes metadata readers. A reader can be used only when a scan supplies sufficient evidence. Many lockfiles omit the registry. For example, a static Maven dependency tree alone cannot establish use of Central. A public registry record is a declaration or observation, and cannot certify the visibility of a package. Multi-ecosystem lookups skip all scoped npm names, even public ones. The targeted registry and tool modes are described in the [enrichment guide](../guides/resolution.md#enrich-upstream-repository-evidence).
+When the input identifies a package and version but omits its registry, Ravel can use the corresponding public service in the table. A successful lookup carries `inferred_from_default_registry` and the response evidence. The development URL is a candidate. A same-name private package may exist, and a matching public release does not establish where the observed package came from. A recorded private or conflicting source blocks fallback.
+
+Repository scans flag relevant npm and NuGet overrides with `registryAmbiguous: true`. Ravel checks the default registry in `.npmrc` and `.yarnrc.yml`, sources and mapping in NuGet configuration files, and restore sources in `project.assets.json`. It checks project files up to the scan root. It does not evaluate every package manager setting, environment variable, user configuration or build-time override. Scanning an image or a saved inventory cannot reconstruct configuration omitted from that input. See [enrichment and privacy](../guides/resolution.md#enrich-upstream-repository-evidence).
 
 `registry_metadata` identifies the original registry checks. `registry_metadata_candidate` marks a public association that does not verify the installed artifact. The evidence records the metadata URL, field, digest and observation time. `inferred_from_module_path` reuses local evidence. GitHub tree URLs under main or master can identify a monorepo directory. Missing links and unsupported repository URL shapes can leave a package without a candidate.
 
@@ -90,9 +92,7 @@ The table describes metadata readers. A reader can be used only when a scan supp
 Ruby code is not evaluated. Computed metadata values and unsupported Ruby syntax
 remain unresolved. Python build hooks and dynamic metadata are not executed. Static
 Cargo workspace inheritance and inherited Maven parent SCM values are not
-resolved by these manifest readers. The static readers use local metadata only. The dedicated
-`enrich --ecosystem pypi` mode requires a declared index and a matching release
-artifact SHA-256 for package lookups.
+resolved by these manifest readers. The static readers use local metadata only. An explicit PyPI registry override requires a declared index and a matching release artifact SHA-256 for package lookups.
 
 All links describe declarations or candidates. They do not certify that the
 repository is authoritative, that the installed bytes came from it, or that a

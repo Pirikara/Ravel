@@ -29,18 +29,19 @@ var registries = []registry{
 	{"rubygems", "https://rubygems.org", RubyGems},
 }
 
-// Repositories preserves the existing single-registry modes and their artifact
-// checks. Multi-ecosystem scans only use built-in public endpoints.
+// Repositories uses the same package lookup policy for scans and saved SBOMs.
+// An explicit registry override remains restricted to its matching records.
 func Repositories(ctx context.Context, doc model.Document, ecosystem string, opts Options) (model.Document, error) {
 	if opts.MaxRequests < 1 || opts.MaxRequests > 10000 {
 		return model.Document{}, errors.New("max requests must be between 1 and 10000")
 	}
+	var toolRegistry string
 	for _, r := range registries {
 		if ecosystem == r.name {
-			if opts.RegistryURL == "" {
-				opts.RegistryURL = r.url
+			if opts.RegistryURL != "" {
+				return r.lookup(ctx, doc, opts)
 			}
-			return r.lookup(ctx, doc, opts)
+			toolRegistry = r.url
 		}
 	}
 	if ecosystem == "golang" {
@@ -49,7 +50,7 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 	if !slices.Contains(strings.Split(Ecosystems, "|"), ecosystem) {
 		return model.Document{}, fmt.Errorf("unsupported enrichment ecosystem %q", ecosystem)
 	}
-	if opts.IncludeTools || opts.RegistryURL != "" {
+	if opts.IncludeTools && toolRegistry == "" || opts.RegistryURL != "" {
 		return model.Document{}, errors.New("--include-tools and --registry require a single npm, pypi or rubygems ecosystem")
 	}
 	budget := &requestBudget{base: http.DefaultTransport}
@@ -66,7 +67,34 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 	for _, o := range doc.Origins {
 		origins[o.Occurrence] = append(origins[o.Occurrence], o)
 	}
+	// A rejected or ambiguous declaration is not an absent declaration.
+	blocked := map[string]bool{}
+	for _, issue := range doc.Coverage.Issues {
+		switch issue.Code {
+		case "ambiguous_source", "unsafe_or_invalid_source", "source_unresolved", "registry_url_unresolved",
+			"renv_repository_unresolved", "mix_registry_unverified", "purl_source_ambiguous":
+			if issue.Name != "" {
+				blocked[issue.Name] = true
+			}
+			if issue.Scope != "" {
+				blocked[issue.Scope] = true
+			}
+		}
+	}
 	selected := upstream.Normalize(ecosystem, "").Ecosystem
+	// A package may occur in several independently scanned projects. Never
+	// disclose a known private name through an unattributed sibling.
+	noDefault := map[upstream.Coordinate]bool{}
+	for _, c := range doc.Components {
+		os := origins[c.ID]
+		if len(os) == 0 && !c.RegistryAmbiguous && c.PURLBasis != "source_ambiguous" && c.PURLBasis != "source_qualified" {
+			continue
+		}
+		key := packageKey(c)
+		if c.RegistryAmbiguous || !upstream.PublicPackage(key, c, os) || !upstream.RecordedRegistry(key, os) {
+			noDefault[key] = true
+		}
+	}
 	var pending []model.Component
 	for _, c := range doc.Components {
 		if known[c.ID] || c.Kind != "package" && c.Kind != "module" {
@@ -82,7 +110,14 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 				continue
 			}
 		}
-		if c.Version == "" || !upstream.RecordedRegistry(key, origins[c.ID]) {
+		if c.Version == "" || c.RegistryAmbiguous || blocked[c.ID] || len(origins[c.ID]) == 0 && (blocked[c.Name] || blocked[key.Name]) {
+			continue
+		}
+		// Never fall back from a private, conflicting or unrecognised source.
+		if len(origins[c.ID]) != 0 && !upstream.RecordedRegistry(key, origins[c.ID]) {
+			continue
+		}
+		if len(origins[c.ID]) == 0 && noDefault[key] {
 			continue
 		}
 		// Public and private scopes share the npm registry hostname.
@@ -92,6 +127,13 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 		pending = append(pending, c)
 	}
 	queryReleases(ctx, &doc, pending, origins, opts)
+	if opts.IncludeTools {
+		now := opts.Now
+		if now == nil {
+			now = time.Now
+		}
+		enrichTools(ctx, &doc, ecosystem, toolRegistry, opts.Client, now, max(0, int(budget.left.Load())))
+	}
 	return doc, nil
 }
 
@@ -312,6 +354,11 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 				}
 				seen[key] = true
 				source.Occurrence = id
+				// A single query may cover both declared and inferred occurrences.
+				// Keep the distinction even when the returned release matches.
+				if len(origins[id]) == 0 {
+					source.Status = "inferred_from_default_registry"
+				}
 				doc.Development = append(doc.Development, source)
 			}
 		}

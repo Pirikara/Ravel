@@ -21,17 +21,17 @@ import (
 const npmLeafURL = "https://registry.npmjs.org/leaf/1.2.3"
 const npmLeafResponse = `{"name":"leaf","version":"1.2.3","dist":{"tarball":"https://registry.npmjs.org/leaf/-/leaf-1.2.3.tgz"},"repository":"https://github.com/acme/leaf"}`
 
-func TestScanSkipsUnattributedNuGet(t *testing.T) {
+func TestScanInfersNuGetRegistry(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "packages.lock.json")
 	writeUpstreamInput(t, lock, []byte(`{"version":1,"dependencies":{"net8.0":{"Leaf":{"type":"Direct","resolved":"1.2.3"}}}}`))
-	count := stubUpstreams(t, nil)
+	count := stubUpstreams(t, map[string]string{nugetEndpoint: nugetResponse})
 	output := filepath.Join(dir, "out.json")
 	if rc := runScan([]string{lock, "--network", "allow", "--enrich", "--format", "ravel-json", "--output", output}); rc != 0 {
 		t.Fatal(rc)
 	}
 	doc, err := readRavelDocument(output)
-	if err != nil || len(doc.Components) != 1 || len(doc.Development) != 0 || count.Load() != 0 {
+	if err != nil || len(doc.Components) != 1 || len(doc.Origins) != 0 || len(doc.Development) != 1 || doc.Development[0].Status != "inferred_from_default_registry" || doc.Development[0].SafeURL != "https://github.com/acme/nuget" || count.Load() != 1 {
 		t.Fatalf("unknown NuGet feed: %v, %d requests", err, count.Load())
 	}
 }
@@ -119,9 +119,9 @@ func TestScanEnrichInstalledImagePackage(t *testing.T) {
 		return b.Bytes()
 	}
 	layer := archive(map[string][]byte{
-		"app/node_modules/leaf/package.json":     []byte(`{"name":"leaf","version":"1.2.3","_resolved":"https://registry.npmjs.org/leaf/-/leaf-1.2.3.tgz"}`),
-		"app/node_modules/internal/package.json": []byte(`{"name":"internal","version":"1.2.3"}`),
-		"app/node_modules/custom/package.json":   []byte(`{"name":"custom","version":"1.2.3","_resolved":"https://npm.pkg.github.com/custom/-/custom-1.2.3.tgz"}`),
+		"app/node_modules/leaf/package.json":   []byte(`{"name":"leaf","version":"1.2.3","_resolved":"https://registry.npmjs.org/leaf/-/leaf-1.2.3.tgz"}`),
+		"app/node_modules/plain/package.json":  []byte(`{"name":"plain","version":"1.2.3"}`),
+		"app/node_modules/custom/package.json": []byte(`{"name":"custom","version":"1.2.3","_resolved":"https://npm.pkg.github.com/custom/-/custom-1.2.3.tgz"}`),
 	})
 	config := fmt.Sprintf(`{"architecture":"arm64","os":"linux","config":{},"rootfs":{"type":"layers","diff_ids":["sha256:%x"]}}`, sha256.Sum256(layer))
 	dir := t.TempDir()
@@ -130,13 +130,23 @@ func TestScanEnrichInstalledImagePackage(t *testing.T) {
 		"layer.tar": layer, "config.json": []byte(config),
 		"manifest.json": []byte(`[{"Config":"config.json","RepoTags":[],"Layers":["layer.tar"]}]`),
 	}))
-	count := stubUpstreams(t, map[string]string{npmLeafURL: npmLeafResponse})
+	count := stubUpstreams(t, map[string]string{
+		npmLeafURL:                               npmLeafResponse,
+		"https://registry.npmjs.org/plain/1.2.3": `{"name":"plain","version":"1.2.3","repository":"https://github.com/acme/plain"}`,
+	})
 	if rc := runScan([]string{image, "--manager", "oci", "--no-cache", "--platform", "linux/arm64", "--enrich", "--network", "allow", "--format", "ravel-json", "--output", output}); rc != 0 {
 		t.Fatal(rc)
 	}
 	doc, err := readRavelDocument(output)
-	if err != nil || len(doc.Components) != 3 || count.Load() != 1 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/acme/leaf" {
+	if err != nil || len(doc.Components) != 3 || count.Load() != 2 || len(doc.Development) != 2 {
 		t.Fatalf("image enrichment: %v %+v", err, doc.Development)
+	}
+	got := map[string]string{}
+	for _, d := range doc.Development {
+		got[d.SafeURL] = d.Status
+	}
+	if got["https://github.com/acme/leaf"] != "registry_metadata" || got["https://github.com/acme/plain"] != "inferred_from_default_registry" {
+		t.Errorf("image sources: %v", got)
 	}
 }
 
@@ -159,5 +169,45 @@ func TestScanEnrichmentHonorsParentCancellation(t *testing.T) {
 	doc.Origins = []model.Origin{{Occurrence: "n", Kind: "declared_registry", Status: "declared", SafeURL: "https://api.nuget.org/v3/index.json"}}
 	if err := prepareDocument(ctx, &doc, "out.json", "", documentOptions{Operation: "scan", upstreamRequests: 1}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled enrichment: %v", err)
+	}
+}
+
+func TestRegistrySettingsPreventDefaultLookups(t *testing.T) {
+	const nuget = `{"version":1,"dependencies":{"net8.0":{"Leaf":{"type":"Direct","resolved":"1.2.3"}}}}`
+	const npm = `{"lockfileVersion":3,"packages":{"":{"dependencies":{"leaf":"1.2.3"}},"node_modules/leaf":{"version":"1.2.3"}}}`
+	for _, tc := range []struct{ config, settings, file, data string }{
+		{"NuGet.Config", `<configuration><packageSources><add key="private" value="https://private.example/index.json"/></packageSources></configuration>`, "packages.lock.json", nuget},
+		{".npmrc", "registry=https://private.example/", "package-lock.json", npm},
+		{".yarnrc.yml", "npmRegistryServer: https://private.example/", "package-lock.json", npm},
+		{"", "", "project.assets.json", `{"version":3,"targets":{"net8.0":{"Leaf/1.2.3":{"type":"package"}}},"project":{"restore":{"sources":{"https://private.example/index.json":{}}}}}`},
+	} {
+		t.Run(tc.file+tc.config, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.config != "" {
+				writeUpstreamInput(t, filepath.Join(root, tc.config), []byte(tc.settings))
+			}
+			child := filepath.Join(root, "sub")
+			if err := os.Mkdir(child, 0700); err != nil {
+				t.Fatal(err)
+			}
+			lock := filepath.Join(child, tc.file)
+			writeUpstreamInput(t, lock, []byte(tc.data))
+			out := filepath.Join(t.TempDir(), "scan.json")
+			count := stubUpstreams(t, nil)
+			args := []string{root, "--all", "--recursive"}
+			if tc.config == "" {
+				args = []string{lock}
+			}
+			if rc := runScan(append(args, "--enrich", "--network", "allow", "--format", "ravel-json", "--output", out)); rc != 0 {
+				t.Fatalf("scan returned %d", rc)
+			}
+			doc, err := readRavelDocument(out)
+			if err != nil || len(doc.Components) != 1 || !doc.Components[0].RegistryAmbiguous || len(doc.Origins) != 0 {
+				t.Fatalf("registry config %v %+v", err, doc.Components)
+			}
+			if rc := runEnrich([]string{out, "--network", "allow", "--ecosystem", "all", "--output", out + ".json"}); rc != 0 || count.Load() != 0 {
+				t.Fatalf("enrich returned %d requests %d", rc, count.Load())
+			}
+		})
 	}
 }

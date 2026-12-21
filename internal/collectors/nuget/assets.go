@@ -22,6 +22,9 @@ type assetsFile struct {
 	} `json:"libraries"`
 	ProjectFileDependencyGroups map[string][]string `json:"projectFileDependencyGroups"`
 	Project                     struct {
+		Restore struct {
+			Sources json.RawMessage `json:"sources"`
+		} `json:"restore"`
 		Frameworks map[string]struct {
 			Dependencies map[string]json.RawMessage `json:"dependencies"`
 		} `json:"frameworks"`
@@ -52,6 +55,16 @@ func collectAssets(file, project string, restored restoredProjects) (model.Docum
 		return model.Document{}, fmt.Errorf("unsupported project.assets.json version or missing targets")
 	}
 	doc := common.NewDocument(file, project, "nuget", data)
+	ambiguous := false
+	if raw := assets.Project.Restore.Sources; len(raw) > 0 {
+		var sources map[string]json.RawMessage
+		ambiguous = json.Unmarshal(raw, &sources) != nil || len(sources) == 0
+		for source := range sources {
+			if !common.DefaultNuGetFeed(source) {
+				ambiguous = true
+			}
+		}
+	}
 	multi := len(assets.Targets) > 1
 	if multi {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: "multiple target frameworks"})
@@ -100,6 +113,7 @@ func collectAssets(file, project string, restored restoredProjects) (model.Docum
 			} else {
 				component.PURL = packageurl.NewPackageURL("nuget", "", name, version, nil, "").ToString()
 				component.PURLBasis = "ecosystem_inferred"
+				component.RegistryAmbiguous = ambiguous
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: name})
 			}
 			if lib, ok := assets.Libraries[key]; ok && !isProject {

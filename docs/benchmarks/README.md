@@ -11,9 +11,10 @@ A full run also checks upstream repository associations separately from the shar
 corpus. `TestUpstreamRepositoryBenchmark` exercises the CLI against fixed responses
 for 14 ecosystems. It checks the URL, directory, occurrence and evidence, then
 repeats with a different release or Julia UUID to detect false associations.
-The same inputs with missing sources, GitHub Packages or private registry
-records must produce zero outgoing requests. The positive fixtures explicitly
-supply registry evidence. These checks measure metadata interpretation. They do not measure public service
+The same inputs with no registry must produce inferred repository candidates
+and leave the distribution origins empty. GitHub Packages and private registry
+records must produce zero outgoing requests. These checks measure metadata
+interpretation. They do not measure public service
 availability or whether a repository actually built an artifact.
 
 ```sh

@@ -39,13 +39,15 @@ ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.r
 jq '.development[]? | {occurrence, safeUrl, directory, status, evidence}' enriched.ravel.json
 ```
 
-**What leaves the machine?** In `scan --enrich` and `enrich --ecosystem all`, Ravel sends eligible package names and versions to the corresponding registry service. It requires a matching registry or download URL recorded for the specific package. Private registries, conflicting sources, local dependencies, patched packages, Go replacements and scoped npm packages are skipped. Ravel does not query deps.dev for these lookups, even if the registry has no repository link.
+**What leaves the machine?** Enrichment can send package names and versions to public registry services. Ravel first uses local repository evidence. If a package records a supported public registry or download URL, Ravel uses that registry's metadata service. If the source is missing, Ravel can query the [ecosystem default](../reference/upstream-repositories.md#optional-public-lookups). These SBOM lookups never fall back to deps.dev.
 
-A bare PURL, a configured list of feeds and a package name alone are insufficient. For example, a NuGet lockfile with no feed information or an installed npm package with no source record will receive no network lookup. The SBOM still includes the package and any locally recorded development repository. See the [provider and evidence table](../reference/upstream-repositories.md#optional-public-lookups).
+For example, a NuGet lockfile often omits feed information. If nuget.org supplies a repository link for the package and version, the resulting `development` entry has `status: inferred_from_default_registry`. The original `origins`, PURL and coverage limits remain unchanged.
+
+**Private projects.** Ravel skips recorded private registries, ambiguous sources, local dependencies, Go replacements, patched packages and scoped npm names in automatic lookups. It also checks for selected project overrides, including local npm and Yarn registry settings, NuGet package sources and source mapping. A saved SBOM only carries the evidence available when it was generated. Private names can still be sent when the source is absent and a custom registry was configured elsewhere. Omit enrichment if those names must remain local.
 
 `--max-requests N` sets a shared budget (default 1,000, range 1–10,000). Requests use HTTPS, bounded responses and deadlines, without redirects or credentials. Unavailable results, mismatches and exhausted budgets appear in coverage. Use `--strict` to return exit code 3 on coverage issues.
 
-For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. Selecting `rubygems`, `npm` or `pypi` explicitly uses the original registry checks and accepts `--registry HTTPS_URL` and `--include-tools`. These targeted modes can query the selected registry for matching records, including scoped npm tarballs. These options are unavailable in `all` and the other single-ecosystem modes.
+For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. The `rubygems`, `npm` and `pypi` selectors also accept `--registry HTTPS_URL` and `--include-tools`. An explicit registry override restricts package requests to matching recorded sources, including matching scoped npm tarballs. It disables default-registry inference for packages.
 
 ### Look up pinned tools
 
