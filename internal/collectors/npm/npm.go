@@ -160,6 +160,9 @@ func Collect(file, project string) (model.Document, error) {
 		}
 		if common.DefaultNpmRegistry(meta.Resolved) {
 			component.PURL = common.NpmPURL(name, meta.Version)
+		} else if meta.Resolved == "" && !local && exactNpmVersion.MatchString(meta.Version) {
+			component.PURL = common.NpmPURL(name, meta.Version)
+			component.PURLBasis = "ecosystem_inferred"
 		}
 		entries[location] = &item{location: location, data: meta, ref: ref}
 		doc.Components = append(doc.Components, component)

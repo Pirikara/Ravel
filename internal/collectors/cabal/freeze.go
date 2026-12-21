@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	packageurl "github.com/package-url/packageurl-go"
+
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -98,7 +100,9 @@ func CollectFreeze(filename, project string) (model.Document, error) {
 		evidence := baseEvidence
 		evidence.Pointer = fmt.Sprintf("/constraints/%d", i)
 		id := "cabal-freeze:" + common.ID(filename+"\x00"+key+"\x00"+version)
-		doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: name, Version: version, Evidence: []model.Evidence{evidence}})
+		doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: name, Version: version,
+			PURL: packageurl.NewPackageURL("hackage", "", name, version, nil, "").ToString(), PURLBasis: "ecosystem_inferred",
+			Evidence: []model.Evidence{evidence}})
 		doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "pinned", Evidence: evidence})
 		if len(doc.Components) > 100000 {
 			return model.Document{}, errors.New("Cabal freeze file has too many package pins")

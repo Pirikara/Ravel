@@ -217,16 +217,9 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 				model.Issue{Code: "unresolved_dependency", Name: name},
 				model.Issue{Code: "version_unresolved", Name: name})
 		}
-		qualifiers := packageurl.Qualifiers{}
-		if typ != "" && typ != "jar" {
-			qualifiers = append(qualifiers, packageurl.Qualifier{Key: "type", Value: typ})
-		}
-		if classifier != "" {
-			qualifiers = append(qualifiers, packageurl.Qualifier{Key: "classifier", Value: classifier})
-		}
 		doc.Components = append(doc.Components, model.Component{
 			ID: ref, Kind: "package", Name: name, Version: version, Evidence: evidence,
-			PURL:      packageurl.NewPackageURL("maven", group, artifact, version, qualifiers, "").ToString(),
+			PURL:      mavenPURL(group, artifact, version, typ, classifier),
 			PURLBasis: "ecosystem_inferred",
 		})
 		doc.Edges = append(doc.Edges, model.Edge{From: "root", To: ref, Kind: "direct", Condition: condition, Evidence: ev})
@@ -328,4 +321,15 @@ func expandPOMValue(value string, properties pomProperties) (string, bool) {
 		value = value[:start] + replacement + value[end+1:]
 	}
 	return value, false
+}
+
+func mavenPURL(group, artifact, version, typ, classifier string) string {
+	qualifiers := packageurl.Qualifiers{}
+	if typ != "" && typ != "jar" {
+		qualifiers = append(qualifiers, packageurl.Qualifier{Key: "type", Value: typ})
+	}
+	if classifier != "" {
+		qualifiers = append(qualifiers, packageurl.Qualifier{Key: "classifier", Value: classifier})
+	}
+	return packageurl.NewPackageURL("maven", group, artifact, version, qualifiers, "").ToString()
 }

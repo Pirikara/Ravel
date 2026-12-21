@@ -86,6 +86,9 @@ func collectV1(file, project string, data []byte) (model.Document, error) {
 			}
 			if version != "" && common.DefaultNpmRegistry(meta.Resolved) {
 				component.PURL = common.NpmPURL(name, version)
+			} else if meta.Resolved == "" && version != "" {
+				component.PURL = common.NpmPURL(name, version)
+				component.PURLBasis = "ecosystem_inferred"
 			}
 			doc.Components = append(doc.Components, component)
 			source := meta.Resolved

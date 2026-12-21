@@ -32,7 +32,7 @@ func TestCabalFreezeCLI(t *testing.T) {
 	names := map[string]bool{}
 	for _, pkg := range basic.Components {
 		names[pkg.Name+"@"+pkg.Version] = true
-		if pkg.PURL != "" || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
+		if pkg.PURL != "pkg:hackage/"+pkg.Name+"@"+pkg.Version || pkg.PURLBasis != "ecosystem_inferred" || len(basic.Origins) != 0 || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
 			t.Fatalf("Cabal package origin or evidence: %#v", pkg)
 		}
 	}

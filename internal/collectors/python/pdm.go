@@ -101,6 +101,10 @@ func CollectPDM(file, project string) (model.Document, error) {
 		byRef[ref] = pkg
 		ev := common.Evidence(file, "pdm-lock", fmt.Sprintf("/package/%d", i), data)
 		component := model.Component{ID: ref, Kind: "package", Name: pkg.Name, Version: pkg.Version, Evidence: []model.Evidence{ev}}
+		if pkg.Git == "" && pkg.URL == "" && pkg.Path == "" && !pkg.hasArtifactURL() {
+			component.PURL = DistributionPURL(pkg.Name, pkg.Version)
+			component.PURLBasis = "ecosystem_inferred"
+		}
 		doc.Components = append(doc.Components, component)
 		if pkg.Marker != "" || pkg.RequiresPython != "" || len(pkg.Extras) > 0 || hasNonDefaultGroup(pkg.Groups) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: pkg.Name})
@@ -281,6 +285,15 @@ func appendPDMCondition(condition, item string) string {
 		return item
 	}
 	return condition + " && " + item
+}
+
+func (p pdmPackage) hasArtifactURL() bool {
+	for _, f := range p.Files {
+		if f.URL != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func addPDMOrigins(doc *model.Document, node pdmNode, ev model.Evidence) {

@@ -46,6 +46,9 @@ func checkOccurrences(t *testing.T, mask int, doc model.Document, want map[strin
 		if !ok || seen[key] || c.Name != w.name || c.Version != w.version || c.Platform != w.platform || c.PURL != w.purl {
 			t.Fatalf("mask=%#x: occurrence %q got %s@%s %q %q want %+v", mask, key, c.Name, c.Version, c.Platform, c.PURL, w)
 		}
+		if w.download == "" && strings.HasPrefix(w.purl, "pkg:npm/") && c.PURLBasis != "ecosystem_inferred" {
+			t.Fatalf("mask=%#x: occurrence %q got PURL basis %q, want ecosystem_inferred", mask, key, c.PURLBasis)
+		}
 		seen[key] = true
 		byID[c.ID] = key
 		if w.download != "" {
@@ -145,7 +148,7 @@ func TestNpmOccurrences(t *testing.T) {
 				rows = append(rows, member(path+"/node_modules/"+key, object{"name": "shared", "version": version, "resolved": url, "integrity": "sha512-" + base64.StdEncoding.EncodeToString(digest[:])}))
 				from := "/packages/node_modules~1" + parent
 				to := from + "~1node_modules~1" + key
-				want[from] = occurrence{name: parent, version: "1.0.0"}
+				want[from] = occurrence{name: parent, version: "1.0.0", purl: "pkg:npm/" + parent + "@1.0.0"}
 				want[to] = occurrence{name: "shared", version: version, download: url, digest: fmt.Sprintf("%x", digest), purl: "pkg:npm/shared@" + version + "?download_url=https:%2F%2F" + host + ".example.invalid%2Fshared.tgz"}
 				edges = append(edges, relation{"root", from, "direct", ""})
 				if right && selector == "conflict" {
