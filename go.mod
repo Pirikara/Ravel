@@ -18,7 +18,7 @@ require (
 	github.com/aws/smithy-go v1.31.2
 	github.com/evanw/esbuild v0.28.2
 	github.com/google/go-containerregistry v0.22.1
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/package-url/packageurl-go v0.1.7
 	github.com/pandatix/go-cvss v0.6.4
 	github.com/pelletier/go-toml/v2 v2.4.3
