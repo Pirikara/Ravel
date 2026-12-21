@@ -275,7 +275,7 @@ func PublicPackage(k Coordinate, c model.Component, origins []model.Origin) bool
 	}
 	if c.PURL != "" {
 		p, err := packageurl.FromString(c.PURL)
-		if err != nil || p.Type == "generic" || p.Version != "" && !sameRelease(k.Ecosystem, c.Version, p.Version) {
+		if err != nil || p.Type == "generic" || p.Version != "" && !SameRelease(k.Ecosystem, c.Version, p.Version) {
 			return false
 		}
 		q := p.Qualifiers.Map()
@@ -292,4 +292,26 @@ func PublicPackage(k Coordinate, c model.Component, origins []model.Origin) bool
 		}
 	}
 	return IdentityIssue(k, c, origins) == ""
+}
+
+// RecordedRegistry requires positive evidence for this occurrence. An
+// ecosystem, a bare PURL or a configured list of feeds is insufficient.
+func RecordedRegistry(k Coordinate, origins []model.Origin) bool {
+	for _, o := range origins {
+		switch o.Kind {
+		case "declared_registry", "registry_identity", "download_url":
+		default:
+			continue
+		}
+		switch o.Status {
+		case "declared", "recorded_in_install_metadata", "confirmed", "correlated_from_lockfile":
+		default:
+			continue
+		}
+		u, err := url.Parse(o.SafeURL)
+		if err == nil && publicRegistry(k.Ecosystem, u) {
+			return true
+		}
+	}
+	return false
 }

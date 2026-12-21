@@ -82,54 +82,27 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 				continue
 			}
 		}
-		if c.Version != "" {
-			pending = append(pending, c)
+		if c.Version == "" || !upstream.RecordedRegistry(key, origins[c.ID]) {
+			continue
 		}
-	}
-	if selected == "all" {
-		// Keep the stronger tarball, hash and platform checks where they apply.
-		// Never downgrade a contradictory registry response to a name-only match.
-		for _, r := range registries {
-			sub := model.Document{}
-			for _, c := range pending {
-				if packageKey(c).Ecosystem != upstream.Normalize(r.name, "").Ecosystem {
-					continue
-				}
-				sub.Components = append(sub.Components, c)
-				sub.Origins = append(sub.Origins, origins[c.ID]...)
-			}
-			if len(sub.Components) == 0 || budget.left.Load() <= 0 {
-				continue
-			}
-			local := opts
-			local.MaxRequests = int(budget.left.Load())
-			local.RegistryURL = r.url
-			got, err := r.lookup(ctx, sub, local)
-			if err != nil {
-				return model.Document{}, err
-			}
-			for _, d := range got.Development {
-				known[d.Occurrence] = true
-			}
-			for _, i := range got.Coverage.Issues {
-				if i.Scope != "" {
-					known[i.Scope] = true
-				}
-			}
-			doc.Development = append(doc.Development, got.Development...)
-			doc.Coverage.Issues = append(doc.Coverage.Issues, got.Coverage.Issues...)
+		// Public and private scopes share the npm registry hostname.
+		if key.Ecosystem == "npm" && strings.HasPrefix(key.Name, "@") {
+			continue
 		}
+		pending = append(pending, c)
 	}
-	queryReleases(ctx, &doc, pending, known, opts.Client, int(budget.left.Load()))
+	queryReleases(ctx, &doc, pending, origins, opts)
 	return doc, nil
 }
 
 var errLimit = errors.New("upstream request limit reached")
 
-// One budget includes the live and archived CRAN requests.
+// One budget includes archived CRAN lookups and Maven parent requests.
 type requestBudget struct {
-	base http.RoundTripper
-	left atomic.Int64
+	base      http.RoundTripper
+	left      atomic.Int64
+	crateMu   sync.Mutex
+	nextCrate time.Time
 }
 
 func (b *requestBudget) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -139,29 +112,95 @@ func (b *requestBudget) RoundTrip(r *http.Request) (*http.Response, error) {
 	if b.left.Add(-1) < 0 {
 		return nil, errLimit
 	}
+	if r.URL.Host == "crates.io" {
+		if err := b.waitForCrates(r.Context()); err != nil {
+			return nil, err
+		}
+		r = r.Clone(r.Context())
+		r.Header.Set("User-Agent", "Ravel (https://github.com/Pirikara/Ravel)")
+	}
 	return b.base.RoundTrip(r)
+}
+
+// Pace the shared crates.io API independently of other registries.
+func (b *requestBudget) waitForCrates(ctx context.Context) error {
+	b.crateMu.Lock()
+	defer b.crateMu.Unlock()
+	if delay := time.Until(b.nextCrate); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	b.nextCrate = time.Now().Add(time.Second)
+	return nil
 }
 
 var releaseText = regexp.MustCompile(`^[0-9][a-zA-Z0-9._+!~-]*$`)
 var mavenRelease = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+!~-]*$`)
 
-func queryReleases(ctx context.Context, doc *model.Document, pending []model.Component, known map[string]bool, client *http.Client, limit int) {
-	type query struct {
-		key                upstream.Coordinate
-		url, version, purl string
+type query struct {
+	key                        upstream.Coordinate
+	url, version, purl         string
+	download, digest, platform string
+}
+
+func (q query) lookup(ctx context.Context, opts Options) ([]model.Development, string, error) {
+	now := opts.Now
+	if now == nil {
+		now = time.Now
 	}
+	var result metadataResult
+	var collector, pointer string
+	status := "registry_metadata_candidate"
+	switch q.key.Ecosystem {
+	case "npm":
+		result = fetchNPM(ctx, opts.Client, q.url, q.key.Name, q.version, q.download, now)
+		collector, pointer = "npm-registry-api", "/repository"
+		if q.download != "" && !result.RedactedTarball {
+			status = "registry_metadata"
+		}
+	case "pypi":
+		result = fetchPyPI(ctx, opts.Client, q.url, q.key.Name, q.version, q.digest, now)
+		collector, pointer = "pypi-json-api", result.Pointer
+		if q.digest != "" {
+			status = "registry_metadata"
+		}
+	case "gem":
+		result = fetchRubyGems(ctx, opts.Client, q.url, q.key.Name, q.version, q.platform, now)
+		collector, pointer = "rubygems-api", "/metadata/source_code_uri"
+		status = "registry_metadata"
+	default:
+		sources, err := upstream.RegistryProjects(ctx, opts.Client, upstream.Release{Key: q.key, PURL: q.purl}, q.url, q.version)
+		for i := range sources {
+			sources[i].Status = status
+		}
+		return sources, "", err
+	}
+	if result.Issue != "" {
+		return nil, result.Issue, nil
+	}
+	ev := model.Evidence{Collector: collector, InputPath: result.URL, InputDigest: "sha256:" + result.Digest, Pointer: pointer, Method: "registry-metadata", ObservedAt: result.ObservedAt}
+	return []model.Development{{SafeURL: result.Source, Status: status, Evidence: ev}}, "", nil
+}
+
+func queryReleases(ctx context.Context, doc *model.Document, pending []model.Component, origins map[string][]model.Origin, opts Options) {
 	type job struct {
 		query
 		ids     []string
 		sources []model.Development
+		issue   string
 		err     error
 	}
 	var jobs []*job
 	byQuery := map[query]*job{}
 	for _, c := range pending {
-		if known[c.ID] {
-			continue
-		}
 		k := packageKey(c)
 		version := c.Version
 		pattern := releaseText
@@ -182,17 +221,52 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 		if len(k.Name) > 512 || len(version) > 128 || !pattern.MatchString(version) {
 			continue
 		}
-		endpoint, v := upstream.Endpoint(k, version)
-		if endpoint == "" {
-			continue
+		q := query{key: k, version: version}
+		switch k.Ecosystem {
+		case "npm":
+			if !npmNamePart.MatchString(k.Name) || !npmVersionPart.MatchString(version) {
+				continue
+			}
+			q.url = "https://registry.npmjs.org"
+			for _, o := range origins[c.ID] {
+				if o.Kind == "download_url" {
+					if q.download != "" && q.download != o.SafeURL {
+						q.url = ""
+						break
+					}
+					q.download = o.SafeURL
+				}
+			}
+		case "pypi":
+			if !pythonProjectName.MatchString(k.Name) || !pythonVersionPath.MatchString(version) {
+				continue
+			}
+			q.url = "https://pypi.org"
+			q.digest = singleSHA256(c.Hashes)
+			if q.digest == "" && pythonLockComponent(c) {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_artifact_unverified", Name: c.Name, Scope: c.ID})
+			}
+		case "gem":
+			q.platform = c.Platform
+			if q.platform == "" {
+				q.platform = "ruby"
+			}
+			if !gemPathPart.MatchString(k.Name) || !gemPathPart.MatchString(version) || !gemPathPart.MatchString(q.platform) || len(q.platform) > 128 {
+				continue
+			}
+			q.url = "https://rubygems.org"
+		default:
+			q.url, q.version = upstream.RegistryEndpoint(k, version)
+			if k.Ecosystem == "julia" {
+				q.purl = c.PURL
+			}
 		}
-		q := query{key: k, url: endpoint, version: v}
-		if k.Ecosystem == "julia" {
-			q.purl = c.PURL
+		if q.url == "" {
+			continue
 		}
 		j := byQuery[q]
 		if j == nil {
-			if len(jobs) >= limit {
+			if len(jobs) >= opts.MaxRequests {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: c.Name, Scope: c.ID})
 				continue
 			}
@@ -207,7 +281,7 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 	for range min(len(jobs), 6) {
 		wg.Go(func() {
 			for j := range queue {
-				j.sources, j.err = upstream.Projects(ctx, client, upstream.Release{Key: j.key, PURL: j.purl}, j.url, j.version)
+				j.sources, j.issue, j.err = j.lookup(ctx, opts)
 			}
 		})
 	}
@@ -220,7 +294,9 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 		for _, id := range j.ids {
 			if len(j.sources) == 0 {
 				code := "development_source_unavailable"
-				if errors.Is(j.err, errLimit) {
+				if j.issue != "" {
+					code = j.issue
+				} else if errors.Is(j.err, errLimit) {
 					code = "registry_metadata_request_limit"
 				} else if j.err != nil {
 					code = "upstream_metadata_unavailable"
@@ -236,7 +312,6 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 				}
 				seen[key] = true
 				source.Occurrence = id
-				source.Status = "registry_metadata_candidate"
 				doc.Development = append(doc.Development, source)
 			}
 		}

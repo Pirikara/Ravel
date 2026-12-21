@@ -17,6 +17,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/safeurl"
+	"github.com/Pirikara/Ravel/internal/upstream"
 )
 
 const maxPyPIResponse = 2 << 20
@@ -142,7 +143,7 @@ func fetchPyPI(ctx context.Context, client *http.Client, registry, name, version
 		return metadataResult{Issue: "registry_metadata_unavailable"}
 	}
 	var metadata pyPIMetadata
-	if err := json.Unmarshal(data, &metadata); err != nil || !pythonProjectName.MatchString(metadata.Info.Name) || canonicalPythonName(metadata.Info.Name) != name || metadata.Info.Version != version {
+	if err := json.Unmarshal(data, &metadata); err != nil || !pythonProjectName.MatchString(metadata.Info.Name) || canonicalPythonName(metadata.Info.Name) != name || !upstream.SameRelease("pypi", version, metadata.Info.Version) {
 		return metadataResult{Issue: "registry_metadata_identity_mismatch"}
 	}
 	verified := false
@@ -152,7 +153,7 @@ func fetchPyPI(ctx context.Context, client *http.Client, registry, name, version
 			break
 		}
 	}
-	// Only coordinate-level tool lookups can omit the distribution digest.
+	// Coordinate-level lookups can omit the distribution digest.
 	if digest != "" && !verified {
 		return metadataResult{Issue: "registry_metadata_artifact_mismatch"}
 	}

@@ -18,11 +18,29 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-func TestScanRepositoryEnrichment(t *testing.T) {
+const npmLeafURL = "https://registry.npmjs.org/leaf/1.2.3"
+const npmLeafResponse = `{"name":"leaf","version":"1.2.3","dist":{"tarball":"https://registry.npmjs.org/leaf/-/leaf-1.2.3.tgz"},"repository":"https://github.com/acme/leaf"}`
+
+func TestScanSkipsUnattributedNuGet(t *testing.T) {
 	dir := t.TempDir()
 	lock := filepath.Join(dir, "packages.lock.json")
 	writeUpstreamInput(t, lock, []byte(`{"version":1,"dependencies":{"net8.0":{"Leaf":{"type":"Direct","resolved":"1.2.3"}}}}`))
-	count := stubUpstreams(t, map[string]string{nugetEndpoint: nugetResponse})
+	count := stubUpstreams(t, nil)
+	output := filepath.Join(dir, "out.json")
+	if rc := runScan([]string{lock, "--network", "allow", "--enrich", "--format", "ravel-json", "--output", output}); rc != 0 {
+		t.Fatal(rc)
+	}
+	doc, err := readRavelDocument(output)
+	if err != nil || len(doc.Components) != 1 || len(doc.Development) != 0 || count.Load() != 0 {
+		t.Fatalf("unknown NuGet feed: %v, %d requests", err, count.Load())
+	}
+}
+
+func TestScanRepositoryEnrichment(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "package-lock.json")
+	writeUpstreamInput(t, lock, []byte(`{"lockfileVersion":3,"packages":{"":{"dependencies":{"leaf":"1.2.3"}},"node_modules/leaf":{"version":"1.2.3","resolved":"https://registry.npmjs.org/leaf/-/leaf-1.2.3.tgz"}}}`))
+	count := stubUpstreams(t, map[string]string{npmLeafURL: npmLeafResponse})
 	output := filepath.Join(t.TempDir(), "out.json")
 	args := []string{lock, "--format", "ravel-json", "--output", output}
 	for _, extra := range [][]string{{"--enrich"}, {"--max-requests", "1"}, {"--network", "allow", "--enrich", "--max-requests", "0"}} {
@@ -37,7 +55,7 @@ func TestScanRepositoryEnrichment(t *testing.T) {
 	if err != nil || len(base.Development) != 0 || count.Load() != 0 {
 		t.Fatalf("offline scan: %v, requests %d", err, count.Load())
 	}
-	const want = "https://github.com/acme/nuget"
+	const want = "https://github.com/acme/leaf"
 	for _, input := range [][]string{{lock}, {dir, "--all", "--recursive"}} {
 		if rc := runScan(append(input, "--enrich", "--network", "allow", "--output", output, "--format", "ravel-json")); rc != 0 {
 			t.Fatal(rc)
@@ -100,7 +118,11 @@ func TestScanEnrichInstalledImagePackage(t *testing.T) {
 		}
 		return b.Bytes()
 	}
-	layer := archive(map[string][]byte{"app/node_modules/leaf/package.json": []byte(`{"name":"leaf","version":"1.2.3"}`)})
+	layer := archive(map[string][]byte{
+		"app/node_modules/leaf/package.json":     []byte(`{"name":"leaf","version":"1.2.3","_resolved":"https://registry.npmjs.org/leaf/-/leaf-1.2.3.tgz"}`),
+		"app/node_modules/internal/package.json": []byte(`{"name":"internal","version":"1.2.3"}`),
+		"app/node_modules/custom/package.json":   []byte(`{"name":"custom","version":"1.2.3","_resolved":"https://npm.pkg.github.com/custom/-/custom-1.2.3.tgz"}`),
+	})
 	config := fmt.Sprintf(`{"architecture":"arm64","os":"linux","config":{},"rootfs":{"type":"layers","diff_ids":["sha256:%x"]}}`, sha256.Sum256(layer))
 	dir := t.TempDir()
 	image, output := filepath.Join(dir, "image.tar"), filepath.Join(dir, "output.json")
@@ -108,12 +130,12 @@ func TestScanEnrichInstalledImagePackage(t *testing.T) {
 		"layer.tar": layer, "config.json": []byte(config),
 		"manifest.json": []byte(`[{"Config":"config.json","RepoTags":[],"Layers":["layer.tar"]}]`),
 	}))
-	count := stubUpstreams(t, map[string]string{"https://api.deps.dev/v3/systems/NPM/packages/leaf/versions/1.2.3": `{"versionKey":{"system":"NPM","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/leaf"}}]}`})
+	count := stubUpstreams(t, map[string]string{npmLeafURL: npmLeafResponse})
 	if rc := runScan([]string{image, "--manager", "oci", "--no-cache", "--platform", "linux/arm64", "--enrich", "--network", "allow", "--format", "ravel-json", "--output", output}); rc != 0 {
 		t.Fatal(rc)
 	}
 	doc, err := readRavelDocument(output)
-	if err != nil || count.Load() != 1 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/acme/leaf" {
+	if err != nil || len(doc.Components) != 3 || count.Load() != 1 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/acme/leaf" {
 		t.Fatalf("image enrichment: %v %+v", err, doc.Development)
 	}
 }
@@ -134,6 +156,7 @@ func TestScanEnrichmentHonorsParentCancellation(t *testing.T) {
 		}
 	})
 	doc := model.Document{Components: []model.Component{{ID: "n", Kind: "package", Name: "Leaf", Version: "1.2.3", PURL: "pkg:nuget/Leaf@1.2.3"}}}
+	doc.Origins = []model.Origin{{Occurrence: "n", Kind: "declared_registry", Status: "declared", SafeURL: "https://api.nuget.org/v3/index.json"}}
 	if err := prepareDocument(ctx, &doc, "out.json", "", documentOptions{Operation: "scan", upstreamRequests: 1}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled enrichment: %v", err)
 	}

@@ -256,7 +256,7 @@ func Projects(ctx context.Context, client *http.Client, c Release, endpoint, v s
 		return nil, err
 	}
 	release := metadata.VersionKey
-	if release.System != projectSystems[key.Ecosystem] || Normalize(key.Ecosystem, release.Name) != key || !sameRelease(key.Ecosystem, v, release.Version) {
+	if release.System != projectSystems[key.Ecosystem] || Normalize(key.Ecosystem, release.Name) != key || !SameRelease(key.Ecosystem, v, release.Version) {
 		return nil, nil
 	}
 	for i, rel := range metadata.RelatedProjects {
@@ -275,9 +275,9 @@ func Projects(ctx context.Context, client *http.Client, c Release, endpoint, v s
 	return out, nil
 }
 
-// deps.dev can pad a PyPI release with zeroes (e.g. 3.10 becomes 3.10.0).
+// SameRelease accounts for zero padding in PyPI metadata (e.g. 3.10 and 3.10.0).
 // Preserve the spelling in the inventory and reject local builds and ranges.
-func sameRelease(ecosystem, requested, reported string) bool {
+func SameRelease(ecosystem, requested, reported string) bool {
 	if ecosystem != "pypi" {
 		return requested == reported
 	}

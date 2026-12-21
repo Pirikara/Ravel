@@ -16,7 +16,7 @@ func TestSameRelease(t *testing.T) {
 		{"pypi", "3.10", "3.10.1", false},
 		{"maven", "3.10", "3.10.0", false},
 	} {
-		if got := sameRelease(tc.ecosystem, tc.requested, tc.reported); got != tc.want {
+		if got := SameRelease(tc.ecosystem, tc.requested, tc.reported); got != tc.want {
 			t.Errorf("%s %s vs %s: got %v", tc.ecosystem, tc.requested, tc.reported, got)
 		}
 	}

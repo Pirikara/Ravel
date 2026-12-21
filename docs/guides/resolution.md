@@ -28,7 +28,7 @@ Ravel reads repository declarations from the input by default. To fill gaps duri
 
 ```sh
 ravel scan . --all --recursive --enrich --network allow --output project.cdx.json
-ravel scan ./packages.lock.json --enrich --network allow --output packages.cdx.json
+ravel scan ./Cargo.lock --enrich --network allow --output packages.cdx.json
 ravel scan image.tar --manager oci --enrich --network allow --output image.cdx.json
 ```
 
@@ -39,11 +39,13 @@ ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.r
 jq '.development[]? | {occurrence, safeUrl, directory, status, evidence}' enriched.ravel.json
 ```
 
-**Before enabling public lookups**, check that you can share package names and versions. Ravel skips known private registries, local dependencies, patched packages and Go replacements. A package with no recorded registry can still be queried. An internal name might coincide with a public package. The [provider and evidence table](../reference/upstream-repositories.md#optional-public-lookups) explains how to interpret each candidate.
+**What leaves the machine?** In `scan --enrich` and `enrich --ecosystem all`, Ravel sends eligible package names and versions to the corresponding registry service. It requires a matching registry or download URL recorded for the specific package. Private registries, conflicting sources, local dependencies, patched packages, Go replacements and scoped npm packages are skipped. Ravel does not query deps.dev for these lookups, even if the registry has no repository link.
+
+A bare PURL, a configured list of feeds and a package name alone are insufficient. For example, a NuGet lockfile with no feed information or an installed npm package with no source record will receive no network lookup. The SBOM still includes the package and any locally recorded development repository. See the [provider and evidence table](../reference/upstream-repositories.md#optional-public-lookups).
 
 `--max-requests N` sets a shared budget (default 1,000, range 1–10,000). Requests use HTTPS, bounded responses and deadlines, without redirects or credentials. Unavailable results, mismatches and exhausted budgets appear in coverage. Use `--strict` to return exit code 3 on coverage issues.
 
-For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. Selecting `rubygems`, `npm` or `pypi` explicitly uses the original registry checks and accepts `--registry HTTPS_URL` and `--include-tools`. These options are unavailable in `all` and the other single-ecosystem modes.
+For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. Selecting `rubygems`, `npm` or `pypi` explicitly uses the original registry checks and accepts `--registry HTTPS_URL` and `--include-tools`. These targeted modes can query the selected registry for matching records, including scoped npm tarballs. These options are unavailable in `all` and the other single-ecosystem modes.
 
 ### Look up pinned tools
 

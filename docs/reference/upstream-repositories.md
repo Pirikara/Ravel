@@ -68,8 +68,11 @@ digest, or evidence-only changes do not change the repository's semantic identit
 
 | Ecosystem selector | Source of repository evidence |
 | --- | --- |
-| `npm`, `pypi`, `rubygems` | npm, PyPI and RubyGems metadata with tarball URL, artifact digest or platform checks where applicable. In all-ecosystem mode, packages without the required evidence can use a deps.dev version association. A contradictory registry response stops the lookup. |
-| `go`, `cargo`, `nuget`, `maven` | deps.dev source links for the matching system, package and version. GitHub module paths can identify a Go repository locally. |
+| `npm`, `pypi`, `rubygems` | npm, PyPI and RubyGems metadata with tarball URL, artifact digest or platform checks where applicable. A contradictory registry response stops the lookup. |
+| `go` | GitHub module paths are interpreted locally. Releases with a recorded public Go proxy use the proxy's version-specific `.info` file and its Git origin. |
+| `cargo` | crates.io release repository |
+| `nuget` | nuget.org package manifest (`.nuspec`) repository |
+| `maven` | Maven Central POM SCM URL or Git connection. When SCM is absent, Ravel checks up to two parents with the same group and version. Inherited candidates carry the parent POM URL and the method `maven-parent-scm`. |
 | `composer` | Packagist release source URL |
 | `pub` | pub.dev release pubspec repository |
 | `hex` | Hex package source links after checking the release list |
@@ -77,6 +80,8 @@ digest, or evidence-only changes do not change the repository's semantic identit
 | `hackage` | Release Cabal file's head source repository |
 | `cran` | Matching current or archived package DESCRIPTION |
 | `cocoapods` | Release podspec Git URL from the public Specs index |
+
+The table describes metadata readers. A reader can be used only when a scan supplies sufficient evidence. Many lockfiles omit the registry. For example, a static Maven dependency tree alone cannot establish use of Central. A public registry record is a declaration or observation, and cannot certify the visibility of a package. Multi-ecosystem lookups skip all scoped npm names, even public ones. The targeted registry and tool modes are described in the [enrichment guide](../guides/resolution.md#enrich-upstream-repository-evidence).
 
 `registry_metadata` identifies the original registry checks. `registry_metadata_candidate` marks a public association that does not verify the installed artifact. The evidence records the metadata URL, field, digest and observation time. `inferred_from_module_path` reuses local evidence. GitHub tree URLs under main or master can identify a monorepo directory. Missing links and unsupported repository URL shapes can leave a package without a candidate.
 
