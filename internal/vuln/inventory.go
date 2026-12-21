@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/enrich"
 	"github.com/Pirikara/Ravel/internal/model"
-	packageurl "github.com/package-url/packageurl-go"
+	"github.com/Pirikara/Ravel/internal/upstream"
 )
 
 type coordinate struct{ Ecosystem, Name string }
@@ -26,132 +25,17 @@ type occurrence struct {
 	IdentityIssue string
 }
 
-var pySeparators = regexp.MustCompile("[-_.]+")
-var repoPart = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
-
-func repoName(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(u.Host, "github.com") || u.RawQuery != "" || u.Fragment != "" {
-		return ""
-	}
-	switch u.Scheme {
-	case "https", "http", "ssh", "git":
-	default:
-		return ""
-	}
-	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/"), "/")
-	if len(parts) != 2 {
-		return ""
-	}
-	parts[1] = strings.TrimSuffix(parts[1], ".git")
-	for _, v := range parts {
-		if !repoPart.MatchString(v) || v == "." || v == ".." {
-			return ""
-		}
-	}
-	return strings.ToLower(strings.Join(parts, "/"))
-}
+func repoName(raw string) string { return upstream.GitHub(raw) }
 
 func componentKey(c model.Component) coordinate {
-	name := c.Name
 	if runtimeRepository(c) != "" {
 		return coordinate{"binary", c.Name}
 	}
-	k := coordinateFromPURL(c.PURL)
-	if k.Ecosystem == "github" && slices.ContainsFunc(c.Evidence, func(e model.Evidence) bool { return e.Collector == "github-actions-workflow" }) {
-		p, err := packageurl.FromString(c.PURL)
-		if err == nil && p.Subpath != "" {
-			k.Name += "/" + p.Subpath
-		}
-		return normalized("githubactions", k.Name)
-	}
-	if k.Name != "" && k.Ecosystem != "generic" {
-		return k
-	}
-	for _, ev := range c.Evidence {
-		switch ev.Collector {
-		case "wordpress-plugin-header":
-			for _, part := range strings.Split(c.Context, ";") {
-				if slug, ok := strings.CutPrefix(part, "slug="); ok && strings.Contains(c.Context, "kind=plugins;") {
-					return coordinate{"wordpress-plugin", slug}
-				}
-			}
-		case "deno-lock":
-			if ev.Pointer == "/jsr" {
-				return normalized("jsr", name)
-			}
-		case "julia-manifest":
-			return normalized("julia", name)
-		case "shards-lock":
-			return normalized("shards", name)
-		case "cabal-freeze":
-			return normalized("hackage", name)
-		case "bundler-lock", "ruby-installed", "ruby-gemspec", "gem-archive":
-			return normalized("gem", name)
-		case "go-buildinfo", "go-manifest", "go-vendor":
-			return normalized("golang", name)
-		case "npm-manifest", "npm-archive", "node-package-json", "npm-lock", "npm-lock-v1", "bun-lock", "pnpm-lock", "yarn-classic", "yarn-berry":
-			if alias, ok := strings.CutPrefix(c.Context, "alias-of:"); ok {
-				name = alias
-			}
-			return normalized("npm", name)
-		case "python-project", "python-dist-info", "python-egg-info", "python-wheel", "python-egg", "python-installed", "uv-lock", "pylock", "pip-requirements", "pdm-lock", "pipenv-lock", "poetry-lock", "python-pyproject":
-			return normalized("pypi", name)
-		}
-	}
-	return k
+	return coordinate(upstream.ComponentKey(c))
 }
 
 func identityIssue(c model.Component, origins []model.Origin) string {
-	k := componentKey(c)
-	for _, ev := range c.Evidence {
-		if ev.Method == "installed-file-ownership" {
-			return "distribution-owned package requires distro advisory assessment"
-		}
-	}
-	if len(c.Patches) > 0 {
-		return "locally patched package"
-	}
-	if p, e := packageurl.FromString(c.PURL); e == nil {
-		if p.Type == "generic" && k.Ecosystem != "binary" {
-			return "ambiguous package identity"
-		}
-		for _, q := range p.Qualifiers {
-			switch q.Key {
-			case "vcs_url", "download_url", "repository_url":
-				if q.Key == "vcs_url" && (k.Ecosystem == "swift" || k.Ecosystem == "githubactions") && sameSourceRepository(k, q.Value) {
-					continue
-				}
-				return "source-qualified package"
-			}
-		}
-	}
-	for _, o := range origins {
-		switch o.Kind {
-		case "local":
-			// A locally inspected archive identifies the evidence file, not a path dependency.
-			if (o.Evidence.Collector == "npm-archive" || o.Evidence.Collector == "python-wheel" || o.Evidence.Collector == "python-egg") && o.Evidence.Method == "artifact-inspection" {
-				continue
-			}
-			return "local package origin"
-		case "module_replacement":
-			return "replaced Go module"
-		case "vcs":
-			if (k.Ecosystem == "swift" || k.Ecosystem == "githubactions") && sameSourceRepository(k, o.SafeURL) {
-				continue
-			}
-			return "VCS or local distribution"
-		case "declared_registry", "registry_identity", "download_url":
-			u, e := url.Parse(o.SafeURL)
-			if e != nil || u.Scheme != "https" {
-				return "unverified distribution"
-			}
-			if !publicRegistry(k.Ecosystem, u) {
-				return "non-default distribution"
-			}
-		}
-	}
-	return ""
+	return upstream.IdentityIssue(upstream.Coordinate(componentKey(c)), c, origins)
 }
 
 func inventory(doc model.Document, development []model.Development) ([]occurrence, error) {

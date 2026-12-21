@@ -30,6 +30,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/runtimeversion"
 	"github.com/Pirikara/Ravel/internal/collectors/swiftpm"
 	"github.com/Pirikara/Ravel/internal/collectors/wordpress"
+	"github.com/Pirikara/Ravel/internal/enrich"
 	"github.com/Pirikara/Ravel/internal/export"
 	"github.com/Pirikara/Ravel/internal/merge"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -93,14 +94,14 @@ func buildVersion() string {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: ravel version")
-	fmt.Fprintln(os.Stderr, "       ravel aws --network allow [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
-	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
+	fmt.Fprintln(os.Stderr, "       ravel aws --network allow [--enrich [--max-requests N]] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
+	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--enrich --network allow [--max-requests N]] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
 	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel diff PR_URL | --pr NUMBER | BASE...HEAD [--format text|json] [--network allow|deny]")
 	fmt.Fprintln(os.Stderr, "       ravel merge [--name PROJECT] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] INPUT.ravel.json...")
-	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem rubygems|npm|pypi] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
+	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem "+enrich.Ecosystems+"] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
 	fmt.Fprintln(os.Stderr, "       ravel vuln PATH|IMAGE|--input SBOM [--network allow|deny] [--snapshot FILE|--save-snapshot FILE] [--cve-list PATH] [--format text|json] [--output FILE] [--strict] [--fail-on SEVERITY]")
 	fmt.Fprintln(os.Stderr, "       ravel vex --input INPUT.ravel.json --vex FILE.openvex.json [--format text|json] [--output FILE]")
 	fmt.Fprintln(os.Stderr, "       ravel update [--check] [--channel auto|stable|beta]")
@@ -336,6 +337,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	gitRef := fs.String("git-ref", "", "Git branch, tag, qualified ref, or full commit for a remote URL")
 	gitSubmodules := fs.Bool("git-submodules", false, "fetch pinned submodules up to three levels in a remote Git scan")
 	document := documentFlags(fs, "scan")
+	validateEnrichment := document.enrichmentFlags(fs, network)
 	document.result = result
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -346,6 +348,10 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	}
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
+	}
+	if err := validateEnrichment(); err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
+		return 2
 	}
 	if err := document.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
@@ -408,8 +414,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 			fmt.Fprintln(os.Stderr, "ravel: --include-archives requires --all --recursive")
 			return 2
 		}
-		if *manager != "auto" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *platform != "" || *imageSource != "registry" || *network == "allow" {
-			fmt.Fprintln(os.Stderr, "ravel: --all is static and cannot be combined with --manager, --resolve, --allow-exec, --configuration, --platform, --image-source, or --network allow")
+		if *manager != "auto" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *platform != "" || *imageSource != "registry" || *network == "allow" && document.upstreamRequests == 0 {
+			fmt.Fprintln(os.Stderr, "ravel: --all is static and cannot be combined with --manager, --resolve, --allow-exec, --configuration, --platform, --image-source, or --network allow without --enrich")
 			return 2
 		}
 		return runScanAll(path, *format, *output, *report, *strict, *recursive, *includeTestVendor, *includeBinaries, *includeArchives, progress, *document)
@@ -432,7 +438,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	}
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) && looksLikeImageReference(path) {
-		if *manager != "auto" && *manager != "oci" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *imageSource == "docker" && *network == "allow" {
+		if *manager != "auto" && *manager != "oci" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *imageSource == "docker" && *network == "allow" && document.upstreamRequests == 0 {
 			fmt.Fprintln(os.Stderr, "ravel: image references require --manager auto|oci and cannot use resolver options")
 			return 2
 		}
@@ -455,8 +461,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	if *imageSource != "registry" || *network == "allow" && !*resolve {
-		fmt.Fprintln(os.Stderr, "ravel: --image-source requires an image reference; --network allow requires --resolve")
+	if *imageSource != "registry" || *network == "allow" && !*resolve && document.upstreamRequests == 0 {
+		fmt.Fprintln(os.Stderr, "ravel: --image-source requires an image reference; --network allow requires --resolve or --enrich")
 		return 2
 	}
 	project := filepath.Base(path)

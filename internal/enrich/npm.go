@@ -70,14 +70,14 @@ func NPM(ctx context.Context, doc model.Document, options Options) (model.Docume
 			continue
 		}
 		if len(component.Name) > 256 || len(component.Version) > 128 || !npmNamePart.MatchString(component.Name) || !npmVersionPart.MatchString(component.Version) {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_invalid_identity", Name: component.Name})
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_invalid_identity", Name: component.Name, Scope: component.ID})
 			continue
 		}
 		key := component.Name + "\x00" + component.Version + "\x00" + downloads[0]
 		result, found := cache[key]
 		if !found {
 			if requests >= options.MaxRequests {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: component.Name})
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: component.Name, Scope: component.ID})
 				continue
 			}
 			requests++

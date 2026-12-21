@@ -24,14 +24,26 @@ Ravel fetches HTTPS modules reached from local imports or previously verified re
 
 ## Enrich upstream repository evidence
 
-`enrich` is a separate, explicit network operation. It reads Ravel JSON and adds development repository **candidates** from matched registry metadata without changing package identities, distribution origins, or dependency edges:
+Ravel reads repository declarations from the input by default. To fill gaps during a scan, enable both `--enrich` and `--network allow`. Permission to fetch an image or check out Git on its own never enables these lookups.
 
 ```sh
-ravel enrich scan.ravel.json --ecosystem npm --network allow \
-  --output enriched.ravel.json
+ravel scan . --all --recursive --enrich --network allow --output project.cdx.json
+ravel scan ./packages.lock.json --enrich --network allow --output packages.cdx.json
+ravel scan image.tar --manager oci --enrich --network allow --output image.cdx.json
 ```
 
-The supported ecosystems are `rubygems`, `npm`, and `pypi`. For package components, Ravel checks the package name and version plus the applicable platform, tarball URL, or distribution digest before accepting a repository candidate. `--registry HTTPS_URL` selects an API origin; `--max-requests N` lowers the default 1,000-request limit. Requests use HTTPS, bounded responses and deadlines, and no redirects or credentials. Failed lookups and mismatches appear in coverage.
+To enrich an existing Ravel JSON document, select all supported ecosystems or a single ecosystem.
+
+```sh
+ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.ravel.json
+jq '.development[]? | {occurrence, safeUrl, directory, status, evidence}' enriched.ravel.json
+```
+
+**Before enabling public lookups**, check that you can share package names and versions. Ravel skips known private registries, local dependencies, patched packages and Go replacements. A package with no recorded registry can still be queried. An internal name might coincide with a public package. The [provider and evidence table](../reference/upstream-repositories.md#optional-public-lookups) explains how to interpret each candidate.
+
+`--max-requests N` sets a shared budget (default 1,000, range 1–10,000). Requests use HTTPS, bounded responses and deadlines, without redirects or credentials. Unavailable results, mismatches and exhausted budgets appear in coverage. Use `--strict` to return exit code 3 on coverage issues.
+
+For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. Selecting `rubygems`, `npm` or `pypi` explicitly uses the original registry checks and accepts `--registry HTTPS_URL` and `--include-tools`. These options are unavailable in `all` and the other single-ecosystem modes.
 
 ### Look up pinned tools
 

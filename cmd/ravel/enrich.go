@@ -18,7 +18,7 @@ func runEnrich(args []string) int {
 	fs := flag.NewFlagSet("enrich", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	network := fs.String("network", "deny", "allow registry metadata requests")
-	ecosystem := fs.String("ecosystem", "rubygems", "rubygems, npm, or pypi")
+	ecosystem := fs.String("ecosystem", "rubygems", enrich.Ecosystems)
 	includeTools := fs.Bool("include-tools", false, "look up pinned tool repositories in the selected registry")
 	registry := fs.String("registry", "", "registry API origin")
 	maxRequests := fs.Int("max-requests", 1000, "maximum registry metadata requests")
@@ -36,22 +36,13 @@ func runEnrich(args []string) int {
 		usage()
 		return 2
 	}
-	if input == "" || *network != "allow" || *ecosystem != "rubygems" && *ecosystem != "npm" && *ecosystem != "pypi" || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" || *maxRequests < 1 || *maxRequests > 10000 {
+	if input == "" || *network != "allow" || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" || *maxRequests < 1 || *maxRequests > 10000 {
 		usage()
 		return 2
 	}
 	if err := document.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
-	}
-	if *registry == "" {
-		if *ecosystem == "npm" {
-			*registry = "https://registry.npmjs.org"
-		} else if *ecosystem == "pypi" {
-			*registry = "https://pypi.org"
-		} else {
-			*registry = "https://rubygems.org"
-		}
 	}
 	doc, err := readRavelDocument(input)
 	if err != nil {
@@ -65,13 +56,7 @@ func runEnrich(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	options := enrich.Options{IncludeTools: *includeTools, RegistryURL: *registry, MaxRequests: *maxRequests}
-	if *ecosystem == "npm" {
-		doc, err = enrich.NPM(ctx, doc, options)
-	} else if *ecosystem == "pypi" {
-		doc, err = enrich.PyPI(ctx, doc, options)
-	} else {
-		doc, err = enrich.RubyGems(ctx, doc, options)
-	}
+	doc, err = enrich.Repositories(ctx, doc, *ecosystem, options)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2

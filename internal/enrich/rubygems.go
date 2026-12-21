@@ -88,7 +88,7 @@ func RubyGems(ctx context.Context, doc model.Document, options Options) (model.D
 			continue
 		}
 		if len(component.Name) > 256 || len(component.Version) > 128 || !gemPathPart.MatchString(component.Name) || !gemPathPart.MatchString(component.Version) || component.Platform != "" && (len(component.Platform) > 128 || !gemPathPart.MatchString(component.Platform)) {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_invalid_identity", Name: component.Name})
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_invalid_identity", Name: component.Name, Scope: component.ID})
 			continue
 		}
 		platform := component.Platform
@@ -99,7 +99,7 @@ func RubyGems(ctx context.Context, doc model.Document, options Options) (model.D
 		result, found := cache[key]
 		if !found {
 			if requests >= options.MaxRequests {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: component.Name})
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: component.Name, Scope: component.ID})
 				continue
 			}
 			requests++
