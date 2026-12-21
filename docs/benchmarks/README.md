@@ -7,6 +7,17 @@ Ravel owns the scanner invocation, output adapter, scoring, and reports. The
 corpus supplies fixed inputs, expectations, and independent evidence; its code
 and recorded oracle commands are not executed by this workflow.
 
+A full run also checks upstream repository associations separately from the shared
+corpus. `TestUpstreamRepositoryBenchmark` exercises the CLI against fixed responses
+for 14 ecosystems. It checks the URL, directory, occurrence and evidence, then
+repeats with a different release or Julia UUID to detect false associations.
+These checks measure metadata interpretation. They do not measure public service
+availability or whether a repository actually built an artifact.
+
+```sh
+go test -count=1 ./cmd/ravel -run '^TestUpstreamRepositoryBenchmark$'
+```
+
 | Question | Guide |
 | --- | --- |
 | Does Ravel satisfy the corpus expectations? | [Run the shared benchmark](#start-a-run) |

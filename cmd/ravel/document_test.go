@@ -39,7 +39,7 @@ func TestPrepareDocumentLogicalSources(t *testing.T) {
 			doc := common.NewDocument("aws://123456789012", "test", "aws", nil)
 			doc.Sources = []string{member}
 			opts := documentOptions{Operation: "scan", MetadataFile: tc.metadata}
-			err := prepareDocument(&doc, tc.output, tc.report, opts)
+			err := prepareDocument(t.Context(), &doc, tc.output, tc.report, opts)
 			if (err != nil) != tc.reject {
 				t.Fatalf("reject=%v, err=%v", tc.reject, err)
 			}
@@ -102,12 +102,12 @@ func TestSavedAWSDeclarationsRemainLocal(t *testing.T) {
 	if err := opts.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareDocument(&doc, "out.json", "", opts); err != nil {
+	if err := prepareDocument(t.Context(), &doc, "out.json", "", opts); err != nil {
 		t.Fatal(err)
 	}
 	for _, phase := range []string{"scan", "enrich"} {
 		if phase == "enrich" {
-			if err := prepareDocument(&doc, "enriched.json", "", documentOptions{Operation: "enrich"}); err != nil {
+			if err := prepareDocument(t.Context(), &doc, "enriched.json", "", documentOptions{Operation: "enrich"}); err != nil {
 				t.Fatal(err)
 			}
 		}

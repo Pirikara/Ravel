@@ -1,4 +1,4 @@
-package vuln
+package upstream
 
 import (
 	"archive/tar"

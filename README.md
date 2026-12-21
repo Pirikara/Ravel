@@ -105,6 +105,12 @@ Replace `package-name` with a package name or component ID from the scan. Open `
 
 Native JSON retains conditional relationships, source records, runtime declarations, and coverage details. Registry and distribution sources stay separate from development repositories. The [evidence model](docs/reference/evidence.md) explains what each record establishes.
 
+To look up missing [development repositories](docs/guides/resolution.md#enrich-upstream-repository-evidence) across 14 ecosystems, add `--enrich --network allow` to a scan or run the following on a saved inventory. This sends eligible package names and versions to public metadata services.
+
+```sh
+ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.ravel.json
+```
+
 ## Check dependencies against advisories
 
 Check language dependencies in a repository and both application and OS packages in a container image or saved Ravel inventory.

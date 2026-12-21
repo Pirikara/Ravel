@@ -77,7 +77,7 @@ func PyPI(ctx context.Context, doc model.Document, options Options) (model.Docum
 			continue
 		}
 		if len(component.Name) > 256 || len(component.Version) > 128 || !pythonProjectName.MatchString(component.Name) || !pythonVersionPath.MatchString(component.Version) {
-			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_invalid_identity", Name: component.Name})
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_invalid_identity", Name: component.Name, Scope: component.ID})
 			continue
 		}
 		digest := singleSHA256(component.Hashes)
@@ -90,7 +90,7 @@ func PyPI(ctx context.Context, doc model.Document, options Options) (model.Docum
 		result, found := cache[key]
 		if !found {
 			if requests >= options.MaxRequests {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: component.Name})
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "registry_metadata_request_limit", Name: component.Name, Scope: component.ID})
 				continue
 			}
 			requests++

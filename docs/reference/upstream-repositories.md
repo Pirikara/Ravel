@@ -62,15 +62,32 @@ application too, and remain scoped when multiple scans are merged.
 The repository's monorepo directory participates in `ravel diff`. Source path,
 digest, or evidence-only changes do not change the repository's semantic identity.
 
+## Optional public lookups
+
+[`scan --enrich` and `enrich --ecosystem all`](../guides/resolution.md#enrich-upstream-repository-evidence) preserve existing development records and skip occurrences that already have one. Both modes require `--network allow`.
+
+| Ecosystem selector | Source of repository evidence |
+| --- | --- |
+| `npm`, `pypi`, `rubygems` | npm, PyPI and RubyGems metadata with tarball URL, artifact digest or platform checks where applicable. In all-ecosystem mode, packages without the required evidence can use a deps.dev version association. A contradictory registry response stops the lookup. |
+| `go`, `cargo`, `nuget`, `maven` | deps.dev source links for the matching system, package and version. GitHub module paths can identify a Go repository locally. |
+| `composer` | Packagist release source URL |
+| `pub` | pub.dev release pubspec repository |
+| `hex` | Hex package source links after checking the release list |
+| `julia` | General registry repository by name and UUID, without verifying a release |
+| `hackage` | Release Cabal file's head source repository |
+| `cran` | Matching current or archived package DESCRIPTION |
+| `cocoapods` | Release podspec Git URL from the public Specs index |
+
+`registry_metadata` identifies the original registry checks. `registry_metadata_candidate` marks a public association that does not verify the installed artifact. The evidence records the metadata URL, field, digest and observation time. `inferred_from_module_path` reuses local evidence. GitHub tree URLs under main or master can identify a monorepo directory. Missing links and unsupported repository URL shapes can leave a package without a candidate.
+
 ## Limits
 
 Ruby code is not evaluated. Computed metadata values and unsupported Ruby syntax
 remain unresolved. Python build hooks and dynamic metadata are not executed. Static
 Cargo workspace inheritance and inherited Maven parent SCM values are not
-resolved by these manifest readers. These static readers do not query registries
-for missing URLs. The separate `ravel enrich` command can obtain supported
-registry metadata; PyPI package enrichment requires a declared index and a matching
-release artifact SHA-256 before attaching project-supplied source metadata.
+resolved by these manifest readers. The static readers use local metadata only. The dedicated
+`enrich --ecosystem pypi` mode requires a declared index and a matching release
+artifact SHA-256 for package lookups.
 
 All links describe declarations or candidates. They do not certify that the
 repository is authoritative, that the installed bytes came from it, or that a

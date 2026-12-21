@@ -32,11 +32,16 @@ func runAWS(args []string) int {
 	cache := fs.String("cache-dir", "", "image analysis cache")
 	noCache := fs.Bool("no-cache", false, "disable the image analysis cache")
 	document := documentFlags(fs, "scan")
+	validateEnrichment := document.enrichmentFlags(fs, network)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 || *network != "allow" || *report == "-" || *report != "" && samePath(*output, *report) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" {
-		fmt.Fprintln(os.Stderr, "usage: ravel aws --network allow [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
+		fmt.Fprintln(os.Stderr, "usage: ravel aws --network allow [--enrich [--max-requests N]] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
+		return 2
+	}
+	if err := validateEnrichment(); err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
 	if err := document.validate(); err != nil {
@@ -55,5 +60,5 @@ func runAWS(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	return writeScanResultWithProgress(doc, *format, *output, *report, *strict, true, *document)
+	return writeScanResultContext(ctx, doc, *format, *output, *report, *strict, true, *document)
 }

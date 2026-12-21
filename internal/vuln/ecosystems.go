@@ -2,7 +2,6 @@ package vuln
 
 import (
 	"cmp"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/dpkg"
 	"github.com/Pirikara/Ravel/internal/collectors/rpm"
 	"github.com/Pirikara/Ravel/internal/model"
+	"github.com/Pirikara/Ravel/internal/upstream"
 	packageurl "github.com/package-url/packageurl-go"
 )
 
@@ -43,59 +43,9 @@ func system(eco string) semver.System {
 	return opaqueVersion
 }
 
-func normalized(eco, name string) coordinate {
-	eco = strings.ToLower(eco)
-	switch eco {
-	case "pip", "pypi":
-		return coordinate{"pypi", pySeparators.ReplaceAllString(strings.ToLower(name), "-")}
-	case "go", "golang":
-		eco = "golang"
-	case "rust", "crates.io", "cargo":
-		eco = "cargo"
-	case "rubygems", "gem":
-		eco = "gem"
-	case "packagist", "composer":
-		eco = "composer"
-		name = strings.ToLower(name)
-	case "nuget":
-		eco = "nuget"
-		name = strings.ToLower(name)
-	case "erlang", "hex":
-		eco = "hex"
-	case "actions", "github actions", "githubactions":
-		eco = "githubactions"
-		name = strings.ToLower(name)
-	case "swifturl", "swift":
-		eco = "swift"
-		name = strings.TrimSuffix(strings.TrimPrefix(name, "https://"), ".git")
-	}
-	return coordinate{eco, name}
-}
+func normalized(eco, name string) coordinate { return coordinate(upstream.Normalize(eco, name)) }
 
-func coordinateFromPURL(raw string) coordinate {
-	// packageurl-go lowercases Go module paths, which are case sensitive.
-	typ := ""
-	if strings.HasPrefix(raw, "pkg:golang/") {
-		typ = "golang"
-		raw = "pkg:generic/" + strings.TrimPrefix(raw, "pkg:golang/")
-	}
-	p, err := packageurl.FromString(raw)
-	if err != nil {
-		return coordinate{}
-	}
-	if typ == "" {
-		typ = p.Type
-	}
-	name := p.Name
-	if p.Namespace != "" {
-		sep := "/"
-		if typ == "maven" {
-			sep = ":"
-		}
-		name = p.Namespace + sep + name
-	}
-	return normalized(typ, name)
-}
+func coordinateFromPURL(raw string) coordinate { return coordinate(upstream.FromPURL(raw)) }
 
 func supported(k coordinate) bool {
 	return k.Ecosystem != "" && k.Name != "" && k.Ecosystem != advisoryIndex
@@ -194,39 +144,7 @@ func runtimeRepository(c model.Component) string {
 	return ""
 }
 
-func coordinateRepo(k coordinate) string {
-	if k == (coordinate{"golang", "stdlib"}) {
-		return "golang/go"
-	}
-	switch k.Ecosystem {
-	case "githubactions":
-		parts := strings.Split(k.Name, "/")
-		if len(parts) < 2 {
-			return ""
-		}
-		return repoName("https://github.com/" + strings.Join(parts[:2], "/"))
-	case "swift", "golang":
-		if !strings.HasPrefix(strings.ToLower(k.Name), "github.com/") {
-			return ""
-		}
-		parts := strings.Split(k.Name, "/")
-		if len(parts) < 3 {
-			return ""
-		}
-		return repoName("https://" + strings.Join(parts[:3], "/"))
-	}
-	return ""
-}
-
-func sameSourceRepository(k coordinate, raw string) bool {
-	repo := coordinateRepo(k)
-	if repo == "" {
-		return false
-	}
-	raw = strings.TrimPrefix(raw, "git+")
-	raw, _, _ = strings.Cut(raw, "@")
-	return repoName(raw) == repo
-}
+func coordinateRepo(k coordinate) string { return upstream.CoordinateRepo(upstream.Coordinate(k)) }
 
 func distroEcosystem(c occurrence) string {
 	p, err := packageurl.FromString(c.PURL)
@@ -277,47 +195,6 @@ func distroEcosystem(c occurrence) string {
 		return "Azure Linux:" + major
 	}
 	return ""
-}
-
-func publicRegistry(eco string, u *url.URL) bool {
-	if u.Scheme != "https" || u.User != nil {
-		return false
-	}
-	switch eco {
-	case "npm":
-		return u.Host == "registry.npmjs.org"
-	case "pypi":
-		return u.Host == "pypi.org" || u.Host == "files.pythonhosted.org"
-	case "cargo":
-		return u.Host == "crates.io" || u.Host == "index.crates.io" || u.Host == "static.crates.io" || u.Host == "github.com" && strings.TrimSuffix(u.Path, "/") == "/rust-lang/crates.io-index"
-	case "gem":
-		return u.Host == "rubygems.org" || u.Host == "index.rubygems.org"
-	case "nuget":
-		return u.Host == "api.nuget.org" || u.Host == "www.nuget.org" || u.Host == "globalcdn.nuget.org"
-	case "golang":
-		return u.Host == "proxy.golang.org"
-	case "maven":
-		return (u.Host == "repo.maven.apache.org" || u.Host == "repo1.maven.org") && (u.Path == "/maven2" || strings.HasPrefix(u.Path, "/maven2/"))
-	case "composer":
-		return u.Host == "packagist.org" || u.Host == "repo.packagist.org"
-	case "pub":
-		return u.Host == "pub.dev" || u.Host == "pub.dartlang.org"
-	case "hex":
-		return u.Host == "hex.pm" || u.Host == "repo.hex.pm"
-	case "hackage":
-		return u.Host == "hackage.haskell.org"
-	case "cran":
-		return u.Host == "cran.r-project.org" || u.Host == "cloud.r-project.org"
-	case "jsr":
-		return u.Host == "jsr.io"
-	case "cocoapods":
-		return u.Host == "cdn.cocoapods.org"
-	case "conan":
-		return u.Host == "center.conan.io" || u.Host == "center2.conan.io"
-	case "julia":
-		return u.Host == "github.com" && strings.TrimSuffix(u.Path, "/") == "/JuliaRegistries/General"
-	}
-	return false
 }
 
 func legacyEcosystem(k coordinate) bool { return k.Ecosystem == "npm" || k.Ecosystem == "pypi" }

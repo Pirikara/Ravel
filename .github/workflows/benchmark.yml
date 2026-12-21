@@ -93,6 +93,14 @@ jobs:
             --output "$RUNNER_TEMP/ravel-benchmark-results" \
             --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" \
             --timeout-seconds "$BENCHMARK_TIMEOUT"
+      - name: Check upstream repositories against fixed provider responses
+        if: inputs.suite == 'all' && inputs.case_id == ''
+        env:
+          RAVEL_UPSTREAM_BENCHMARK_SUMMARY: ${{ runner.temp }}/ravel-benchmark-results/upstreams.md
+          CGO_ENABLED: '0'
+        run: |
+          go test -count=1 -p 2 ./cmd/ravel -run '^TestUpstreamRepositoryBenchmark$'
+          cat "$RAVEL_UPSTREAM_BENCHMARK_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
       - name: Check CycloneDX and SPDX exports against the scored scans
         env:
           RAVEL_BENCHMARK_RESULTS_DIR: ${{ runner.temp }}/ravel-benchmark-results
