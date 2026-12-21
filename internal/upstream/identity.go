@@ -275,7 +275,7 @@ func PublicPackage(k Coordinate, c model.Component, origins []model.Origin) bool
 	}
 	if c.PURL != "" {
 		p, err := packageurl.FromString(c.PURL)
-		if err != nil || p.Type == "generic" || p.Version != "" && p.Version != c.Version {
+		if err != nil || p.Type == "generic" || p.Version != "" && !sameRelease(k.Ecosystem, c.Version, p.Version) {
 			return false
 		}
 		q := p.Qualifiers.Map()

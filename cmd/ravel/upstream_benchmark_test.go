@@ -59,7 +59,7 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 	const deps = "https://api.deps.dev/v3/systems/"
 	cases := []example{
 		{"npm", "npm/leaf@1.2.3", deps + "NPM/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"NPM","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"ISSUE_TRACKER","projectKey":{"id":"github.com/other/issues"}},{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/npm"}}]}`, "github.com/acme/npm", ""},
-		{"pypi", "pypi/leaf@1.2.3", deps + "PYPI/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"PYPI","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/python"}}]}`, "github.com/acme/python", ""},
+		{"pypi", "pypi/leaf@1.2", deps + "PYPI/packages/leaf/versions/1.2", `{"versionKey":{"system":"PYPI","name":"leaf","version":"1.2.0"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/python"}}]}`, "github.com/acme/python", ""},
 		{"rubygems", "gem/leaf@1.2.3", deps + "RUBYGEMS/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"RUBYGEMS","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/ruby"}}]}`, "github.com/acme/ruby", ""},
 		{"go", "golang/example.org/leaf@v1.2.3", deps + "GO/packages/example.org%2Fleaf/versions/v1.2.3", `{"versionKey":{"system":"GO","name":"example.org/leaf","version":"v1.2.3"},"links":[{"label":"SOURCE_REPO","url":"https://go.googlesource.com/leaf"}]}`, "go.googlesource.com/leaf", ""},
 		{"cargo", "cargo/leaf@1.2.3", deps + "CARGO/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"CARGO","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/rust"}}]}`, "github.com/acme/rust", ""},
@@ -79,12 +79,18 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 	positive, negative := map[string]string{}, map[string]string{}
 	for _, tc := range cases {
 		version := "1.2.3"
+		if tc.id == "pypi" {
+			version = "1.2"
+		}
 		if tc.id == "go" {
 			version = "v1.2.3"
 		}
 		doc.Components = append(doc.Components, model.Component{ID: tc.id, Kind: "package", Name: "leaf", Version: version, PURL: "pkg:" + tc.purl})
 		positive[tc.endpoint] = tc.body
 		negative[tc.endpoint] = strings.ReplaceAll(tc.body, "1.2.3", "1.2.4")
+		if tc.id == "pypi" {
+			negative[tc.endpoint] = strings.Replace(tc.body, "1.2.0", "1.2.0rc1", 1)
+		}
 		if tc.id == "julia" {
 			negative[tc.endpoint] = strings.Replace(tc.body, "789abcd0", "789abcd1", 1)
 		}

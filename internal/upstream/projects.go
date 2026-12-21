@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"deps.dev/util/semver"
 	"github.com/Pirikara/Ravel/internal/model"
 	"github.com/Pirikara/Ravel/internal/rdescription"
 	"github.com/Pirikara/Ravel/internal/safeurl"
@@ -255,7 +256,7 @@ func Projects(ctx context.Context, client *http.Client, c Release, endpoint, v s
 		return nil, err
 	}
 	release := metadata.VersionKey
-	if release.System != projectSystems[key.Ecosystem] || Normalize(key.Ecosystem, release.Name) != key || release.Version != v {
+	if release.System != projectSystems[key.Ecosystem] || Normalize(key.Ecosystem, release.Name) != key || !sameRelease(key.Ecosystem, v, release.Version) {
 		return nil, nil
 	}
 	for i, rel := range metadata.RelatedProjects {
@@ -272,6 +273,23 @@ func Projects(ctx context.Context, client *http.Client, c Release, endpoint, v s
 		}
 	}
 	return out, nil
+}
+
+// deps.dev can pad a PyPI release with zeroes (e.g. 3.10 becomes 3.10.0).
+// Preserve the spelling in the inventory and reject local builds and ranges.
+func sameRelease(ecosystem, requested, reported string) bool {
+	if ecosystem != "pypi" {
+		return requested == reported
+	}
+	if requested == "" || reported == "" || strings.Contains(requested, "+") || strings.Contains(reported, "+") {
+		return false
+	}
+	a, err := semver.PyPI.Parse(requested)
+	if err != nil || a.IsWildcard() {
+		return false
+	}
+	b, err := semver.PyPI.Parse(reported)
+	return err == nil && !b.IsWildcard() && a.Compare(b) == 0
 }
 
 func readBounded(r io.Reader, limit int64) ([]byte, error) {
