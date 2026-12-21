@@ -13,7 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.107.1
 	github.com/aws/aws-sdk-go-v2/service/eks v1.108.2
 	github.com/aws/aws-sdk-go-v2/service/lambda v1.120.1
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
 	github.com/aws/smithy-go v1.31.2
 	github.com/evanw/esbuild v0.28.2
