@@ -46,3 +46,16 @@ func TestClassicMissingResolvedSource(t *testing.T) {
 		})
 	}
 }
+
+func TestClassicBareAliasPURLRequiresExactVersion(t *testing.T) {
+	for _, tc := range []struct{ version, want string }{
+		{"latest", ""},
+		{"1.0.0-rc.1", "pkg:npm/other@1.0.0-rc.1"},
+	} {
+		data := []byte("# yarn lockfile v1\n\"leaf@npm:other\":\n  version \"" + tc.version + "\"\n")
+		doc, err := collectClassic("yarn.lock", "example", data)
+		if err != nil || len(doc.Components) != 1 || doc.Components[0].PURL != tc.want {
+			t.Fatalf("%s: %v %+v", tc.version, err, doc.Components)
+		}
+	}
+}

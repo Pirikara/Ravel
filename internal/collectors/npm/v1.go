@@ -41,6 +41,7 @@ type v1Manifest struct {
 }
 
 type v1Item struct {
+	componentIndex                        int
 	name, version, location, pointer, ref string
 	data                                  v1Package
 }
@@ -96,7 +97,7 @@ func collectV1(file, project string, data []byte) (model.Document, error) {
 				source = meta.Version
 			}
 			addOrigin(&doc, ref, name, version, source, ev)
-			entries[location] = v1Item{name: name, version: version, location: location, pointer: packagePointer, ref: ref, data: meta}
+			entries[location] = v1Item{componentIndex: len(doc.Components) - 1, name: name, version: version, location: location, pointer: packagePointer, ref: ref, data: meta}
 			walk(meta.Dependencies, location, packagePointer+"/dependencies", depth+1)
 		}
 	}
@@ -125,6 +126,7 @@ func collectV1(file, project string, data []byte) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 				continue
 			}
+			checkInferredSource(&doc.Components[to.componentIndex], required)
 			matches, verified := matchesV1Requirement(required, to)
 			if !matches {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
@@ -172,6 +174,7 @@ func collectV1(file, project string, data []byte) (model.Document, error) {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 						continue
 					}
+					checkInferredSource(&doc.Components[to.componentIndex], required)
 					matches, verified := matchesV1Requirement(required, to)
 					if !matches {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})

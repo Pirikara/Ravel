@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
+
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/licensing"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -417,6 +419,9 @@ func classicLocalLocators(entry classicEntry) []classicLocalLocator {
 // Without an artifact URL, only infer npm coordinates for registry
 // descriptors. A Git or file selector can also have a semver version.
 func classicRegistrySelectors(entry classicEntry) bool {
+	if _, err := semver.StrictNewVersion(entry.version); err != nil {
+		return false
+	}
 	for _, descriptor := range entry.descriptors {
 		selector := strings.TrimPrefix(descriptor, descriptorName(descriptor)+"@")
 		if target, ok := strings.CutPrefix(selector, "npm:"); ok {
