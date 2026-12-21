@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -706,9 +707,13 @@ func writeScanResult(doc model.Document, format, output, reportPath string, stri
 }
 
 func writeScanResultWithProgress(doc model.Document, format, output, reportPath string, strict, progress bool, options ...documentOptions) int {
-	if err := prepareDocument(&doc, output, reportPath, options...); err != nil {
+	return writeScanResultContext(context.Background(), doc, format, output, reportPath, strict, progress, options...)
+}
+
+func writeScanResultContext(ctx context.Context, doc model.Document, format, output, reportPath string, strict, progress bool, options ...documentOptions) int {
+	if err := prepareDocument(ctx, &doc, output, reportPath, options...); err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
-		if errors.Is(err, sbommeta.ErrInvalidEpoch) {
+		if errors.Is(err, sbommeta.ErrInvalidEpoch) || errors.Is(err, context.Canceled) {
 			return 1
 		}
 		return 2

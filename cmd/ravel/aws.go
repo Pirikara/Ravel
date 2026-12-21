@@ -60,5 +60,5 @@ func runAWS(args []string) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	return writeScanResultWithProgress(doc, *format, *output, *report, *strict, true, *document)
+	return writeScanResultContext(ctx, doc, *format, *output, *report, *strict, true, *document)
 }

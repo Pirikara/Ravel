@@ -3,13 +3,19 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/Pirikara/Ravel/internal/model"
 )
 
 func TestScanRepositoryEnrichment(t *testing.T) {
@@ -109,5 +115,26 @@ func TestScanEnrichInstalledImagePackage(t *testing.T) {
 	doc, err := readRavelDocument(output)
 	if err != nil || count.Load() != 1 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/acme/leaf" {
 		t.Fatalf("image enrichment: %v %+v", err, doc.Development)
+	}
+}
+
+func TestScanEnrichmentHonorsParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = upstreamTransport(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(time.Second):
+			t.Error("metadata request outlived the command context")
+			return nil, context.DeadlineExceeded
+		}
+	})
+	doc := model.Document{Components: []model.Component{{ID: "n", Kind: "package", Name: "Leaf", Version: "1.2.3", PURL: "pkg:nuget/Leaf@1.2.3"}}}
+	if err := prepareDocument(ctx, &doc, "out.json", "", documentOptions{Operation: "scan", upstreamRequests: 1}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled enrichment: %v", err)
 	}
 }

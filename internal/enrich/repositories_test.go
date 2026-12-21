@@ -95,3 +95,23 @@ func TestRepositoriesDoNotOverrideArtifactMismatch(t *testing.T) {
 		t.Fatalf("mismatch was not retained: %v %+v", err, got)
 	}
 }
+
+func TestMavenTreeNamedReleases(t *testing.T) {
+	var calls atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if r.URL.String() != "https://api.deps.dev/v3/systems/MAVEN/packages/org.example:leaf/versions/P-build-123" {
+			t.Errorf("unexpected URL %s", r.URL)
+		}
+		body := `{"versionKey":{"system":"MAVEN","name":"org.example:leaf","version":"P-build-123"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/leaf"}}]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	doc := model.Document{}
+	for _, v := range []string{"P-build-123", "LATEST", "RELEASE", "P-SNAPSHOT", "[1,2)", "${revision}"} {
+		doc.Components = append(doc.Components, model.Component{ID: v, Kind: "package", Name: "org.example:leaf", Version: v, Evidence: []model.Evidence{{Collector: "maven-tree"}}})
+	}
+	got, err := Repositories(t.Context(), doc, "maven", Options{Client: client, MaxRequests: 10})
+	if err != nil || calls.Load() != 1 || len(got.Development) != 1 || got.Development[0].Occurrence != "P-build-123" {
+		t.Fatalf("named Maven release: %v %+v", err, got.Development)
+	}
+}

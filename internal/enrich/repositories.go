@@ -133,6 +133,9 @@ type requestBudget struct {
 }
 
 func (b *requestBudget) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	if b.left.Add(-1) < 0 {
 		return nil, errLimit
 	}
@@ -140,6 +143,7 @@ func (b *requestBudget) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 var releaseText = regexp.MustCompile(`^[0-9][a-zA-Z0-9._+!~-]*$`)
+var mavenRelease = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+!~-]*$`)
 
 func queryReleases(ctx context.Context, doc *model.Document, pending []model.Component, known map[string]bool, client *http.Client, limit int) {
 	type query struct {
@@ -160,11 +164,14 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 		}
 		k := packageKey(c)
 		version := c.Version
+		pattern := releaseText
 		switch k.Ecosystem {
 		case "golang", "cargo", "npm", "pub", "hex", "composer", "julia":
 			version = strings.TrimPrefix(version, "v")
 		case "maven":
-			if strings.HasSuffix(strings.ToUpper(version), "-SNAPSHOT") {
+			pattern = mavenRelease
+			upper := strings.ToUpper(version)
+			if upper == "LATEST" || upper == "RELEASE" || upper == "SNAPSHOT" || strings.HasSuffix(upper, "-SNAPSHOT") {
 				continue
 			}
 		case "pypi":
@@ -172,7 +179,7 @@ func queryReleases(ctx context.Context, doc *model.Document, pending []model.Com
 				continue
 			}
 		}
-		if len(k.Name) > 512 || len(version) > 128 || !releaseText.MatchString(version) {
+		if len(k.Name) > 512 || len(version) > 128 || !pattern.MatchString(version) {
 			continue
 		}
 		endpoint, v := upstream.Endpoint(k, version)

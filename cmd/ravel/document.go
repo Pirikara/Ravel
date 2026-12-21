@@ -117,7 +117,7 @@ func overwritesSource(doc *model.Document, output, report string) bool {
 	return false
 }
 
-func prepareDocument(doc *model.Document, output, report string, options ...documentOptions) error {
+func prepareDocument(parent context.Context, doc *model.Document, output, report string, options ...documentOptions) error {
 	o := documentOptions{Operation: "scan"}
 	if len(options) > 0 {
 		o = options[0]
@@ -128,10 +128,13 @@ func prepareDocument(doc *model.Document, output, report string, options ...docu
 		return errors.New("output and report cannot overwrite an input or metadata declaration")
 	}
 	if o.upstreamRequests > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 		defer cancel()
 		updated, err := enrich.Repositories(ctx, *doc, "all", enrich.Options{MaxRequests: o.upstreamRequests})
 		if err != nil {
+			return err
+		}
+		if err := parent.Err(); err != nil {
 			return err
 		}
 		*doc = updated
