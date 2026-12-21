@@ -179,7 +179,7 @@ func TestMavenResolverOptInAndSelection(t *testing.T) {
 	if doc.Root == nil || doc.Root.Name != "example:app" || doc.Root.Version != "1" || doc.Root.Evidence.InputPath != "mvn dependency:tree" {
 		t.Fatalf("resolved root identity missing: %#v", doc.Root)
 	}
-	if doc.Components[0].Name != "resolved:dep" || doc.Components[0].Version != "2" || doc.Components[0].PURL != "" || doc.Components[0].Evidence[0].InputPath != "mvn dependency:tree" {
+	if doc.Components[0].Name != "resolved:dep" || doc.Components[0].Version != "2" || doc.Components[0].PURL != "pkg:maven/resolved/dep@2" || doc.Components[0].PURLBasis != "ecosystem_inferred" || doc.Components[0].Evidence[0].InputPath != "mvn dependency:tree" {
 		t.Fatalf("unexpected resolved package: %#v", doc.Components[0])
 	}
 	for _, issue := range doc.Coverage.Issues {

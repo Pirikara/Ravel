@@ -77,7 +77,7 @@ func TestSdistCLI(t *testing.T) {
 			t.Fatal(err, string(result))
 		}
 		c := doc.Components[0]
-		if c.Kind != "package" || c.Name != "Example.Core" || c.Version != "1.2.0rc1" || c.PURL != "pkg:generic/pypi/example-core@1.2.0rc1" || len(c.Hashes) != 1 || c.Hashes[0].Content != hex.EncodeToString(sum[:]) || c.Evidence[0].Pointer != "/"+stem+"/PKG-INFO" {
+		if c.Kind != "package" || c.Name != "Example.Core" || c.Version != "1.2.0rc1" || c.PURL != "pkg:pypi/example-core@1.2.0rc1" || len(c.Hashes) != 1 || c.Hashes[0].Content != hex.EncodeToString(sum[:]) || c.Evidence[0].Pointer != "/"+stem+"/PKG-INFO" {
 			t.Fatal(c)
 		}
 		if len(doc.Development) != 1 || len(doc.Origins) != 1 || doc.Origins[0].Kind != "local" || !hasArchiveIssue(doc, "declared_dependencies_unresolved") || !hasArchiveIssue(doc, "distribution_source_unavailable") || hasArchiveIssue(doc, "collector_skipped_invalid_input") {

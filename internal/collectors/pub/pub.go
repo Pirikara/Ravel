@@ -110,7 +110,9 @@ func Collect(file, project string) (model.Document, error) {
 		component := model.Component{ID: ref, Kind: "package", Name: name, Version: pkg.Version, PURL: purl.ToString(), Evidence: []model.Evidence{ev}}
 		if pkg.Source == "hosted" {
 			clean := safeurl.Clean(desc.URL)
-			if clean == "" {
+			if desc.URL == "" {
+				component.PURLBasis = "ecosystem_inferred"
+			} else if clean == "" {
 				component.PURL = ""
 			} else if repository := strings.TrimSuffix(clean, "/"); repository != "https://pub.dev" && repository != "https://pub.dartlang.org" {
 				purl.Qualifiers = packageurl.QualifiersFromMap(map[string]string{"repository_url": clean})

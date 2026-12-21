@@ -53,9 +53,10 @@ type lockPatch struct {
 }
 
 type item struct {
-	location string
-	data     lockPackage
-	ref      string
+	componentIndex int
+	location       string
+	data           lockPackage
+	ref            string
 }
 
 var gitCommit = regexp.MustCompile(`^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$`)
@@ -160,8 +161,11 @@ func Collect(file, project string) (model.Document, error) {
 		}
 		if common.DefaultNpmRegistry(meta.Resolved) {
 			component.PURL = common.NpmPURL(name, meta.Version)
+		} else if meta.Resolved == "" && !local && exactNpmVersion.MatchString(meta.Version) {
+			component.PURL = common.NpmPURL(name, meta.Version)
+			component.PURLBasis = "ecosystem_inferred"
 		}
-		entries[location] = &item{location: location, data: meta, ref: ref}
+		entries[location] = &item{componentIndex: len(doc.Components), location: location, data: meta, ref: ref}
 		doc.Components = append(doc.Components, component)
 		if local {
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: location, Status: "declared", Evidence: ev})
@@ -195,6 +199,16 @@ func Collect(file, project string) (model.Document, error) {
 		}
 		manifestErr := json.Unmarshal(manifestData, &manifest)
 		applyOptionalOverrides(manifest.Dependencies, manifest.OptionalDependencies)
+		if manifestErr == nil && !ok {
+			// Without a lock root the manifest is the only root selector evidence.
+			for _, deps := range []map[string]string{manifest.Dependencies, manifest.DevDependencies, manifest.OptionalDependencies, manifest.PeerDependencies} {
+				for name, required := range deps {
+					if to := resolve(entries, links, "", name); to != nil {
+						checkInferredSource(&doc.Components[to.componentIndex], required)
+					}
+				}
+			}
+		}
 		if manifestErr == nil && manifest.Name != "" {
 			manifestEvidence := common.NewEvidenceSource(manifestPath, "npm-manifest", manifestData)
 			priorRoot := doc.Root
@@ -228,6 +242,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				continue
 			}
+			checkInferredSource(&doc.Components[to.componentIndex], required)
 			matches, verified := matchesNpmRequirementAt(required, to, location)
 			if !matches {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})

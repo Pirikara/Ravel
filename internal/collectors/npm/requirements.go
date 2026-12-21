@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
+	"github.com/Pirikara/Ravel/internal/model"
 )
 
 func matchesNpmRequirementAt(required string, target *item, location string) (bool, bool) {
@@ -51,4 +52,29 @@ func matchesNpmRequirement(required string, target *item) (matches, verified boo
 
 func matchesNpmRange(required string, target *item) (matches, verified bool) {
 	return common.NodeRange(required, target.data.Version)
+}
+
+// A version under node_modules does not prove registry resolution. Apply
+// selectors to the resolved occurrence so a local copy cannot affect a
+// different occurrence of the same package. Explicit resolved URLs win.
+func checkInferredSource(c *model.Component, required string) {
+	if c.PURLBasis != "ecosystem_inferred" {
+		return
+	}
+	selector := strings.TrimSpace(required)
+	if alias, ok := strings.CutPrefix(selector, "npm:"); ok {
+		if alias == c.Name {
+			return
+		}
+		if constraint, matches := strings.CutPrefix(alias, c.Name+"@"); matches {
+			selector = constraint
+		}
+	}
+	// Paths, Git shorthands, URL schemes and tarballs are not registry
+	// ranges or tags. Keep the occurrence but withhold a public identity.
+	if strings.ContainsAny(selector, `:/\#`) || selector == "." || selector == ".." ||
+		strings.HasSuffix(selector, ".tgz") || strings.HasSuffix(selector, ".tar.gz") || strings.HasSuffix(selector, ".tar") {
+		c.PURL, c.PURLBasis = "", ""
+		c.RegistryAmbiguous = true
+	}
 }

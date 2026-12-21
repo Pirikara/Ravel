@@ -134,6 +134,7 @@ func CollectArchive(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
 			component.Kind, component.Name, component.Version = "package", pkg.Name, pkg.Version
+			component.PURL, component.PURLBasis = common.NpmPURL(pkg.Name, pkg.Version), "ecosystem_inferred"
 			licenseEvidence := ev
 			licenseEvidence.Pointer = "/package/package.json"
 			component.Licenses = licensing.JSONFields(manifest, licenseEvidence)

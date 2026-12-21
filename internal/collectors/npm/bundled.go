@@ -106,6 +106,7 @@ func addBundles(doc *model.Document, files common.ArchiveFiles, payload map[stri
 		ev, code := root.Evidence[0], root.Evidence[0]
 		ev.Pointer, code.Pointer = "/"+member, "/"+payload[dir]
 		c := model.Component{ID: "npm-bundle:" + common.ID(root.ID+"|"+dir), Kind: "package", Name: pkg.Name, Version: pkg.Version, Evidence: []model.Evidence{ev, code}, Licenses: licensing.JSONFields(data, ev)}
+		c.PURL, c.PURLBasis = common.NpmPURL(pkg.Name, pkg.Version), "ecosystem_inferred"
 		ids[dir] = c.ID
 		if !declaredPackages(&c, member, pkg) {
 			files.Partial = true

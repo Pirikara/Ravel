@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	packageurl "github.com/package-url/packageurl-go"
+
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/collectors/javaarchive"
 	"github.com/Pirikara/Ravel/internal/licensing"
@@ -125,6 +127,8 @@ func inspectNuGet(archive *zip.Reader, file, project, digest string, outer bool)
 		version := strings.TrimSpace(spec.Metadata.Version)
 		if id != "" && version != "" && !strings.ContainsAny(id+version, " \t\r\n") {
 			component.Kind, component.Name, component.Version = "package", id, version
+			component.PURL = packageurl.NewPackageURL("nuget", "", id, version, nil, "").ToString()
+			component.PURLBasis = "ecosystem_inferred"
 			record := func(deps []archiveDependency, scope string) {
 				for _, dep := range deps {
 					if !common.ArchiveRef(&component, model.ArchiveReference{Path: descriptor.Name, Kind: "declared", Ecosystem: "nuget", Name: dep.ID, Requirement: dep.Version, Scope: scope}) {

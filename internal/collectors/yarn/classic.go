@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
+
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/licensing"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -219,6 +221,9 @@ func collectClassic(file, project string, data []byte) (model.Document, error) {
 		}
 		if len(locals) == 0 && name == actualName && common.DefaultNpmRegistry(entry.resolved) {
 			component.PURL = common.NpmPURL(name, entry.version)
+		} else if len(locals) == 0 && entry.resolved == "" && classicRegistrySelectors(entry) {
+			component.PURL = common.NpmPURL(actualName, entry.version)
+			component.PURLBasis = "ecosystem_inferred"
 		}
 		doc.Components = append(doc.Components, component)
 		if entry.resolved != "" {
@@ -409,6 +414,28 @@ func classicLocalLocators(entry classicEntry) []classicLocalLocator {
 		}
 	}
 	return result
+}
+
+// Without an artifact URL, only infer npm coordinates for registry
+// descriptors. A Git or file selector can also have a semver version.
+func classicRegistrySelectors(entry classicEntry) bool {
+	if _, err := semver.StrictNewVersion(entry.version); err != nil {
+		return false
+	}
+	for _, descriptor := range entry.descriptors {
+		selector := strings.TrimPrefix(descriptor, descriptorName(descriptor)+"@")
+		if target, ok := strings.CutPrefix(selector, "npm:"); ok {
+			actual := descriptorName(target)
+			if actual == "" {
+				continue
+			}
+			selector = strings.TrimPrefix(target, actual+"@")
+		}
+		if _, valid := common.NodeRange(selector, entry.version); !valid {
+			return false
+		}
+	}
+	return true
 }
 
 func classicEntryName(entry classicEntry) (name, alias string, valid bool) {

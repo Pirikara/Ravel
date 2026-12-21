@@ -34,7 +34,7 @@ func TestGemBuiltByRubyGems(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Coverage.Manager != "ruby-gem" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || len(doc.Components) != 1 || doc.Components[0].Kind != "package" || doc.Components[0].Name != "ravel-archive-sample" || doc.Components[0].Version != "1.2.3" || doc.Components[0].PURL != "" || len(doc.Components[0].Hashes) != 1 || doc.Components[0].Hashes[0].Content != hex.EncodeToString(sha[:]) || len(doc.Edges) != 0 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/ravel/ruby-archive.git" {
+	if doc.Coverage.Manager != "ruby-gem" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || len(doc.Components) != 1 || doc.Components[0].Kind != "package" || doc.Components[0].Name != "ravel-archive-sample" || doc.Components[0].Version != "1.2.3" || doc.Components[0].PURL != "pkg:gem/ravel-archive-sample@1.2.3" || doc.Components[0].PURLBasis != "ecosystem_inferred" || len(doc.Components[0].Hashes) != 1 || doc.Components[0].Hashes[0].Content != hex.EncodeToString(sha[:]) || len(doc.Edges) != 0 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/ravel/ruby-archive.git" {
 		t.Fatalf("unexpected RubyGems archive SBOM: %#v", doc)
 	}
 	if !hasArchiveIssue(doc, "declared_dependencies_unresolved") || !hasArchiveIssue(doc, "distribution_source_unavailable") {
@@ -91,7 +91,11 @@ func TestGemAmbiguousAndInvalidMetadata(t *testing.T) {
 			if err := json.Unmarshal(encoded, &doc); err != nil {
 				t.Fatal(err)
 			}
-			if len(doc.Components) != 1 || doc.Components[0].Kind != tc.kind || doc.Components[0].PURL != "" || (tc.issue != "" && !hasArchiveIssue(doc, tc.issue)) {
+			wantPURL := ""
+			if tc.kind == "package" {
+				wantPURL = "pkg:gem/sample@1.0.0"
+			}
+			if len(doc.Components) != 1 || doc.Components[0].Kind != tc.kind || doc.Components[0].PURL != wantPURL || (tc.issue != "" && !hasArchiveIssue(doc, tc.issue)) {
 				t.Fatalf("unexpected gem archive identity: %#v", doc)
 			}
 			if tc.kind == "file" && len(doc.Development) != 0 {
@@ -157,10 +161,19 @@ func TestGemArchiveAndBundlerLockRemainDistinct(t *testing.T) {
 		if component.Name != "ravel-archive-sample" || component.Version != "1.2.3" {
 			t.Fatalf("unexpected merged component: %#v", component)
 		}
-		if component.PURL == "pkg:gem/ravel-archive-sample@1.2.3" {
-			registry = true
-		} else if component.PURL == "" && len(component.Hashes) == 1 {
-			archive = true
+		if component.PURL != "pkg:gem/ravel-archive-sample@1.2.3" {
+			t.Fatalf("missing package identity: %#v", component)
+		}
+		for _, origin := range doc.Origins {
+			if origin.Occurrence != component.ID {
+				continue
+			}
+			switch origin.Kind {
+			case "declared_registry":
+				registry = true
+			case "local":
+				archive = len(component.Hashes) == 1 && component.PURLBasis == "ecosystem_inferred"
+			}
 		}
 	}
 	if !registry || !archive || doc.Development[0].SafeURL != "https://github.com/ravel/ruby-archive.git" {

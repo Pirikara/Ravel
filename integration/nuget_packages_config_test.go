@@ -26,7 +26,7 @@ func TestNuGetPackagesConfigCLI(t *testing.T) {
 			t.Fatalf("NuGet packages.config coverage: %#v", doc.Coverage)
 		}
 		for _, pkg := range doc.Components {
-			if pkg.PURL != "" || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
+			if pkg.PURL != "pkg:nuget/"+pkg.Name+"@"+pkg.Version || pkg.PURLBasis != "ecosystem_inferred" || len(doc.Origins) != 0 || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
 				t.Fatalf("unverified NuGet origin or missing evidence: %#v", pkg)
 			}
 			if pkg.Name == "Newtonsoft.Json" && pkg.Context != "installed-target-framework=net48" || pkg.Name == "Microsoft.Net.Compilers" && pkg.Context != "developmentDependency=true" {
@@ -79,8 +79,9 @@ func TestNuGetPackagesConfigDiscoveryAndExports(t *testing.T) {
 	}
 	for _, format := range []string{"cyclonedx-json", "spdx-json"} {
 		out, err := exec.Command(executable, "scan", fixture, "--format", format).Output()
-		if err != nil || !json.Valid(out) || strings.Contains(string(out), "pkg:nuget/") {
-			t.Fatalf("NuGet packages.config %s export failed or claimed source: %v", format, err)
+		if err != nil || !json.Valid(out) || !strings.Contains(string(out), "pkg:nuget/Newtonsoft.Json@13.0.3") ||
+			!strings.Contains(string(out), "ecosystem_inferred") || strings.Contains(string(out), "nuget.org") {
+			t.Fatalf("NuGet packages.config %s expected an inferred PURL without a registry claim: %v", format, err)
 		}
 	}
 }

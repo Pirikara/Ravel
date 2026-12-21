@@ -136,7 +136,7 @@ func Collect(path, project string) (model.Document, error) {
 				seed := fmt.Sprintf("%s:%d", key, ordinal)
 				idHash := sha256.Sum256([]byte(seed))
 				id := "gem:" + hex.EncodeToString(idHash[:12])
-				purl := "pkg:gem/" + url.PathEscape(name) + "@" + common.PURLVersion(version)
+				purl := gemPURL(name, version, "")
 				owner = &entry{component: model.Component{
 					ID: id, Kind: "package", Name: name, Version: version, PURL: purl,
 					Evidence: []model.Evidence{evidence(lineNumber)},
@@ -180,7 +180,7 @@ func Collect(path, project string) (model.Document, error) {
 		if present && version != "" && artifactPlatform.MatchString(platform) {
 			item.component.Version = version
 			item.component.Platform = platform
-			item.component.PURL = "pkg:gem/" + url.PathEscape(item.component.Name) + "@" + common.PURLVersion(version) + "?platform=" + url.QueryEscape(platform)
+			item.component.PURL = gemPURL(item.component.Name, version, platform)
 		}
 	}
 	byName := map[string][]*entry{}
@@ -320,4 +320,12 @@ func Collect(path, project string) (model.Document, error) {
 func defaultRubyGemsRemote(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "rubygems.org") && (u.Port() == "" || u.Port() == "443") && (u.Path == "" || u.Path == "/")
+}
+
+func gemPURL(name, version, platform string) string {
+	purl := "pkg:gem/" + url.PathEscape(name) + "@" + common.PURLVersion(version)
+	if platform != "" {
+		purl += "?platform=" + url.QueryEscape(platform)
+	}
+	return purl
 }

@@ -659,16 +659,16 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 			t.Fatal("npm v1 orphan package was presented as part of a complete graph")
 		}
 	case "npm-v1":
-		if len(doc.Edges) != 0 || doc.Components[0].PURL != "" {
-			t.Fatal("npm v1 missing manifest or source was guessed")
+		if len(doc.Edges) != 0 || len(doc.Origins) != 0 || doc.Components[0].PURL != "pkg:npm/alpha@1.0.0" || doc.Components[0].PURLBasis != "ecosystem_inferred" {
+			t.Fatal("expected an npm v1 coordinate without a declared origin or root edge")
 		}
 	case "requirements-basic":
 		if !connected("root", find("requests", "2.32.3")) || !connected("root", find("idna", "3.7")) || len(doc.Sources) != 1 {
 			t.Fatal("included requirements or direct edges missing")
 		}
 		for _, c := range doc.Components {
-			if len(c.Hashes) != 1 || c.Hashes[0].Alg != "SHA-256" || c.PURL != "" {
-				t.Fatal("pinned requirement hash missing or index origin inferred")
+			if len(c.Hashes) != 1 || c.Hashes[0].Alg != "SHA-256" || c.PURL != "pkg:pypi/"+c.Name+"@"+c.Version || c.PURLBasis != "ecosystem_inferred" || len(doc.Origins) != 0 {
+				t.Fatal("pinned requirement hash or inferred coordinate missing, or index origin invented")
 			}
 		}
 	case "requirements-conditional":
@@ -774,8 +774,8 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 		if len(doc.Origins) != 0 || doc.Coverage.OriginState != "partial" {
 			t.Fatal("Pub legacy hosted lock guessed registry URL")
 		}
-		if doc.Components[0].PURL != "" {
-			t.Fatal("Pub legacy hosted lock guessed default-repository PURL")
+		if doc.Components[0].PURL != "pkg:pub/old_package@0.9.0" || doc.Components[0].PURLBasis != "ecosystem_inferred" {
+			t.Fatal("Pub legacy hosted coordinate missing")
 		}
 	case "pub-custom":
 		if len(doc.Components) != 1 || doc.Components[0].PURL != "pkg:pub/private_widget@1.0.0?repository_url=https:%2F%2Fpub.example.test%2Frepository" {
@@ -908,10 +908,12 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 		if len(doc.Components) != 2 || doc.Components[0].ID == doc.Components[1].ID {
 			t.Fatal("Maven classifier occurrence was collapsed")
 		}
+		want := map[string]bool{"pkg:maven/org.example/asset@2.0.0": true, "pkg:maven/org.example/asset@2.0.0?classifier=dist&type=zip": true}
 		for _, c := range doc.Components {
-			if c.PURL != "" {
-				t.Fatal("Maven artifact without observed repository was assigned Maven Central PURL")
+			if !want[c.PURL] || c.PURLBasis != "ecosystem_inferred" || len(doc.Origins) != 0 {
+				t.Fatalf("incorrect Maven classifier PURL or origin: %+v", c)
 			}
+			delete(want, c.PURL)
 		}
 	case "maven-repeated":
 		shared := find("org.example:shared", "2.0.0")
@@ -1381,8 +1383,11 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 			t.Fatal("Yarn dependency chain missing")
 		}
 		for _, c := range doc.Components {
-			if fixture == "yarn-classic-basic" && !purlSource(c.PURL, "npm", "download_url", "") || fixture == "yarn-berry-basic" && c.PURL != "" {
+			if fixture == "yarn-classic-basic" && !purlSource(c.PURL, "npm", "download_url", "") {
 				t.Fatal("Yarn source identity did not preserve the recorded locator")
+			}
+			if fixture == "yarn-berry-basic" && (c.PURL != "pkg:npm/"+c.Name+"@"+c.Version || c.PURLBasis != "ecosystem_inferred" || len(doc.Origins) != 0) {
+				t.Fatalf("Yarn npm identity must not imply a recorded registry: %+v", c)
 			}
 			if c.ID == alpha {
 				if fixture == "yarn-classic-basic" && (len(c.Hashes) != 1 || c.Hashes[0].Alg != "SHA-512") {
@@ -1747,8 +1752,8 @@ func verifySemantics(t *testing.T, fixture string, doc model.Document, bomData [
 			t.Fatal("PDM filenames were treated as download URLs")
 		}
 		for _, component := range doc.Components {
-			if len(component.Hashes) != 0 || component.PURL != "" {
-				t.Fatal("PDM wheel hash or default PyPI identity inferred without evidence")
+			if len(component.Hashes) != 0 || component.PURL != "pkg:pypi/"+component.Name+"@"+component.Version || component.PURLBasis != "ecosystem_inferred" {
+				t.Fatal("PDM identity missing or wheel hash assigned to a package")
 			}
 		}
 	case "pdm-groups":

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v3"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -231,8 +232,18 @@ func emitBerryComponent(doc *model.Document, file string, lockEvidence common.Ev
 		doc.Origins = append(doc.Origins, model.Origin{Occurrence: node.ref, Kind: "local", Status: "declared", Evidence: ev})
 	} else {
 		source := berrySource(node.resolution)
-		if strings.Contains(node.resolution, "@npm:") && common.DefaultNpmRegistry(source) {
-			component.PURL = common.NpmPURL(node.name, node.entry.Version)
+		// The resolved npm locator identifies a package even when Yarn
+		// omits the registry. An alias descriptor may name another package.
+		if archive, ok := berryNpmLocator(node); ok {
+			if archive == "" {
+				component.PURL = common.NpmPURL(node.name, node.entry.Version)
+				component.PURLBasis = "ecosystem_inferred"
+			} else {
+				source = archive
+			}
+		} else if source == "" {
+			// Do not fall back to a public registry for opaque or patched locators.
+			component.RegistryAmbiguous = true
 		}
 		if source == "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: node.name})
@@ -323,6 +334,33 @@ func berryName(resolution string) string {
 		return ""
 	}
 	return resolution[:at]
+}
+
+func berryNpmLocator(node berryNode) (archive string, ok bool) {
+	ref := strings.TrimPrefix(node.resolution, node.name+"@")
+	if virtual, found := strings.CutPrefix(ref, "virtual:"); found {
+		context, inner, bound := strings.Cut(virtual, "#")
+		if !bound || context == "" {
+			return "", false
+		}
+		ref = inner
+	}
+	selector, params, hasParams := strings.Cut(ref, "::")
+	if selector != "npm:"+node.entry.Version {
+		return "", false
+	}
+	if _, err := semver.StrictNewVersion(node.entry.Version); err != nil {
+		return "", false
+	}
+	if !hasParams {
+		return "", true
+	}
+	values, err := url.ParseQuery(params)
+	urls := values["__archiveUrl"]
+	if err != nil || len(urls) != 1 || urls[0] == "" {
+		return "", false
+	}
+	return urls[0], true
 }
 
 func berrySource(resolution string) string {

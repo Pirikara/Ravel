@@ -33,7 +33,7 @@ func TestWheelBuiltByUV(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Coverage.Manager != "python-wheel" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || len(doc.Components) != 1 || doc.Components[0].Kind != "package" || doc.Components[0].Name != "ravel-wheel-sample" || doc.Components[0].Version != "1.2.3" || doc.Components[0].PURL != "" || len(doc.Components[0].Hashes) != 1 || doc.Components[0].Hashes[0].Content != hex.EncodeToString(sha[:]) || len(doc.Edges) != 0 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/ravel/sample.git" {
+	if doc.Coverage.Manager != "python-wheel" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || len(doc.Components) != 1 || doc.Components[0].Kind != "package" || doc.Components[0].Name != "ravel-wheel-sample" || doc.Components[0].Version != "1.2.3" || doc.Components[0].PURL != "pkg:pypi/ravel-wheel-sample@1.2.3" || doc.Components[0].PURLBasis != "ecosystem_inferred" || len(doc.Components[0].Hashes) != 1 || doc.Components[0].Hashes[0].Content != hex.EncodeToString(sha[:]) || len(doc.Edges) != 0 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/ravel/sample.git" {
 		t.Fatalf("unexpected wheel SBOM: %#v", doc)
 	}
 	if !hasArchiveIssue(doc, "declared_dependencies_unresolved") || !hasArchiveIssue(doc, "distribution_source_unavailable") {

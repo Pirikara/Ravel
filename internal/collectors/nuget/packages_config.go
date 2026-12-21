@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 
+	packageurl "github.com/package-url/packageurl-go"
+
 	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -107,7 +109,9 @@ func CollectPackagesConfig(filename, project string) (model.Document, error) {
 				}
 				context += "developmentDependency=true"
 			}
-			doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: name, Version: version, Context: context, Evidence: []model.Evidence{evidence}})
+			doc.Components = append(doc.Components, model.Component{ID: id, Kind: "package", Name: name, Version: version,
+				PURL: packageurl.NewPackageURL("nuget", "", name, version, nil, "").ToString(), PURLBasis: "ecosystem_inferred",
+				Context: context, Evidence: []model.Evidence{evidence}})
 			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "listed", Evidence: evidence})
 			index++
 			if index > 100000 {

@@ -120,7 +120,7 @@ func collectDistributionArchive(file, project, manager string) (model.Document, 
 		if !ok || name == "" || version == "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
-			identifyDistribution(&doc, &component, headers, name, version, metadata.Name, egg)
+			identifyDistribution(&doc, &component, headers, name, version, metadata.Name)
 		}
 	}
 	if component.Kind == "package" {
@@ -137,15 +137,13 @@ func collectDistributionArchive(file, project, manager string) (model.Document, 
 	return doc, nil
 }
 
-func identifyDistribution(doc *model.Document, component *model.Component, headers []wheelHeader, name, version, member string, emitPURL bool) {
+func identifyDistribution(doc *model.Document, component *model.Component, headers []wheelHeader, name, version, member string) {
 	component.Kind, component.Name, component.Version = "package", name, version
 	licenseEvidence := component.Evidence[0]
 	licenseEvidence.Pointer = "/" + member
-	if emitPURL {
-		component.PURL = purl(name, version)
-		component.PURLBasis = "ecosystem_inferred"
-		component.Evidence[0].Pointer = licenseEvidence.Pointer
-	}
+	component.PURL = purl(name, version)
+	component.PURLBasis = "ecosystem_inferred"
+	component.Evidence[0].Pointer = licenseEvidence.Pointer
 	component.Licenses = metadataLicenses(headers, licenseEvidence)
 	recordRequirements(doc, component, headers, member)
 	metadataDevelopment(doc, component.ID, headers, licenseEvidence)

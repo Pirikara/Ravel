@@ -113,7 +113,9 @@ func collectTree(file, project string, data []byte, root node, stopAt func(node)
 			doc.Components[index].Evidence = append(doc.Components[index].Evidence, ev)
 		} else {
 			byKey[key] = len(doc.Components)
-			doc.Components = append(doc.Components, model.Component{ID: ref, Kind: "package", Name: n.GroupID + ":" + n.ArtifactID, Version: n.Version, Evidence: []model.Evidence{ev}})
+			doc.Components = append(doc.Components, model.Component{ID: ref, Kind: "package", Name: n.GroupID + ":" + n.ArtifactID, Version: n.Version,
+				PURL: mavenPURL(n.GroupID, n.ArtifactID, n.Version, n.Type, n.Classifier), PURLBasis: "ecosystem_inferred",
+				Evidence: []model.Evidence{ev}})
 			contexts[key] = map[string]bool{}
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: n.GroupID + ":" + n.ArtifactID})
 		}

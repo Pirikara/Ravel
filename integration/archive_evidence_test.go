@@ -88,6 +88,9 @@ func TestArchiveDiscoveryWithNestedNpmBundles(t *testing.T) {
 	parents := map[string]string{}
 	for _, c := range doc.Components {
 		names[c.ID] = c.Name
+		if c.Name == "@a/lib" && (c.PURL != "pkg:npm/%40a/lib@2.0.0" || c.PURLBasis != "ecosystem_inferred") {
+			t.Fatalf("bundled npm package lost its identity: %#v", c)
+		}
 		if c.Name == "outer" && (len(c.ArchiveReferences) != 1 || c.ArchiveReferences[0].Name != "other") {
 			t.Fatal(c)
 		}

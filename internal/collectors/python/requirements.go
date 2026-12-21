@@ -279,6 +279,10 @@ func collectRequirementLine(doc *model.Document, file string, data []byte, line 
 	ev := common.Evidence(file, "pip-requirements", fmt.Sprintf("line:%d", line), data)
 	ev.Line = line
 	component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Hashes: hashes, Evidence: []model.Evidence{ev}}
+	if version != "" {
+		component.PURL = DistributionPURL(name, version)
+		component.PURLBasis = "ecosystem_inferred"
+	}
 	if extras != "" {
 		component.Context = "requestedExtras=" + strings.Trim(extras, "[]")
 	}

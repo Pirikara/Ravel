@@ -98,7 +98,7 @@ func CollectSdist(file, project string) (model.Document, error) {
 	if !strings.HasSuffix(strings.ToLower(file), suffix) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_compression_mismatch"})
 	}
-	identifyDistribution(&doc, &c, headers, name, version, member, true)
+	identifyDistribution(&doc, &c, headers, name, version, member)
 	doc.Components = append(doc.Components, c)
 	doc.Origins = append(doc.Origins, model.Origin{Occurrence: c.ID, Kind: "local", Status: "confirmed", Evidence: ev})
 	inventory.apply(&doc, root+"/")

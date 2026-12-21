@@ -72,7 +72,7 @@ func TestZippedEggIdentity(t *testing.T) {
 		if (c.Kind == "package") != example.valid {
 			t.Fatal(example, c)
 		}
-		if example.valid && (c.Version != "1.2.3" || c.PURL != "pkg:generic/pypi/demo-example@1.2.3" || c.Evidence[0].Pointer != "/EGG-INFO/PKG-INFO" || len(c.Hashes) != 1 || len(doc.Edges) != 0) {
+		if example.valid && (c.Version != "1.2.3" || c.PURL != "pkg:pypi/demo-example@1.2.3" || c.Evidence[0].Pointer != "/EGG-INFO/PKG-INFO" || len(c.Hashes) != 1 || len(doc.Edges) != 0) {
 			t.Fatal(c)
 		}
 	}
