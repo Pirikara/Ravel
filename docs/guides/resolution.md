@@ -6,50 +6,54 @@ A normal `scan` does not execute a package manager. For **Go modules, Cargo, Mav
 
 ```sh
 ravel scan path/to/cargo/project --manager cargo \
-  --resolve --allow-exec --network deny
+  --resolve --allow-exec
 ravel scan path/to/gradle/project --manager gradle \
-  --resolve --allow-exec --configuration runtimeClasspath --network deny
+  --resolve --allow-exec --configuration runtimeClasspath
 ```
 
-`--network deny` is the default for resolver commands. Package manager offline flags do **not** isolate build scripts or plugins at the operating system level. Use `--network allow` only when you intend to permit the resolver to fetch data.
+Resolver commands default to offline mode. Package manager offline flags do **not** isolate build scripts or plugins at the operating system level. Use `--allow-network` to permit resolver downloads and public package metadata lookups. Add `--max-requests 0` to allow only the resolver downloads.
 
 For **Deno**, remote graph resolution reads source as data and does not execute Deno or project code. It needs network access but no `--allow-exec`:
 
 ```sh
 ravel scan path/to/deno/project --manager deno \
-  --resolve --network allow --format ravel-json --output deno.ravel.json
+  --resolve --allow-network --format ravel-json --output deno.ravel.json
 ```
 
 Ravel fetches HTTPS modules reached from local imports or previously verified remote imports, checks their SHA-256 against `deno.lock`, then records their import edges with source evidence. Verified remote imports of locked JSR or npm packages also include those packages and their lockfile dependency closure. Unreached lock entries stay unknown rather than being listed as active dependencies. Failed downloads, mismatched hashes, computed imports, and imports absent from the lockfile remain coverage issues. This mode has a two-minute deadline and size limits; the static scan remains offline.
 
 ## Enrich upstream repository evidence
 
-Ravel reads repository declarations from the input by default. To fill gaps during a scan, enable both `--enrich` and `--network allow`. Permission to fetch an image or check out Git on its own never enables these lookups.
+Local scans use repository declarations and infer GitHub URLs from Go module paths without network access. For example, `github.com/acme/leaf/v2` yields `https://github.com/acme/leaf` with status `inferred_from_module_path`. Add `--allow-network` to look up missing repositories in public registries.
 
 ```sh
-ravel scan . --all --recursive --enrich --network allow --output project.cdx.json
-ravel scan ./packages.lock.json --enrich --network allow --output packages.cdx.json
-ravel scan image.tar --manager oci --enrich --network allow --output image.cdx.json
+ravel scan . --all --recursive --allow-network --output project.cdx.json
+ravel scan ./Cargo.lock --allow-network --output packages.cdx.json
+ravel scan image.tar --manager oci --allow-network --output image.cdx.json
 ```
 
 To enrich an existing Ravel JSON document, select all supported ecosystems or a single ecosystem.
 
 ```sh
-ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.ravel.json
+ravel enrich scan.ravel.json --ecosystem all --allow-network --output enriched.ravel.json
 jq '.development[]? | {occurrence, safeUrl, directory, status, evidence}' enriched.ravel.json
 ```
 
-**Before enabling public lookups**, check that you can share package names and versions. Ravel skips known private registries, local dependencies, patched packages and Go replacements. A package with no recorded registry can still be queried. An internal name might coincide with a public package. The [provider and evidence table](../reference/upstream-repositories.md#optional-public-lookups) explains how to interpret each candidate.
+**What leaves the machine?** Enrichment can send package names and versions to public registry services. Ravel first uses local repository evidence. If a package records a supported public registry or download URL, Ravel uses that registry's metadata service. If the source is missing, Ravel can query the [ecosystem default](../reference/upstream-repositories.md#optional-public-lookups). These SBOM lookups never fall back to deps.dev.
 
-`--max-requests N` sets a shared budget (default 1,000, range 1–10,000). Requests use HTTPS, bounded responses and deadlines, without redirects or credentials. Unavailable results, mismatches and exhausted budgets appear in coverage. Use `--strict` to return exit code 3 on coverage issues.
+For example, a NuGet lockfile often omits feed information. If nuget.org supplies a repository link for the package and version, the resulting `development` entry has `status: inferred_from_default_registry`. The original `origins`, PURL and coverage limits remain unchanged.
 
-For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. Selecting `rubygems`, `npm` or `pypi` explicitly uses the original registry checks and accepts `--registry HTTPS_URL` and `--include-tools`. These options are unavailable in `all` and the other single-ecosystem modes.
+**Private projects.** Ravel skips recorded private registries, ambiguous sources, local dependencies, Go replacements, patched packages and scoped npm names in automatic lookups. It also checks for selected project overrides, including local npm and Yarn registry settings, NuGet package sources and source mapping. A saved SBOM only carries the evidence available when it was generated. Private names can still be sent when the source is absent and a custom registry was configured elsewhere. For local inputs, omit `--allow-network` and remove the legacy combination `--network allow --enrich` to keep those names local. For remote Git, Kubernetes and AWS, use `--allow-network --max-requests 0` to fetch inputs without public metadata lookups.
+
+`--max-requests N` sets a shared budget (default 1,000, up to 10,000). A zero budget disables public lookups on scans. The standalone `enrich` command requires at least one request in its budget. Requests use HTTPS, bounded responses and deadlines, without redirects or credentials. Unavailable results, mismatches and exhausted budgets appear in coverage. Use `--strict` to return exit code 3 on coverage issues.
+
+For compatibility, `ravel enrich` defaults to `--ecosystem rubygems`. The `rubygems`, `npm` and `pypi` selectors also accept `--registry HTTPS_URL` and `--include-tools`. An explicit registry override restricts package requests to matching recorded sources, including matching scoped npm tarballs. It disables default-registry inference for packages.
 
 ### Look up pinned tools
 
 ```sh
 ravel scan ./mise.lock --format ravel-json --output scan.ravel.json
-ravel enrich scan.ravel.json --network allow --ecosystem npm --include-tools \
+ravel enrich scan.ravel.json --allow-network --ecosystem npm --include-tools \
   --output enriched.ravel.json
 jq '.tools[]? | {name, purl, sources}' enriched.ravel.json
 ```

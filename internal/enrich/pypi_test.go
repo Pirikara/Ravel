@@ -108,3 +108,34 @@ func TestPyPISourcePointerIsStableForDuplicateLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitPyPILocalRelease(t *testing.T) {
+	const registry = "https://packages.example"
+	for _, tc := range []struct{ version, hash, issue string }{
+		{"1.2.3+company.1", pyPITestHash, ""},
+		{"1.2.3+company.2", pyPITestHash, "registry_metadata_identity_mismatch"},
+		{"1.2.3+company.1", strings.Repeat("b", 64), "registry_metadata_artifact_mismatch"},
+	} {
+		input := pyPITestDocument("uv-lock")
+		input.Components[0].Version = "1.2.3+company.1"
+		input.Origins[0].SafeURL = registry + "/simple"
+		client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.String() != registry+"/pypi/idna/1.2.3+company.1/json" {
+				t.Fatal(req.URL)
+			}
+			body := `{"info":{"name":"idna","version":"` + tc.version + `","project_urls":{"Source":"https://github.com/kjd/idna"}},"urls":[{"url":"https://packages.example/idna.whl","digests":{"sha256":"` + tc.hash + `"}}]}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+		})}
+		doc, err := Repositories(t.Context(), input, "pypi", Options{RegistryURL: registry, MaxRequests: 1, Client: client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.issue == "" {
+			if len(doc.Development) != 1 {
+				t.Errorf("identical local release: %+v", doc.Coverage.Issues)
+			}
+		} else if len(doc.Development) != 0 || len(doc.Coverage.Issues) != 1 || doc.Coverage.Issues[0].Code != tc.issue {
+			t.Errorf("want %s: %+v", tc.issue, doc.Coverage.Issues)
+		}
+	}
+}

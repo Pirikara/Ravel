@@ -8,9 +8,9 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/kubernetes"
 )
 
-func runScanKubernetes(path, platform, network, format, output, report string, strict, recursive, noCache, progress bool, cacheDir string, document documentOptions) int {
-	if network != "allow" {
-		fmt.Fprintln(os.Stderr, "ravel: Kubernetes image scans require --network allow")
+func runScanKubernetes(path, platform string, network bool, format, output, report string, strict, recursive, noCache, progress bool, cacheDir string, document documentOptions) int {
+	if !network {
+		fmt.Fprintln(os.Stderr, "ravel: Kubernetes image scans require --allow-network")
 		return 2
 	}
 	if platform == "" {

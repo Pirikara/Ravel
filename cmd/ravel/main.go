@@ -95,14 +95,14 @@ func buildVersion() string {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: ravel version")
-	fmt.Fprintln(os.Stderr, "       ravel aws --network allow [--enrich [--max-requests N]] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
-	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF --network allow] [--git-submodules] [--enrich --network allow [--max-requests N]] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec] --network deny|allow] [--configuration NAME] [--platform OS/ARCH]")
+	fmt.Fprintln(os.Stderr, "       ravel aws --allow-network [--max-requests N] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
+	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF] [--git-submodules] [--allow-network [--max-requests N]] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec]] [--configuration NAME] [--platform OS/ARCH]")
 	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
 	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
 	fmt.Fprintln(os.Stderr, "       ravel diff PR_URL | --pr NUMBER | BASE...HEAD [--format text|json] [--network allow|deny]")
 	fmt.Fprintln(os.Stderr, "       ravel merge [--name PROJECT] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] INPUT.ravel.json...")
-	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --network allow [--ecosystem "+enrich.Ecosystems+"] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
+	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --allow-network [--ecosystem "+enrich.Ecosystems+"] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
 	fmt.Fprintln(os.Stderr, "       ravel vuln PATH|IMAGE|--input SBOM [--network allow|deny] [--snapshot FILE|--save-snapshot FILE] [--cve-list PATH] [--format text|json] [--output FILE] [--strict] [--fail-on SEVERITY]")
 	fmt.Fprintln(os.Stderr, "       ravel vex --input INPUT.ravel.json --vex FILE.openvex.json [--format text|json] [--output FILE]")
 	fmt.Fprintln(os.Stderr, "       ravel update [--check] [--channel auto|stable|beta]")
@@ -329,7 +329,6 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	strict := fs.Bool("strict", false, "fail on partial coverage")
 	resolve := fs.Bool("resolve", false, "resolve dependencies with a package manager or verified remote source")
 	allowExec := fs.Bool("allow-exec", false, "allow a package manager command")
-	network := fs.String("network", "deny", "deny or allow")
 	configuration := fs.String("configuration", "runtimeClasspath", "Gradle configuration to resolve")
 	platform := fs.String("platform", "", "OCI image platform: os/architecture[/variant]")
 	imageSource := fs.String("image-source", "registry", "image reference source: registry or docker")
@@ -338,7 +337,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	gitRef := fs.String("git-ref", "", "Git branch, tag, qualified ref, or full commit for a remote URL")
 	gitSubmodules := fs.Bool("git-submodules", false, "fetch pinned submodules up to three levels in a remote Git scan")
 	document := documentFlags(fs, "scan")
-	validateEnrichment := document.enrichmentFlags(fs, network)
+	readNetwork := document.networkFlags(fs)
 	document.result = result
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -350,16 +349,13 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	if fs.NArg() == 1 {
 		path = fs.Arg(0)
 	}
-	if err := validateEnrichment(); err != nil {
+	network, err := readNetwork()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
 	if err := document.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
-		return 2
-	}
-	if *network != "deny" && *network != "allow" {
-		fmt.Fprintln(os.Stderr, "ravel: --network must be deny or allow")
 		return 2
 	}
 	if *imageSource != "registry" && *imageSource != "docker" {
@@ -371,7 +367,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 			fmt.Fprintln(os.Stderr, "ravel: Kubernetes scans accept rendered local manifests and registry images; resolver, Git, --all and --image-source options are not applicable")
 			return 2
 		}
-		return runScanKubernetes(path, *platform, *network, *format, *output, *report, *strict, *recursive, *noCache, progress, *cacheDir, *document)
+		return runScanKubernetes(path, *platform, network.allowed, *format, *output, *report, *strict, *recursive, *noCache, progress, *cacheDir, *document)
 	}
 	if *gitRef != "" || *gitSubmodules || strings.HasPrefix(strings.ToLower(path), "https://") || strings.HasPrefix(strings.ToLower(path), "file://") || strings.HasPrefix(strings.ToLower(path), "ssh://") {
 		if *cacheDir != "" || *noCache {
@@ -380,7 +376,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		}
 		return runScanRemoteGit(path, remoteGitOptions{
 			Document: *document,
-			Ref:      *gitRef, Network: *network, Manager: *manager, All: *all, Recursive: *recursive,
+			Ref:      *gitRef, Network: network.allowed, Manager: *manager, All: *all, Recursive: *recursive,
 			Submodules:        *gitSubmodules,
 			IncludeTestVendor: *includeTestVendor, IncludeBinaries: *includeBinaries, IncludeArchives: *includeArchives,
 			Resolve: *resolve, AllowExec: *allowExec, Configuration: *configuration, Platform: *platform,
@@ -415,8 +411,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 			fmt.Fprintln(os.Stderr, "ravel: --include-archives requires --all --recursive")
 			return 2
 		}
-		if *manager != "auto" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *platform != "" || *imageSource != "registry" || *network == "allow" && document.upstreamRequests == 0 {
-			fmt.Fprintln(os.Stderr, "ravel: --all is static and cannot be combined with --manager, --resolve, --allow-exec, --configuration, --platform, --image-source, or --network allow without --enrich")
+		if *manager != "auto" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *platform != "" || *imageSource != "registry" || network.legacyTransportOnly {
+			fmt.Fprintln(os.Stderr, "ravel: --all is static and cannot be combined with --manager, --resolve, --allow-exec, --configuration, --platform, --image-source, or legacy --network allow alone (use --allow-network)")
 			return 2
 		}
 		return runScanAll(path, *format, *output, *report, *strict, *recursive, *includeTestVendor, *includeBinaries, *includeArchives, progress, *document)
@@ -439,18 +435,12 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	}
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) && looksLikeImageReference(path) {
-		if *manager != "auto" && *manager != "oci" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *imageSource == "docker" && *network == "allow" && document.upstreamRequests == 0 {
+		if *manager != "auto" && *manager != "oci" || *resolve || *allowExec || *configuration != "runtimeClasspath" || *imageSource == "docker" && network.legacyTransportOnly {
 			fmt.Fprintln(os.Stderr, "ravel: image references require --manager auto|oci and cannot use resolver options")
 			return 2
 		}
-		forbiddenNetwork := false
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "network" && f.Value.String() == "deny" {
-				forbiddenNetwork = true
-			}
-		})
-		if forbiddenNetwork && *imageSource == "registry" {
-			fmt.Fprintln(os.Stderr, "ravel: registry images require network access; omit --network or use --network allow")
+		if network.explicitDeny && *imageSource == "registry" {
+			fmt.Fprintln(os.Stderr, "ravel: registry images require network access")
 			return 2
 		}
 		if *imageSource == "registry" {
@@ -462,8 +452,8 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 1
 	}
-	if *imageSource != "registry" || *network == "allow" && !*resolve && document.upstreamRequests == 0 {
-		fmt.Fprintln(os.Stderr, "ravel: --image-source requires an image reference; --network allow requires --resolve or --enrich")
+	if *imageSource != "registry" || network.legacyTransportOnly && !*resolve {
+		fmt.Fprintln(os.Stderr, "ravel: --image-source requires an image reference; use --allow-network for upstream lookups")
 		return 2
 	}
 	project := filepath.Base(path)
@@ -611,17 +601,17 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	var doc model.Document
 	switch {
 	case *resolve && selected == "go":
-		doc, err = gomod.CollectResolved(lock, project, *network == "allow")
+		doc, err = gomod.CollectResolved(lock, project, network.allowed)
 	case *resolve && selected == "maven":
-		doc, err = maven.CollectResolved(lock, project, *network == "allow")
+		doc, err = maven.CollectResolved(lock, project, network.allowed)
 	case *resolve && selected == "gradle":
-		doc, err = gradle.CollectResolved(lock, project, *configuration, *network == "allow")
+		doc, err = gradle.CollectResolved(lock, project, *configuration, network.allowed)
 	case *resolve && selected == "cargo":
-		doc, err = cargo.CollectResolved(lock, project, *network == "allow")
+		doc, err = cargo.CollectResolved(lock, project, network.allowed)
 	case *resolve && selected == "swiftpm":
-		doc, err = swiftpm.CollectResolved(lock, project, *network == "allow")
+		doc, err = swiftpm.CollectResolved(lock, project, network.allowed)
 	case *resolve && selected == "deno":
-		doc, err = deno.CollectResolved(lock, project, *network == "allow")
+		doc, err = deno.CollectResolved(lock, project, network.allowed)
 	case selected == "go" && filepath.Base(lock) == "go.mod":
 		doc, err = gomod.CollectManifest(lock, project)
 	case selected == "gradle" && len(gradleFiles) > 1:
@@ -697,6 +687,11 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		return 2
 	}
 	if repositoryManager(selected) {
+		base := path
+		if !info.IsDir() {
+			base = filepath.Dir(path)
+		}
+		markRegistryOverrides(&doc, base)
 		attachLocalGit(&doc, path)
 	}
 	return writeScanResultWithProgress(doc, *format, *output, *report, *strict, progress, *document)

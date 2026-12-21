@@ -51,7 +51,7 @@ as code repositories. These candidates remain inferred.
 Native JSON uses the `development` array. Each record has a component occurrence,
 `safeUrl`, `status`, optional `directory`, and input evidence. Statuses distinguish
 explicit `declared` metadata, `inferred_from_homepage`,
-`inferred_from_project_url`, `inferred_from_vcs_source`, and image correlations.
+`inferred_from_project_url`, `inferred_from_vcs_source`, `inferred_from_module_path` for offline Go module inference, and image correlations.
 
 CycloneDX includes standard `vcs` external references and retains the complete
 record in `ravel:developmentRepositoryEvidence`, alongside the existing
@@ -64,12 +64,15 @@ digest, or evidence-only changes do not change the repository's semantic identit
 
 ## Optional public lookups
 
-[`scan --enrich` and `enrich --ecosystem all`](../guides/resolution.md#enrich-upstream-repository-evidence) preserve existing development records and skip occurrences that already have one. Both modes require `--network allow`.
+[`scan --allow-network` and `enrich --ecosystem all`](../guides/resolution.md#enrich-upstream-repository-evidence) preserve existing development records and skip occurrences that already have one. Both modes require `--allow-network`.
 
 | Ecosystem selector | Source of repository evidence |
 | --- | --- |
-| `npm`, `pypi`, `rubygems` | npm, PyPI and RubyGems metadata with tarball URL, artifact digest or platform checks where applicable. In all-ecosystem mode, packages without the required evidence can use a deps.dev version association. A contradictory registry response stops the lookup. |
-| `go`, `cargo`, `nuget`, `maven` | deps.dev source links for the matching system, package and version. GitHub module paths can identify a Go repository locally. |
+| `npm`, `pypi`, `rubygems` | npm, PyPI and RubyGems metadata with tarball URL, artifact digest or platform checks where applicable. A contradictory registry response stops the lookup. |
+| `go` | GitHub module paths are interpreted locally. Other eligible releases use the public Go proxy's version-specific `.info` file and its Git origin. |
+| `cargo` | crates.io release repository |
+| `nuget` | nuget.org package manifest (`.nuspec`) repository |
+| `maven` | Maven Central POM SCM URL or Git connection. When SCM is absent, Ravel checks up to two parents with the same group and version. Inherited candidates carry the parent POM URL and the method `maven-parent-scm`. |
 | `composer` | Packagist release source URL |
 | `pub` | pub.dev release pubspec repository |
 | `hex` | Hex package source links after checking the release list |
@@ -78,6 +81,10 @@ digest, or evidence-only changes do not change the repository's semantic identit
 | `cran` | Matching current or archived package DESCRIPTION |
 | `cocoapods` | Release podspec Git URL from the public Specs index |
 
+When the input identifies a package and version but omits its registry, Ravel can use the corresponding public service in the table. A successful lookup carries `inferred_from_default_registry` and the response evidence. The development URL is a candidate. A same-name private package may exist, and a matching public release does not establish where the observed package came from. A recorded private or conflicting source blocks fallback.
+
+Repository scans flag relevant npm and NuGet overrides with `registryAmbiguous: true`. Ravel checks the default registry in `.npmrc` and `.yarnrc.yml`, sources and mapping in NuGet configuration files, and restore sources in `project.assets.json`. It checks project files up to the scan root. It does not evaluate every package manager setting, environment variable, user configuration or build-time override. Scanning an image or a saved inventory cannot reconstruct configuration omitted from that input. See [enrichment and privacy](../guides/resolution.md#enrich-upstream-repository-evidence).
+
 `registry_metadata` identifies the original registry checks. `registry_metadata_candidate` marks a public association that does not verify the installed artifact. The evidence records the metadata URL, field, digest and observation time. `inferred_from_module_path` reuses local evidence. GitHub tree URLs under main or master can identify a monorepo directory. Missing links and unsupported repository URL shapes can leave a package without a candidate.
 
 ## Limits
@@ -85,9 +92,7 @@ digest, or evidence-only changes do not change the repository's semantic identit
 Ruby code is not evaluated. Computed metadata values and unsupported Ruby syntax
 remain unresolved. Python build hooks and dynamic metadata are not executed. Static
 Cargo workspace inheritance and inherited Maven parent SCM values are not
-resolved by these manifest readers. The static readers use local metadata only. The dedicated
-`enrich --ecosystem pypi` mode requires a declared index and a matching release
-artifact SHA-256 for package lookups.
+resolved by these manifest readers. The static readers use local metadata only. An explicit PyPI registry override requires a declared index and a matching release artifact SHA-256 for package lookups.
 
 All links describe declarations or candidates. They do not certify that the
 repository is authoritative, that the installed bytes came from it, or that a

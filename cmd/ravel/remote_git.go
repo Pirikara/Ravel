@@ -46,11 +46,12 @@ func (output *boundedGitOutput) Write(part []byte) (int, error) {
 }
 
 type remoteGitOptions struct {
-	Document                                                    documentOptions
-	Ref, Network, Manager, Configuration, Platform, ImageSource string
-	Format, Output, Report                                      string
-	All, Recursive, IncludeTestVendor, IncludeBinaries          bool
-	IncludeArchives, Resolve, AllowExec, Strict, Submodules     bool
+	Document                                                documentOptions
+	Network                                                 bool
+	Ref, Manager, Configuration, Platform, ImageSource      string
+	Format, Output, Report                                  string
+	All, Recursive, IncludeTestVendor, IncludeBinaries      bool
+	IncludeArchives, Resolve, AllowExec, Strict, Submodules bool
 }
 
 func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
@@ -59,8 +60,8 @@ func runScanRemoteGit(rawURL string, options remoteGitOptions) int {
 		fmt.Fprintln(os.Stderr, "ravel: remote Git scans require a safe HTTPS, SSH, or file URL and an explicit --git-ref")
 		return 2
 	}
-	if repository.Scheme != "file" && options.Network != "allow" {
-		fmt.Fprintln(os.Stderr, "ravel: HTTPS and SSH Git scans require --network allow")
+	if repository.Scheme != "file" && !options.Network {
+		fmt.Fprintln(os.Stderr, "ravel: HTTPS and SSH Git scans require --allow-network")
 		return 2
 	}
 	if options.Resolve || options.AllowExec || options.Configuration != "runtimeClasspath" || options.Platform != "" || options.ImageSource != "registry" || options.Report == "-" || options.Report != "" && samePath(options.Report, options.Output) || options.Format != "cyclonedx-json" && options.Format != "spdx-json" && options.Format != "ravel-json" {

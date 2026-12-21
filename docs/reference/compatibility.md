@@ -22,6 +22,12 @@ Starting with the next minor release after v0.2.0, `vuln` uses the network by de
 
 `diff` returns `0` when the comparison succeeds, including when differences exist. An available update also returns `0` with `update --check`. Neither command's exit status is a change detector.
 
+### Network options for SBOM generation
+
+Local scans work offline by default, including Go module path inference. Use `--allow-network` on `scan`, `aws` or `enrich` to enable public registry lookups. For remote inputs or online dependency resolution, add `--max-requests 0` to prevent those additional lookups. A registry image reference still permits the image pull by default without public package lookups.
+
+The 0.3 syntax remains accepted. On scans, `--network allow` alone keeps its previous transport permissions. Only the combination with `--enrich` enables public metadata lookups. Existing `--network deny` scripts remain offline. Mixing the legacy flags with `--allow-network` is an error. The network flags of `vuln` and `diff` are unchanged.
+
 ## JSON and SBOM formats
 
 The native `ravel-json` format has a separate `schemaVersion`, currently `"0.1"`; this is not the CLI release version. Field removal, type changes, and incompatible reinterpretation require a new schema version and a release with migration notes. Readers must reject unsupported schema versions. Ravel's native-input commands currently accept `"0.1"`.

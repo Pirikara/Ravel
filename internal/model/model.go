@@ -50,16 +50,19 @@ type Component struct {
 	PURL              string             `json:"purl,omitempty"`
 	// PURLBasis records an inferred coordinate or one qualified by source
 	// metadata. It does not assert independently verified artifact provenance.
-	PURLBasis     string               `json:"purlBasis,omitempty"`
-	Hashes        []Hash               `json:"hashes,omitempty"`
-	Patches       []Patch              `json:"patches,omitempty"`
-	Evidence      []Evidence           `json:"evidence"`
-	SourcePackage *SourcePackage       `json:"sourcePackage,omitempty"`
-	Licenses      []LicenseDeclaration `json:"licenses,omitempty"`
-	Supplier      *EntityAssertion     `json:"supplier,omitempty"`
-	Manufacturer  *EntityAssertion     `json:"manufacturer,omitempty"`
-	Kubernetes    *KubernetesIdentity  `json:"kubernetes,omitempty"`
-	Image         *ImageIdentity       `json:"image,omitempty"`
+	PURLBasis string `json:"purlBasis,omitempty"`
+	// RegistryAmbiguous records a non-default feed configuration without
+	// assigning a feed to this occurrence or persisting configuration secrets.
+	RegistryAmbiguous bool                 `json:"registryAmbiguous,omitempty"`
+	Hashes            []Hash               `json:"hashes,omitempty"`
+	Patches           []Patch              `json:"patches,omitempty"`
+	Evidence          []Evidence           `json:"evidence"`
+	SourcePackage     *SourcePackage       `json:"sourcePackage,omitempty"`
+	Licenses          []LicenseDeclaration `json:"licenses,omitempty"`
+	Supplier          *EntityAssertion     `json:"supplier,omitempty"`
+	Manufacturer      *EntityAssertion     `json:"manufacturer,omitempty"`
+	Kubernetes        *KubernetesIdentity  `json:"kubernetes,omitempty"`
+	Image             *ImageIdentity       `json:"image,omitempty"`
 }
 
 // KubernetesIdentity describes a declaration, not an observed running Pod.

@@ -118,7 +118,7 @@ func fetchNPM(ctx context.Context, client *http.Client, registry, name, version,
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return metadataResult{Issue: "registry_metadata_unavailable"}
+		return metadataRequestFailure(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.Request == nil || response.Request.URL.String() != endpoint {
@@ -132,7 +132,7 @@ func fetchNPM(ctx context.Context, client *http.Client, registry, name, version,
 	if err := json.Unmarshal(data, &metadata); err != nil || metadata.Name != name || metadata.Version != version {
 		return metadataResult{Issue: "registry_metadata_identity_mismatch"}
 	}
-	// Package callers always require an exact tarball. A tool lookup without
+	// A supplied tarball must match exactly. A lookup without
 	// an artifact only produces a coordinate-level repository candidate.
 	if download != "" && safeurl.Clean(metadata.Dist.Tarball) != download {
 		return metadataResult{Issue: "registry_metadata_artifact_mismatch"}

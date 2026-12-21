@@ -17,7 +17,6 @@ func runEnrich(args []string) int {
 	}
 	fs := flag.NewFlagSet("enrich", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	network := fs.String("network", "deny", "allow registry metadata requests")
 	ecosystem := fs.String("ecosystem", "rubygems", enrich.Ecosystems)
 	includeTools := fs.Bool("include-tools", false, "look up pinned tool repositories in the selected registry")
 	registry := fs.String("registry", "", "registry API origin")
@@ -27,6 +26,7 @@ func runEnrich(args []string) int {
 	reportPath := fs.String("report", "", "coverage report path")
 	strict := fs.Bool("strict", false, "fail on coverage issues")
 	document := documentFlags(fs, "enrich")
+	readNetwork := document.networkFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -36,7 +36,12 @@ func runEnrich(args []string) int {
 		usage()
 		return 2
 	}
-	if input == "" || *network != "allow" || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" || *maxRequests < 1 || *maxRequests > 10000 {
+	network, err := readNetwork()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
+		return 2
+	}
+	if input == "" || !network.allowed || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" || *maxRequests < 1 || *maxRequests > 10000 {
 		usage()
 		return 2
 	}

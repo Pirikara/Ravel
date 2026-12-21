@@ -48,22 +48,28 @@ func writeUpstreamInput(t *testing.T, path string, b []byte) {
 	}
 }
 
-const nugetResponse = `{"versionKey":{"system":"NUGET","name":"Leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/nuget"}}]}`
-const nugetEndpoint = "https://api.deps.dev/v3/systems/NUGET/packages/leaf/versions/1.2.3"
+const nugetResponse = `<package><metadata><id>Leaf</id><version>1.2.3</version><repository type="git" url="https://github.com/acme/nuget"/></metadata></package>`
+const nugetEndpoint = "https://api.nuget.org/v3-flatcontainer/leaf/1.2.3/leaf.nuspec"
 
 // Keep provider responses and the expected repositories independent of the
 // production URL builders. Every provider also returns a valid but unrelated
 // release (or a different package UUID for Julia) in the negative round.
 func TestUpstreamRepositoryBenchmark(t *testing.T) {
 	type example struct{ id, purl, endpoint, body, repository, directory string }
-	const deps = "https://api.deps.dev/v3/systems/"
+	registries := map[string]string{
+		"npm": "https://registry.npmjs.org", "pypi": "https://pypi.org/simple", "rubygems": "https://rubygems.org",
+		"go": "https://proxy.golang.org", "cargo": "https://index.crates.io", "maven": "https://repo.maven.apache.org/maven2",
+		"nuget": "https://api.nuget.org/v3/index.json", "composer": "https://repo.packagist.org", "pub": "https://pub.dev",
+		"hex": "https://repo.hex.pm", "julia": "https://github.com/JuliaRegistries/General", "hackage": "https://hackage.haskell.org",
+		"cran": "https://cran.r-project.org", "cocoapods": "https://cdn.cocoapods.org",
+	}
 	cases := []example{
-		{"npm", "npm/leaf@1.2.3", deps + "NPM/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"NPM","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"ISSUE_TRACKER","projectKey":{"id":"github.com/other/issues"}},{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/npm"}}]}`, "github.com/acme/npm", ""},
-		{"pypi", "pypi/leaf@1.2", deps + "PYPI/packages/leaf/versions/1.2", `{"versionKey":{"system":"PYPI","name":"leaf","version":"1.2.0"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/python"}}]}`, "github.com/acme/python", ""},
-		{"rubygems", "gem/leaf@1.2.3", deps + "RUBYGEMS/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"RUBYGEMS","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/ruby"}}]}`, "github.com/acme/ruby", ""},
-		{"go", "golang/example.org/leaf@v1.2.3", deps + "GO/packages/example.org%2Fleaf/versions/v1.2.3", `{"versionKey":{"system":"GO","name":"example.org/leaf","version":"v1.2.3"},"links":[{"label":"SOURCE_REPO","url":"https://go.googlesource.com/leaf"}]}`, "go.googlesource.com/leaf", ""},
-		{"cargo", "cargo/leaf@1.2.3", deps + "CARGO/packages/leaf/versions/1.2.3", `{"versionKey":{"system":"CARGO","name":"leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/rust"}}]}`, "github.com/acme/rust", ""},
-		{"maven", "maven/org.example/leaf@1.2.3", deps + "MAVEN/packages/org.example:leaf/versions/1.2.3", `{"versionKey":{"system":"MAVEN","name":"org.example:leaf","version":"1.2.3"},"relatedProjects":[{"relationType":"SOURCE_REPO","projectKey":{"id":"github.com/acme/java"}}]}`, "github.com/acme/java", ""},
+		{"npm", "npm/leaf@1.2.3", "https://registry.npmjs.org/leaf/1.2.3", `{"name":"leaf","version":"1.2.3","repository":{"url":"https://github.com/acme/npm"},"bugs":{"url":"https://github.com/other/issues"}}`, "github.com/acme/npm", ""},
+		{"pypi", "pypi/leaf@1.2", "https://pypi.org/pypi/leaf/1.2/json", `{"info":{"name":"leaf","version":"1.2.0","project_urls":{"Source Code":"https://github.com/acme/python"}}}`, "github.com/acme/python", ""},
+		{"rubygems", "gem/leaf@1.2.3", "https://rubygems.org/api/v2/rubygems/leaf/versions/1.2.3.json", `{"name":"leaf","version":"1.2.3","platform":"ruby","metadata":{"source_code_uri":"https://github.com/acme/ruby"}}`, "github.com/acme/ruby", ""},
+		{"go", "golang/example.org/leaf@v1.2.3", "https://proxy.golang.org/example.org/leaf/@v/v1.2.3.info", `{"Version":"v1.2.3","Origin":{"VCS":"git","URL":"https://go.googlesource.com/leaf"}}`, "go.googlesource.com/leaf", ""},
+		{"cargo", "cargo/leaf@1.2.3", "https://crates.io/api/v1/crates/leaf/1.2.3", `{"version":{"crate":"leaf","num":"1.2.3","repository":"https://github.com/acme/rust"}}`, "github.com/acme/rust", ""},
+		{"maven", "maven/org.example/leaf@1.2.3", "https://repo.maven.apache.org/maven2/org/example/leaf/1.2.3/leaf-1.2.3.pom", `<project><groupId>org.example</groupId><artifactId>leaf</artifactId><version>1.2.3</version><scm><url>https://github.com/acme/java</url></scm></project>`, "github.com/acme/java", ""},
 		{"nuget", "nuget/Leaf@1.2.3", nugetEndpoint, nugetResponse, "github.com/acme/nuget", ""},
 		{"composer", "composer/acme/leaf@1.2.3", "https://packagist.org/packages/acme/leaf.json", `{"package":{"name":"acme/leaf","versions":{"v1.2.3":{"name":"acme/leaf","version":"v1.2.3","source":{"url":"https://github.com/acme/php.git"}}}}}`, "github.com/acme/php", ""},
 		{"pub", "pub/leaf@1.2.3", "https://pub.dev/api/packages/leaf/versions/1.2.3", `{"version":"1.2.3","pubspec":{"name":"leaf","version":"1.2.3","repository":"https://github.com/acme/dart/tree/main/pkgs/leaf"}}`, "github.com/acme/dart", "pkgs/leaf"},
@@ -96,15 +102,15 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		}
 	}
 	negative["https://cran.r-project.org/src/contrib/Archive/leaf/leaf_1.2.3.tar.gz"] = ""
-	b, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeUpstreamInput(t, input, b)
 	run := func(responses map[string]string) model.Document {
 		t.Helper()
+		b, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeUpstreamInput(t, input, b)
 		count := stubUpstreams(t, responses)
-		if rc := runEnrich([]string{input, "--network", "allow", "--ecosystem", "all", "--output", output}); rc != 0 {
+		if rc := runEnrich([]string{input, "--allow-network", "--ecosystem", "all", "--output", output}); rc != 0 {
 			t.Fatalf("enrich returned %d", rc)
 		}
 		if int(count.Load()) != len(responses) {
@@ -115,6 +121,34 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 			t.Fatal(err)
 		}
 		return got
+	}
+	inferred := run(positive)
+	if len(inferred.Origins) != 0 || len(inferred.Development) != len(cases) || len(inferred.Coverage.Issues) != 0 {
+		t.Fatalf("default lookup changed origins or missed candidates: %+v %+v", inferred.Origins, inferred.Coverage.Issues)
+	}
+	expected := map[string]example{}
+	for _, tc := range cases {
+		expected[tc.id] = tc
+	}
+	for _, d := range inferred.Development {
+		tc, ok := expected[d.Occurrence]
+		if !ok || d.Status != "inferred_from_default_registry" || d.SafeURL != "https://"+tc.repository || d.Directory != tc.directory || d.Evidence.InputPath != tc.endpoint {
+			t.Errorf("incorrect default registry evidence: %+v", d)
+		}
+		delete(expected, d.Occurrence)
+	}
+	for _, source := range []string{"https://npm.pkg.github.com", "https://private.example/repo"} {
+		doc.Origins = nil
+		for _, tc := range cases {
+			doc.Origins = append(doc.Origins, model.Origin{Occurrence: tc.id, Kind: "declared_registry", Status: "declared", SafeURL: source})
+		}
+		if skipped := run(nil); len(skipped.Development) != 0 {
+			t.Fatalf("unexpected metadata for %q", source)
+		}
+	}
+	doc.Origins = nil
+	for _, tc := range cases {
+		doc.Origins = append(doc.Origins, model.Origin{Occurrence: tc.id, Kind: "declared_registry", Status: "declared", SafeURL: registries[tc.id]})
 	}
 	got := run(positive)
 	if len(got.Development) != len(cases) || len(got.Coverage.Issues) != 0 {
@@ -128,7 +162,11 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		d := byID[tc.id]
 		ev := d.Evidence
 		_, dateErr := time.Parse(time.RFC3339, ev.ObservedAt)
-		if d.SafeURL != "https://"+tc.repository || d.Directory != tc.directory || d.Status != "registry_metadata_candidate" || ev.InputPath != tc.endpoint || ev.Pointer == "" || dateErr != nil || ev.InputDigest != fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(tc.body))) {
+		status := "registry_metadata_candidate"
+		if tc.id == "rubygems" {
+			status = "registry_metadata"
+		}
+		if d.SafeURL != "https://"+tc.repository || d.Directory != tc.directory || d.Status != status || ev.InputPath != tc.endpoint || ev.Pointer == "" || dateErr != nil || ev.InputDigest != fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(tc.body))) {
 			t.Errorf("%s unexpected repository or evidence %+v", tc.id, d)
 		}
 	}
@@ -137,13 +175,18 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		t.Fatalf("wrong release or UUID: %+v, issues %+v", miss.Development, miss.Coverage.Issues)
 	}
 	for _, issue := range miss.Coverage.Issues {
-		if issue.Code != "development_source_unavailable" || byID[issue.Scope].SafeURL == "" {
+		want := "development_source_unavailable"
+		switch issue.Scope {
+		case "pypi", "npm", "rubygems":
+			want = "registry_metadata_identity_mismatch"
+		}
+		if issue.Code != want || byID[issue.Scope].SafeURL == "" {
 			t.Errorf("unexpected issue %+v", issue)
 		}
 		delete(byID, issue.Scope)
 	}
 	if path := os.Getenv("RAVEL_UPSTREAM_BENCHMARK_SUMMARY"); path != "" && !t.Failed() {
-		s := fmt.Sprintf("### 上流リポジトリの補完（独立したオフライン検証）\n\n- 取得先URL・サブディレクトリ・根拠が一致 **%d/%d**\n- 別バージョンまたは別UUIDの情報を採用しなかった **%d/%d**\n\n公開サービスの応答を模した固定データを使っています。共有コーパスの件数には含めません。\n", len(got.Development), len(cases), len(miss.Coverage.Issues), len(cases))
+		s := fmt.Sprintf("### 上流リポジトリの補完（独立したオフライン検証）\n\n- 取得先URL・サブディレクトリ・根拠が一致 **%d/%d**\n- 別バージョンまたは別UUIDの情報を採用しなかった **%d/%d**\n- 既定レジストリを推定して取得し、実際の取得元と区別 **%d/%d**\n- GitHub Packages・社内レジストリでの外部照会 **0件**\n\n公開サービスの応答を模した固定データを使っています。共有コーパスの件数には含めません。\n", len(got.Development), len(cases), len(miss.Coverage.Issues), len(cases), len(inferred.Development), len(cases))
 		writeUpstreamInput(t, path, []byte(s))
 	}
 }
