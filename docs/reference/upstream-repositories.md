@@ -51,7 +51,7 @@ as code repositories. These candidates remain inferred.
 Native JSON uses the `development` array. Each record has a component occurrence,
 `safeUrl`, `status`, optional `directory`, and input evidence. Statuses distinguish
 explicit `declared` metadata, `inferred_from_homepage`,
-`inferred_from_project_url`, `inferred_from_vcs_source`, and image correlations.
+`inferred_from_project_url`, `inferred_from_vcs_source`, `inferred_from_module_path` for offline Go module inference, and image correlations.
 
 CycloneDX includes standard `vcs` external references and retains the complete
 record in `ravel:developmentRepositoryEvidence`, alongside the existing
@@ -64,7 +64,7 @@ digest, or evidence-only changes do not change the repository's semantic identit
 
 ## Optional public lookups
 
-[`scan --enrich` and `enrich --ecosystem all`](../guides/resolution.md#enrich-upstream-repository-evidence) preserve existing development records and skip occurrences that already have one. Both modes require `--network allow`.
+[`scan --allow-network` and `enrich --ecosystem all`](../guides/resolution.md#enrich-upstream-repository-evidence) preserve existing development records and skip occurrences that already have one. Both modes require `--allow-network`.
 
 | Ecosystem selector | Source of repository evidence |
 | --- | --- |

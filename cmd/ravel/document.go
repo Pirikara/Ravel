@@ -32,31 +32,64 @@ func documentFlags(fs *flag.FlagSet, operation string) *documentOptions {
 	return o
 }
 
-// Only an explicit opt-in may send package coordinates outside the scan.
-func (o *documentOptions) enrichmentFlags(fs *flag.FlagSet, network *string) func() error {
-	enabled := fs.Bool("enrich", false, "look up upstream repositories for eligible packages")
-	limit := fs.Int("max-requests", 1000, "maximum metadata requests with --enrich")
-	return func() error {
-		if !*enabled {
-			seen := false
-			fs.Visit(func(f *flag.Flag) {
-				if f.Name == "max-requests" {
-					seen = true
-				}
-			})
-			if seen {
-				return errors.New("--max-requests requires --enrich")
+type networkAccess struct {
+	allowed             bool
+	explicitDeny        bool
+	legacyTransportOnly bool
+}
+
+// The legacy --network allow grants transport access only on scans. Existing
+// jobs must not start disclosing package coordinates when they upgrade.
+func (o *documentOptions) networkFlags(fs *flag.FlagSet) func() (networkAccess, error) {
+	allow := fs.Bool("allow-network", false, "allow network access including public registry lookups of package names and versions")
+	legacy := fs.String("network", "deny", "legacy network policy (allow or deny)")
+	var legacyEnrich bool
+	var limit int
+	if o.Operation == "scan" {
+		fs.BoolVar(&legacyEnrich, "enrich", false, "legacy lookup switch for --network allow")
+		fs.IntVar(&limit, "max-requests", 1000, "maximum public metadata requests with --allow-network (0 disables lookups)")
+	}
+	return func() (networkAccess, error) {
+		var current, oldNetwork, oldEnrich, hasLimit bool
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "allow-network":
+				current = true
+			case "network":
+				oldNetwork = true
+			case "enrich":
+				oldEnrich = true
+			case "max-requests":
+				hasLimit = true
 			}
-			return nil
+		})
+		if current && (oldNetwork || oldEnrich) {
+			return networkAccess{}, errors.New("use --allow-network on its own, without --network or --enrich")
 		}
-		if *network != "allow" {
-			return errors.New("--enrich requires --network allow")
+		if *legacy != "deny" && *legacy != "allow" {
+			return networkAccess{}, errors.New("--network must be deny or allow")
 		}
-		if *limit < 1 || *limit > 10000 {
-			return errors.New("--max-requests must be between 1 and 10000")
+		access := networkAccess{allowed: *allow || *legacy == "allow"}
+		access.explicitDeny = !access.allowed && (current || oldNetwork)
+		access.legacyTransportOnly = *legacy == "allow" && !legacyEnrich
+		if o.Operation != "scan" {
+			return access, nil
 		}
-		o.upstreamRequests = *limit
-		return nil
+		if legacyEnrich && !access.allowed {
+			return networkAccess{}, errors.New("use --allow-network to enable upstream lookups")
+		}
+		if *allow || legacyEnrich {
+			if limit == 0 && legacyEnrich {
+				return networkAccess{}, errors.New("--enrich requires at least one request")
+			}
+			if limit < 0 || limit > 10000 {
+				return networkAccess{}, errors.New("--max-requests must be between 0 and 10000")
+			}
+			o.upstreamRequests = limit
+		} else if hasLimit {
+			return networkAccess{}, errors.New("--max-requests requires --allow-network")
+		}
+		return access, nil
 	}
 }
 
@@ -138,6 +171,8 @@ func prepareDocument(parent context.Context, doc *model.Document, output, report
 			return err
 		}
 		*doc = updated
+	} else if o.Operation == "scan" {
+		enrich.InferModuleRepositories(doc)
 	}
 	return sbommeta.Stamp(doc, buildVersion(), o.Operation, o.Declarations, model.Contact{Name: o.Author, Email: o.Email}, o.Organization)
 }

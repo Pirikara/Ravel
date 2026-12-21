@@ -67,7 +67,7 @@ func TestAWSDefaultTaskRole(t *testing.T) {
 	defer api.Close()
 	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", api.URL+"/credentials")
 	t.Setenv("AWS_ENDPOINT_URL", api.URL)
-	out := qualityCLI(t, 0, "aws", "--region", "us-east-1", "--network", "allow", "--services", "ecs", "--format", "ravel-json", "--strict")
+	out := qualityCLI(t, 0, "aws", "--region", "us-east-1", "--allow-network", "--max-requests", "0", "--services", "ecs", "--format", "ravel-json", "--strict")
 	if !strings.Contains(string(out), "aws://123456789012/us-east-1") {
 		t.Fatal("missing account identity")
 	}

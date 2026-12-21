@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
@@ -27,7 +28,7 @@ func TestScanInfersNuGetRegistry(t *testing.T) {
 	writeUpstreamInput(t, lock, []byte(`{"version":1,"dependencies":{"net8.0":{"Leaf":{"type":"Direct","resolved":"1.2.3"}}}}`))
 	count := stubUpstreams(t, map[string]string{nugetEndpoint: nugetResponse})
 	output := filepath.Join(dir, "out.json")
-	if rc := runScan([]string{lock, "--network", "allow", "--enrich", "--format", "ravel-json", "--output", output}); rc != 0 {
+	if rc := runScan([]string{lock, "--allow-network", "--format", "ravel-json", "--output", output}); rc != 0 {
 		t.Fatal(rc)
 	}
 	doc, err := readRavelDocument(output)
@@ -43,13 +44,15 @@ func TestScanRepositoryEnrichment(t *testing.T) {
 	count := stubUpstreams(t, map[string]string{npmLeafURL: npmLeafResponse})
 	output := filepath.Join(t.TempDir(), "out.json")
 	args := []string{lock, "--format", "ravel-json", "--output", output}
-	for _, extra := range [][]string{{"--enrich"}, {"--max-requests", "1"}, {"--network", "allow", "--enrich", "--max-requests", "0"}} {
+	for _, extra := range [][]string{{"--enrich"}, {"--network", "deny", "--allow-network"}, {"--allow-network=false", "--network", "allow"}, {"--allow-network", "--enrich"}, {"--max-requests", "1"}, {"--network", "allow", "--enrich", "--max-requests", "0"}, {"--allow-network", "--max-requests", "-1"}} {
 		if rc := runScan(append(args, extra...)); rc != 2 {
 			t.Fatalf("flags %v: exit %d", extra, rc)
 		}
 	}
-	if rc := runScan(args); rc != 0 {
-		t.Fatal(rc)
+	for _, flags := range [][]string{nil, {"--allow-network", "--max-requests", "0"}} {
+		if rc := runScan(append(args, flags...)); rc != 0 {
+			t.Fatal(rc)
+		}
 	}
 	base, err := readRavelDocument(output)
 	if err != nil || len(base.Development) != 0 || count.Load() != 0 {
@@ -57,7 +60,7 @@ func TestScanRepositoryEnrichment(t *testing.T) {
 	}
 	const want = "https://github.com/acme/leaf"
 	for _, input := range [][]string{{lock}, {dir, "--all", "--recursive"}} {
-		if rc := runScan(append(input, "--enrich", "--network", "allow", "--output", output, "--format", "ravel-json")); rc != 0 {
+		if rc := runScan(append(input, "--allow-network", "--output", output, "--format", "ravel-json")); rc != 0 {
 			t.Fatal(rc)
 		}
 		doc, err := readRavelDocument(output)
@@ -69,7 +72,7 @@ func TestScanRepositoryEnrichment(t *testing.T) {
 		}
 	}
 	for _, format := range []string{"cyclonedx-json", "spdx-json"} {
-		if rc := runScan([]string{lock, "--enrich", "--network", "allow", "--output", output, "--format", format}); rc != 0 {
+		if rc := runScan([]string{lock, "--allow-network", "--output", output, "--format", format}); rc != 0 {
 			t.Fatal(rc)
 		}
 		data, err := os.ReadFile(output)
@@ -96,7 +99,10 @@ func TestScanRepositoryEnrichment(t *testing.T) {
 			t.Errorf("missing upstream in %s", format)
 		}
 	}
-	if count.Load() != 4 {
+	if rc := runScan(append(args, "--network", "allow", "--enrich")); rc != 0 {
+		t.Fatalf("legacy scan: exit %d", rc)
+	}
+	if count.Load() != 5 {
 		t.Errorf("got %d requests", count.Load())
 	}
 }
@@ -134,7 +140,7 @@ func TestScanEnrichInstalledImagePackage(t *testing.T) {
 		npmLeafURL:                               npmLeafResponse,
 		"https://registry.npmjs.org/plain/1.2.3": `{"name":"plain","version":"1.2.3","repository":"https://github.com/acme/plain"}`,
 	})
-	if rc := runScan([]string{image, "--manager", "oci", "--no-cache", "--platform", "linux/arm64", "--enrich", "--network", "allow", "--format", "ravel-json", "--output", output}); rc != 0 {
+	if rc := runScan([]string{image, "--manager", "oci", "--no-cache", "--platform", "linux/arm64", "--allow-network", "--format", "ravel-json", "--output", output}); rc != 0 {
 		t.Fatal(rc)
 	}
 	doc, err := readRavelDocument(output)
@@ -198,16 +204,60 @@ func TestRegistrySettingsPreventDefaultLookups(t *testing.T) {
 			if tc.config == "" {
 				args = []string{lock}
 			}
-			if rc := runScan(append(args, "--enrich", "--network", "allow", "--format", "ravel-json", "--output", out)); rc != 0 {
+			if rc := runScan(append(args, "--allow-network", "--format", "ravel-json", "--output", out)); rc != 0 {
 				t.Fatalf("scan returned %d", rc)
 			}
 			doc, err := readRavelDocument(out)
 			if err != nil || len(doc.Components) != 1 || !doc.Components[0].RegistryAmbiguous || len(doc.Origins) != 0 {
 				t.Fatalf("registry config %v %+v", err, doc.Components)
 			}
-			if rc := runEnrich([]string{out, "--network", "allow", "--ecosystem", "all", "--output", out + ".json"}); rc != 0 || count.Load() != 0 {
+			if rc := runEnrich([]string{out, "--allow-network", "--ecosystem", "all", "--output", out + ".json"}); rc != 0 || count.Load() != 0 {
 				t.Fatalf("enrich returned %d requests %d", rc, count.Load())
 			}
 		})
+	}
+}
+
+func TestScanLocalModuleInference(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "go.mod")
+	writeUpstreamInput(t, lock, []byte("module example.com/app\n\ngo 1.23\n\nrequire github.com/acme/leaf/v2 v2.1.0\n"))
+	count := stubUpstreams(t, nil)
+	output := filepath.Join(t.TempDir(), "out.json")
+	for _, flags := range [][]string{nil, {"--allow-network=false"}, {"--network", "deny"}, {"--allow-network"}, {"--network", "allow", "--enrich"}} {
+		args := []string{lock, "--format", "ravel-json", "--output", output}
+		if rc := runScan(append(args, flags...)); rc != 0 {
+			t.Fatalf("%v: exit %d", flags, rc)
+		}
+		doc, err := readRavelDocument(output)
+		if err != nil || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/acme/leaf" || doc.Development[0].Status != "inferred_from_module_path" || count.Load() != 0 {
+			t.Fatalf("%v: %v, %d requests, %+v", flags, err, count.Load(), doc.Development)
+		}
+	}
+}
+
+func TestNetworkAccessCompatibility(t *testing.T) {
+	for _, tt := range []struct {
+		args     []string
+		allowed  bool
+		requests int
+	}{
+		{nil, false, 0},
+		{[]string{"--network", "allow"}, true, 0},
+		{[]string{"--network", "allow", "--enrich"}, true, 1000},
+		{[]string{"--allow-network"}, true, 1000},
+		{[]string{"--allow-network", "--max-requests", "2"}, true, 2},
+		{[]string{"--allow-network", "--max-requests", "0"}, true, 0},
+	} {
+		fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+		opts := documentFlags(fs, "scan")
+		read := opts.networkFlags(fs)
+		if err := fs.Parse(tt.args); err != nil {
+			t.Fatal(err)
+		}
+		access, err := read()
+		if err != nil || access.allowed != tt.allowed || opts.upstreamRequests != tt.requests {
+			t.Errorf("%v: access %+v requests %d error %v", tt.args, access, opts.upstreamRequests, err)
+		}
 	}
 }

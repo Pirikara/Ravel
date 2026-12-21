@@ -110,7 +110,7 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		}
 		writeUpstreamInput(t, input, b)
 		count := stubUpstreams(t, responses)
-		if rc := runEnrich([]string{input, "--network", "allow", "--ecosystem", "all", "--output", output}); rc != 0 {
+		if rc := runEnrich([]string{input, "--allow-network", "--ecosystem", "all", "--output", output}); rc != 0 {
 			t.Fatalf("enrich returned %d", rc)
 		}
 		if int(count.Load()) != len(responses) {

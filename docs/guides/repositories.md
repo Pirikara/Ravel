@@ -111,26 +111,26 @@ Recursive discovery stops after 500,000 filesystem entries to bound the scan. Sc
 
 ## Remote Git repositories
 
-For a remote Git repository, specify a branch, tag, or full commit explicitly:
+For a remote Git repository, specify a branch, tag, or full commit explicitly. `--allow-network` also permits public registry lookups of package names and versions. The private repository example disables these lookups with `--max-requests 0`.
 
 ```sh
 ravel scan https://github.com/OWNER/PROJECT.git \
-  --git-ref refs/heads/main --network allow --all --recursive \
+  --git-ref refs/heads/main --allow-network --all --recursive \
   --output project.cdx.json --report project.coverage.json
 ravel scan https://github.com/OWNER/PROJECT.git \
-  --git-ref 0123456789abcdef0123456789abcdef01234567 --network allow \
+  --git-ref 0123456789abcdef0123456789abcdef01234567 --allow-network \
   --all --recursive --format ravel-json --output project.ravel.json
 ravel scan ssh://git@github.com/OWNER/PRIVATE.git \
-  --git-ref refs/heads/main --network allow --all --recursive \
-  --output private.cdx.json
+  --git-ref refs/heads/main --allow-network --all --recursive \
+  --max-requests 0 --output private.cdx.json
 ravel scan https://github.com/OWNER/PROJECT.git \
-  --git-ref refs/heads/main --network allow --all --recursive \
+  --git-ref refs/heads/main --allow-network --all --recursive \
   --git-submodules --format ravel-json --output with-submodules.ravel.json
 ```
 
 Short branch or tag names are accepted when unambiguous; use `refs/heads/NAME`
 or `refs/tags/NAME` to choose explicitly. HTTPS and `ssh://` scans require
-`--network allow`. HTTPS uses Git's configured credential helper; SSH uses an
+`--allow-network`. HTTPS uses Git's configured credential helper; SSH uses an
 already configured key or agent and requires the host key to be in SSH's
 `known_hosts`. SSH runs in batch mode with strict host-key checking and a
 15-second connection timeout. SSH URL usernames are allowed, but passwords,

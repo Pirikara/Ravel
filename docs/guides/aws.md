@@ -6,8 +6,10 @@ AWS partition and writes one SBOM. Ravel calls the AWS and Kubernetes APIs direc
 For a local scan, select a profile from your shared AWS configuration. If you
 already signed in with `aws login`, Ravel can use that profile's cached session.
 
+`--allow-network` also permits [public metadata lookups](resolution.md#enrich-upstream-repository-evidence) of package names and versions. The following example disables these lookups while allowing access to the scan inputs.
+
 ```sh
-ravel aws --profile production-readonly --network allow \
+ravel aws --profile production-readonly --allow-network --max-requests 0 \
   --output workloads.cdx.json --report coverage.json
 ```
 
@@ -16,7 +18,7 @@ the SDK credential chain. To limit a scan to one region, pass `--region`.
 This example inventories running ECS workloads in Tokyo.
 
 ```sh
-ravel aws --region ap-northeast-1 --services ecs --network allow \
+ravel aws --region ap-northeast-1 --services ecs --allow-network --max-requests 0 \
   --output ecs.cdx.json --report ecs.coverage.json
 ```
 

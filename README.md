@@ -64,14 +64,14 @@ ravel scan alpine:3.23 --output image.cdx.json
 
 # Images declared by rendered Kubernetes manifests
 ravel scan ./rendered.yaml --manager kubernetes \
-  --network allow --platform linux/amd64 --output deployment.cdx.json
+  --allow-network --platform linux/amd64 --output deployment.cdx.json
 ```
 
-For a remote Git repository, choose a revision explicitly:
+For a remote Git repository, choose a revision explicitly. `--allow-network` also enables public package metadata lookups. Add `--max-requests 0` to fetch the repository without those lookups.
 
 ```sh
 ravel scan https://github.com/OWNER/PROJECT.git \
-  --git-ref refs/heads/main --network allow --all --recursive \
+  --git-ref refs/heads/main --allow-network --all --recursive \
   --output repository.cdx.json --report repository.coverage.json
 ```
 
@@ -105,10 +105,10 @@ Replace `package-name` with a package name or component ID from the scan. Open `
 
 Native JSON retains conditional relationships, source records, runtime declarations, and coverage details. Registry and distribution sources stay separate from development repositories. The [evidence model](docs/reference/evidence.md) explains what each record establishes.
 
-To look up missing [development repositories](docs/guides/resolution.md#enrich-upstream-repository-evidence) across 14 ecosystems, add `--enrich --network allow` to a scan or run the following on a saved inventory. These lookups send eligible package names and versions to public registry services. If the input omits the source, Ravel can query the ecosystem default and label the result as inferred. Review private inventories before enabling lookups.
+Local scans read repository declarations and infer GitHub URLs from Go module paths offline. To look up missing [development repositories](docs/guides/resolution.md#enrich-upstream-repository-evidence) across 14 ecosystems, add `--allow-network` to a scan or run the following on a saved inventory. These lookups send eligible package names and versions to public registry services. If the input omits the source, Ravel can query the ecosystem default and label the result as inferred. Review private inventories before enabling lookups.
 
 ```sh
-ravel enrich scan.ravel.json --ecosystem all --network allow --output enriched.ravel.json
+ravel enrich scan.ravel.json --ecosystem all --allow-network --output enriched.ravel.json
 ```
 
 ## Check dependencies against advisories

@@ -53,7 +53,7 @@ func TestDenoResolveCLIRejectsPrivateRemoteWithoutExecuting(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := filepath.Join(t.TempDir(), "ravel.json")
-	if data, err := exec.Command(executable, "scan", fixture, "--resolve", "--network", "allow", "--format", "ravel-json", "--output", output).CombinedOutput(); err != nil {
+	if data, err := exec.Command(executable, "scan", fixture, "--resolve", "--allow-network", "--max-requests", "0", "--format", "ravel-json", "--output", output).CombinedOutput(); err != nil {
 		t.Fatalf("Deno resolved scan failed: %v: %s", err, data)
 	}
 	data, err := os.ReadFile(output)

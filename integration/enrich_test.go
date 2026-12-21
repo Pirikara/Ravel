@@ -50,14 +50,14 @@ func TestRubyGemsEnrichCLI(t *testing.T) {
 	if output, err := exec.Command(executable, "scan", lock, "--format", "ravel-json", "--output", input).CombinedOutput(); err != nil {
 		t.Fatalf("Bundler scan failed: %v, %s", err, output)
 	}
-	if output, err := exec.Command(executable, "enrich", input, "--registry", server.URL).CombinedOutput(); err == nil || !strings.Contains(string(output), "--network allow") {
+	if output, err := exec.Command(executable, "enrich", input, "--registry", server.URL).CombinedOutput(); err == nil || !strings.Contains(string(output), "--allow-network") {
 		t.Fatalf("enrich contacted registry without opt-in: %v, %s", err, output)
 	}
 	if requests.Load() != 0 {
 		t.Fatal("RubyGems registry was contacted without network opt-in")
 	}
 	result := filepath.Join(t.TempDir(), "enriched.ravel.json")
-	cmd := exec.Command(executable, "enrich", input, "--network", "allow", "--registry", server.URL, "--output", result, "--author", "Enrichment Author")
+	cmd := exec.Command(executable, "enrich", input, "--allow-network", "--registry", server.URL, "--output", result, "--author", "Enrichment Author")
 	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("RubyGems enrichment failed: %v, %s", err, output)
@@ -83,14 +83,14 @@ func TestRubyGemsEnrichCLI(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, doc.Development[0].Evidence.ObservedAt); err != nil {
 		t.Fatalf("registry observation time missing: %q", doc.Development[0].Evidence.ObservedAt)
 	}
-	if output, err := exec.Command(executable, "enrich", input, "--network", "allow", "--registry", server.URL, "--output", input).CombinedOutput(); err == nil || !strings.Contains(string(output), "cannot overwrite") {
+	if output, err := exec.Command(executable, "enrich", input, "--allow-network", "--registry", server.URL, "--output", input).CombinedOutput(); err == nil || !strings.Contains(string(output), "cannot overwrite") {
 		t.Fatalf("enrich overwrote its input: %v, %s", err, output)
 	}
 	if requests.Load() != 1 {
 		t.Fatal("output protection failed after a network request")
 	}
 	for _, format := range []string{"cyclonedx-json", "spdx-json"} {
-		cmd := exec.Command(executable, "enrich", input, "--network", "allow", "--registry", server.URL, "--format", format)
+		cmd := exec.Command(executable, "enrich", input, "--allow-network", "--registry", server.URL, "--format", format)
 		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile, "SOURCE_DATE_EPOCH=1700000000")
 		output, err := cmd.Output()
 		if err != nil {
@@ -156,7 +156,7 @@ func TestNPMEnrichCLI(t *testing.T) {
 		t.Fatalf("npm scan failed: %v, %s", err, output)
 	}
 	result := filepath.Join(t.TempDir(), "enriched.json")
-	cmd := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--network", "allow", "--registry", server.URL, "--output", result)
+	cmd := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--allow-network", "--registry", server.URL, "--output", result)
 	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("npm metadata enrichment failed: %v, %s", err, output)
@@ -179,7 +179,7 @@ func TestNPMEnrichCLI(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, doc.Development[0].Evidence.ObservedAt); err != nil {
 		t.Fatalf("npm metadata observation time missing: %q", doc.Development[0].Evidence.ObservedAt)
 	}
-	if output, err := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--registry", server.URL).CombinedOutput(); err == nil || !strings.Contains(string(output), "--network allow") {
+	if output, err := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--registry", server.URL).CombinedOutput(); err == nil || !strings.Contains(string(output), "--allow-network") {
 		t.Fatalf("npm metadata request was not opt-in: %v, %s", err, output)
 	}
 	if requests.Load() != 1 {
@@ -198,7 +198,7 @@ url="`+server.URL+`/is-number/-/is-number-7.0.0.tgz"
 		if output, err := exec.Command(executable, "scan", filepath.Join(root, "mise.lock"), "--format", "ravel-json", "--output", scan).CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, output)
 		}
-		args := []string{"enrich", scan, "--ecosystem", "npm", "--network", "allow", "--registry", server.URL}
+		args := []string{"enrich", scan, "--ecosystem", "npm", "--allow-network", "--registry", server.URL}
 		if _, err := exec.Command(executable, args...).Output(); err != nil || requests.Load() != 1 {
 			t.Fatal("unexpected tool request without --include-tools", err)
 		}
@@ -277,7 +277,7 @@ func TestNPMEnrichAcrossLockfileFormats(t *testing.T) {
 			}
 			result := filepath.Join(t.TempDir(), "enriched.ravel.json")
 			before := requests.Load()
-			cmd := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--network", "allow", "--registry", server.URL, "--output", result)
+			cmd := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--allow-network", "--registry", server.URL, "--output", result)
 			cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("enrichment failed: %v, %s", err, output)
@@ -306,7 +306,7 @@ func TestNPMEnrichAcrossLockfileFormats(t *testing.T) {
 				t.Fatalf("scan failed: %v, %s", err, output)
 			}
 			before := requests.Load()
-			cmd := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--network", "allow", "--registry", server.URL)
+			cmd := exec.Command(executable, "enrich", input, "--ecosystem", "npm", "--allow-network", "--registry", server.URL)
 			cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 			output, err := cmd.Output()
 			if err != nil {
@@ -370,12 +370,12 @@ func TestPyPIEnrichAcrossLockfileFormats(t *testing.T) {
 			if output, err := exec.Command(executable, "scan", inputDir, "--format", "ravel-json", "--output", input).CombinedOutput(); err != nil {
 				t.Fatalf("scan failed: %v, %s", err, output)
 			}
-			if output, err := exec.Command(executable, "enrich", input, "--ecosystem", "pypi", "--registry", server.URL).CombinedOutput(); err == nil || !strings.Contains(string(output), "--network allow") {
+			if output, err := exec.Command(executable, "enrich", input, "--ecosystem", "pypi", "--registry", server.URL).CombinedOutput(); err == nil || !strings.Contains(string(output), "--allow-network") {
 				t.Fatalf("PyPI contacted without network opt-in: %v, %s", err, output)
 			}
 			before := requests.Load()
 			result := filepath.Join(t.TempDir(), "enriched.ravel.json")
-			cmd := exec.Command(executable, "enrich", input, "--ecosystem", "pypi", "--network", "allow", "--registry", server.URL, "--output", result)
+			cmd := exec.Command(executable, "enrich", input, "--ecosystem", "pypi", "--allow-network", "--registry", server.URL, "--output", result)
 			cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("PyPI enrichment failed: %v, %s", err, output)
@@ -420,7 +420,7 @@ func TestPyPIEnrichAcrossLockfileFormats(t *testing.T) {
 			t.Fatalf("scan failed: %v, %s", err, output)
 		}
 		result := filepath.Join(t.TempDir(), "enriched.ravel.json")
-		cmd := exec.Command(executable, "enrich", input, "--ecosystem", "pypi", "--network", "allow", "--registry", server.URL, "--strict", "--output", result)
+		cmd := exec.Command(executable, "enrich", input, "--ecosystem", "pypi", "--allow-network", "--registry", server.URL, "--strict", "--output", result)
 		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+certFile)
 		output, err := cmd.CombinedOutput()
 		var exit *exec.ExitError

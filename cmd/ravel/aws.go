@@ -24,7 +24,6 @@ func runAWS(args []string) int {
 	})
 	profile := fs.String("profile", "", "AWS shared configuration profile")
 	services := fs.String("services", "ecs,eks,lambda,ec2", "comma-separated AWS services")
-	network := fs.String("network", "deny", "allow cloud and registry requests")
 	format := fs.String("format", "cyclonedx-json", "cyclonedx-json, spdx-json or ravel-json")
 	output := fs.String("output", "-", "output file or -")
 	report := fs.String("report", "", "coverage report file")
@@ -32,16 +31,17 @@ func runAWS(args []string) int {
 	cache := fs.String("cache-dir", "", "image analysis cache")
 	noCache := fs.Bool("no-cache", false, "disable the image analysis cache")
 	document := documentFlags(fs, "scan")
-	validateEnrichment := document.enrichmentFlags(fs, network)
+	readNetwork := document.networkFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || *network != "allow" || *report == "-" || *report != "" && samePath(*output, *report) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" {
-		fmt.Fprintln(os.Stderr, "usage: ravel aws --network allow [--enrich [--max-requests N]] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
+	network, err := readNetwork()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ravel:", err)
 		return 2
 	}
-	if err := validateEnrichment(); err != nil {
-		fmt.Fprintln(os.Stderr, "ravel:", err)
+	if fs.NArg() != 0 || !network.allowed || *report == "-" || *report != "" && samePath(*output, *report) || *format != "ravel-json" && *format != "cyclonedx-json" && *format != "spdx-json" {
+		fmt.Fprintln(os.Stderr, "usage: ravel aws --allow-network [--max-requests N] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
 		return 2
 	}
 	if err := document.validate(); err != nil {

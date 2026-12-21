@@ -56,6 +56,9 @@ func TestRegistryImageReferenceScan(t *testing.T) {
 	if byDigest, output, code := ociTestScan(t, expectedSource); code != 0 || byDigest.Source != expectedSource || byDigest.Coverage.Packages != doc.Coverage.Packages {
 		t.Fatalf("digest reference scan failed: code=%d output=%s source=%s", code, output, byDigest.Source)
 	}
+	if _, output, code := ociTestScan(t, reference, "--allow-network=false"); code != 2 || !strings.Contains(output, "require network access") {
+		t.Fatalf("explicit false was accepted: code=%d output=%s", code, output)
+	}
 	if _, output, code := ociTestScan(t, reference, "--network", "deny"); code != 2 || !strings.Contains(output, "require network access") {
 		t.Fatalf("explicit network deny was accepted: code=%d output=%s", code, output)
 	}

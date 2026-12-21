@@ -4,9 +4,11 @@ Scan rendered Kubernetes manifests to inventory the images declared by your
 workloads and the packages inside each image. Ravel preserves the connection
 from workload to container, immutable image, and package occurrence.
 
+`--allow-network` also permits [public metadata lookups](resolution.md#enrich-upstream-repository-evidence) of package names and versions. The following example disables these lookups while allowing access to the scan inputs.
+
 ```sh
 ravel scan ./rendered.yaml --manager kubernetes \
-  --network allow --platform linux/amd64 \
+  --allow-network --max-requests 0 --platform linux/amd64 \
   --output deployment.cdx.json --report deployment.coverage.json
 ```
 
@@ -22,7 +24,7 @@ Rendered output can also be streamed without creating an intermediate file:
 
 ```sh
 helm template example ./chart | ravel scan - --manager kubernetes \
-  --network allow --platform linux/amd64 --output deployment.cdx.json
+  --allow-network --max-requests 0 --platform linux/amd64 --output deployment.cdx.json
 ```
 
 Helm is one possible producer of this input. Ravel itself reads the resulting
@@ -60,7 +62,7 @@ retains the full evidence and structured `kubernetes` and `image` records:
 
 ```sh
 ravel scan ./rendered.yaml --manager kubernetes \
-  --network allow --platform linux/amd64 \
+  --allow-network --max-requests 0 --platform linux/amd64 \
   --format ravel-json --output deployment.ravel.json
 
 jq -r '.components[] | select(.image != null) | .image.reference' \

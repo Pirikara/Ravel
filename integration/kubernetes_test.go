@@ -65,7 +65,7 @@ func TestKubernetesManifestImageSBOM(t *testing.T) {
 	manifest := filepath.Join(dir, "rendered.yaml")
 	qualityWrite(t, manifest, input)
 	output := filepath.Join(dir, "sbom.json")
-	args := []string{"scan", manifest, "--manager", "kubernetes", "--network", "allow", "--platform", "linux/" + runtime.GOARCH, "--no-cache", "--output", output}
+	args := []string{"scan", manifest, "--manager", "kubernetes", "--allow-network", "--max-requests", "0", "--platform", "linux/" + runtime.GOARCH, "--no-cache", "--output", output}
 	qualityCLI(t, 0, append(args, "--format", "ravel-json")...)
 	var doc model.Document
 	if err := json.Unmarshal(qualityRead(t, output), &doc); err != nil {

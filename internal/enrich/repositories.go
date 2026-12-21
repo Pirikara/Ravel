@@ -29,6 +29,56 @@ var registries = []registry{
 	{"rubygems", "https://rubygems.org", RubyGems},
 }
 
+func repositoryIndex(doc *model.Document) (map[string]bool, map[string][]model.Origin) {
+	known := map[string]bool{}
+	for _, d := range doc.Development {
+		known[d.Occurrence] = true
+	}
+	origins := map[string][]model.Origin{}
+	for _, o := range doc.Origins {
+		origins[o.Occurrence] = append(origins[o.Occurrence], o)
+	}
+	return known, origins
+}
+
+// InferModuleRepositories runs on ordinary scans without a client or a
+// request budget. Avoid indexing inventories without Go module candidates.
+func InferModuleRepositories(doc *model.Document) {
+	var known map[string]bool
+	var origins map[string][]model.Origin
+	for _, c := range doc.Components {
+		if c.Kind != "module" && c.Kind != "package" {
+			continue
+		}
+		host, _, _ := strings.Cut(c.Name, "/")
+		if !strings.HasPrefix(c.PURL, "pkg:golang/") && c.Name != "stdlib" && !strings.EqualFold(host, "github.com") {
+			continue
+		}
+		key := packageKey(c)
+		if key.Ecosystem != "golang" {
+			continue
+		}
+		if known == nil {
+			known, origins = repositoryIndex(doc)
+		}
+		if !known[c.ID] && upstream.PublicPackage(key, c, origins[c.ID]) {
+			inferModuleRepository(doc, c, key)
+		}
+	}
+}
+
+func inferModuleRepository(doc *model.Document, c model.Component, key upstream.Coordinate) bool {
+	if key.Ecosystem != "golang" || len(c.Evidence) == 0 {
+		return false
+	}
+	repo := upstream.CoordinateRepo(key)
+	if repo == "" {
+		return false
+	}
+	doc.Development = append(doc.Development, model.Development{Occurrence: c.ID, SafeURL: "https://github.com/" + repo, Status: "inferred_from_module_path", Evidence: c.Evidence[0]})
+	return true
+}
+
 // Repositories uses the same package lookup policy for scans and saved SBOMs.
 // An explicit registry override remains restricted to its matching records.
 func Repositories(ctx context.Context, doc model.Document, ecosystem string, opts Options) (model.Document, error) {
@@ -59,14 +109,7 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 	}
 	budget.left.Store(int64(opts.MaxRequests))
 	opts.Client = &http.Client{Transport: budget, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	known := map[string]bool{}
-	for _, d := range doc.Development {
-		known[d.Occurrence] = true
-	}
-	origins := map[string][]model.Origin{}
-	for _, o := range doc.Origins {
-		origins[o.Occurrence] = append(origins[o.Occurrence], o)
-	}
+	known, origins := repositoryIndex(&doc)
 	// A rejected or ambiguous declaration is not an absent declaration.
 	blocked := map[string]bool{}
 	for _, issue := range doc.Coverage.Issues {
@@ -104,11 +147,8 @@ func Repositories(ctx context.Context, doc model.Document, ecosystem string, opt
 		if selected != "all" && key.Ecosystem != selected || key.Name == "" || !upstream.PublicPackage(key, c, origins[c.ID]) {
 			continue
 		}
-		if key.Ecosystem == "golang" && len(c.Evidence) > 0 {
-			if repo := upstream.CoordinateRepo(key); repo != "" {
-				doc.Development = append(doc.Development, model.Development{Occurrence: c.ID, SafeURL: "https://github.com/" + repo, Status: "inferred_from_module_path", Evidence: c.Evidence[0]})
-				continue
-			}
+		if inferModuleRepository(&doc, c, key) {
+			continue
 		}
 		if c.Version == "" || c.RegistryAmbiguous || blocked[c.ID] || len(origins[c.ID]) == 0 && (blocked[c.Name] || blocked[key.Name]) {
 			continue
