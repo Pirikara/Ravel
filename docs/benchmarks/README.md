@@ -252,8 +252,8 @@ For example, a scoped npm name must have an encoded scope as in
 An ordinary Yarn record and its patched variant can have identical names and
 versions but different expectations.
 
-The report separates required identifiers, required absence and unscored
-records. A required absence still needs a matching component. Dropping that
+The report separates required identifiers and required absence. A file
+population with a missing PURL rule fails with `undefined_expectation`. A required absence still needs a matching component. Dropping that
 component fails the check. Wrong identifiers, including incorrect or missing
 source qualifiers, fail the case. NuGet ID case and Composer's optional leading
 `v` follow the corpus coordinate rules. The rules for withholding an identifier
@@ -261,10 +261,21 @@ are Ravel output policy. They do not imply that the PURL specification
 prohibits all other representations.
 
 The check covers native JSON. It makes no assertion about runtime-only cases,
-live images, unspecified placements or unscored records. Unscored examples
-include RPM packages without a distribution identity and VCS records without
-an established ecosystem mapping. See `metrics.purls` in `results.json` for
+live images or unspecified placements. See `metrics.purls` in `results.json` for
 the per-population counts and differences.
+
+The pinned [RPM](https://github.com/package-url/purl-spec/blob/main/types/rpm-definition.json)
+and [DEB](https://github.com/package-url/purl-spec/blob/main/types/deb-definition.json)
+fixtures without a vendor must omit the PURL. Neither their file names nor
+their package formats identify a distribution. The local shard and the gemspec
+with an unresolved project version also lack evidence for a remote package ID.
+
+For a full Git commit and repository URL, expect a `vcs_url` qualifier.
+The [Julia type](https://github.com/package-url/purl-spec/blob/main/types/julia-definition.json)
+also requires its UUID. A [CocoaPods subspec](https://github.com/package-url/purl-spec/blob/main/types/cocoapods-definition.json)
+retains its subpath. For Git-only renv and Shards entries the Ravel profile
+uses [generic](https://github.com/package-url/purl-spec/blob/main/types/generic-definition.json)
+with the namespace `r` or `shards`. A commit-only shard has no release version.
 
 ### Lifecycle and source evidence
 

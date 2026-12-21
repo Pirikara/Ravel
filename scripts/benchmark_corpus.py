@@ -1081,7 +1081,7 @@ def write_reports(output, metadata, rows, setup_error=None):
         if reasons:
             lines.append('不一致の内訳 ' + ', '.join(f'{k}={v}' for k, v in sorted(reasons.items())))
         if unscored:
-            lines.append(f'採点対象外 {sum(unscored.values())} 件（' +
+            lines.append(f'期待値未定義のため不合格 {sum(unscored.values())} 件（' +
                          '、'.join(f'{k} {v}' for k, v in sorted(unscored.items())) + '）。')
         lines.append('')
     for metric, label in [('runtime_requirements', 'Ravel JSON'), ('cyclonedx_runtime_requirements', 'CycloneDX')]:

@@ -17,12 +17,13 @@ NO_REGISTRY = {
     'pnpm-linked-members-contract': {'p1', 'p2'},
     'bun-workspace-nested-contract': {'core'},
     'mix-hex-git-contract': {'p4'},
+    'shards-v2-git-contract': {'p2'},  # ../bench_local
     'swift-v3-registry-origin-boundary-contract': {'p1'},
     'cocoapods-subspec-sources-contract': {'p4'},
 }
 TYPES = {'npm', 'pypi', 'maven', 'nuget', 'golang', 'cargo', 'hackage', 'pub',
          'gem', 'composer', 'hex', 'jsr', 'wordpress', 'swift', 'github-actions',
-         'conda', 'r', 'apk', 'deb', 'cocoapods', 'helm', 'conan', 'julia'}
+         'conda', 'r', 'apk', 'deb', 'cocoapods', 'helm', 'conan', 'julia', 'shards'}
 
 
 def encode(value):
@@ -64,18 +65,31 @@ def conan_qualifiers(raw, name, version):
 
 
 def expected(case, pop, package, record, read_input):
-    """Return the exact identifier, '' for required absence or None for unscored."""
+    """Return the identifier, '' for required absence, or None for a missing rule."""
     cid, family = case['descriptor']['id'], pop['ecosystem']
     key, name, version = package['id'], package['name'], package['version']
+    # The pinned spec/control records have no vendor and no accompanying
+    # distribution identity. DEB and RPM both require a vendor namespace.
+    if (family, cid) in {('rpm', 'rpm-artifact-epoch-contract'),
+                         ('rpm', 'rpm-sqlite-capability-contract'),
+                         ('deb', 'deb-artifact-epoch-contract')}:
+        return ''
+    if family == 'gem' and cid == 'gemspec-unknown-root-version-contract' and not version:
+        return ''  # A project name does not establish a published gem.
     if family not in TYPES or pop['lifecycle'] == 'declared-project':
         return None
     if (family in {'jsr', 'wordpress'} or key in NO_REGISTRY.get(cid, ()) or
             (family == 'golang' and any(r['package'] == key for r in pop.get('replacements', []))) or
             (family == 'npm' and '@patch:' in record.get('pointer', ''))):
         return ''
-    if not version and family not in {'maven', 'swift'}:
-        return ''
     q = qualifiers(record)
+    if family in {'r', 'julia', 'cocoapods', 'shards'} and 'vcs_url' in q:
+        if not re.search(r'@(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$', q['vcs_url']):
+            return ''
+    elif family == 'shards':
+        return None
+    if not version and family not in {'maven', 'swift', 'shards', 'julia'}:
+        return ''
     subpath = ''
     if family == 'cargo' and q.get('repository_url') == 'https://github.com/rust-lang/crates.io-index':
         q = {}
@@ -84,11 +98,11 @@ def expected(case, pop, package, record, read_input):
     elif family == 'julia':
         manifest = tomllib.loads(read_input('Manifest.toml'))
         entries = [r for r in manifest.get('deps', manifest)[name] if r.get('version') == version]
-        if len(entries) != 1 or 'repo-url' in entries[0]:
+        if len(entries) != 1 or ('repo-url' in entries[0]) != ('vcs_url' in q):
             return None
         if 'path' in entries[0]:
             return ''
-        q = {'uuid': entries[0]['uuid']}
+        q['uuid'] = entries[0]['uuid'].lower()
     elif family == 'github-actions':
         family = 'github'
         owner, repo, *parts = name.split('/')
@@ -102,7 +116,7 @@ def expected(case, pop, package, record, read_input):
         source = urlsplit(q['vcs_url'].removeprefix('git+').rsplit('@', 1)[0])
         name = source.netloc + source.path.removesuffix('.git')
     elif family == 'cocoapods':
-        if not q.get('repository_url'):
+        if not (q.get('repository_url') or q.get('vcs_url')):
             return None
         name, _, subpath = name.partition('/')
     elif family == 'conda' and pop['lifecycle'] == 'installed-metadata':
@@ -125,6 +139,8 @@ def expected(case, pop, package, record, read_input):
         vendor, release, arch = distro
         q = {'arch': arch, 'distro': vendor+'-'+release}
         name = vendor + '/' + name
+    elif family in {'r', 'shards'} and 'vcs_url' in q:
+        family, name = 'generic', family + '/' + name
     elif family == 'r':
         if 'repository_url' not in q:
             return None
@@ -219,12 +235,14 @@ def score(case, pop, components, normalize, source_selector, read_input):
     result = {'required': 0, 'forbidden': 0, 'matched': 0, 'unscored': 0, 'differences': []}
     for record in records if located else pop['packages']:
         package = by_id[record['package']] if located else record
+        where = (record['input'], record['pointer']) if located else None
         want = expected(case, pop, package, record, read_input)
         if want is None:
             result['unscored'] += 1
+            result['differences'].append({'package': package['id'], 'record': where,
+                                          'reason': 'undefined_expectation'})
             continue
         result['required' if want else 'forbidden'] += 1
-        where = (record['input'], record['pointer']) if located else None
         coord = normalize(package['name'], package['version'], family)
         found = actual[coord, where]
         values = [c.get('purl', '') for c in found]

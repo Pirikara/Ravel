@@ -89,6 +89,7 @@ class PURLTests(unittest.TestCase):
         self.assertEqual(check(case, doc)['status'], 'mismatch')
         case, doc = fixture('shards', 'unknown', '1.0', 'shards-lock', '')
         skipped = check(case, doc)
+        self.assertEqual(skipped['status'], 'mismatch')
         self.assertEqual(skipped['metrics']['purls']['matched'], 0)
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
@@ -97,7 +98,8 @@ class PURLTests(unittest.TestCase):
             report = (out/'report.md').read_text()
             self.assertIn('1/2 件一致', report)
             self.assertIn('wrong_purl', report)
-            self.assertIn('採点対象外 1 件', report)
+            self.assertIn('期待値未定義のため不合格 1 件', report)
+            self.assertIn('undefined_expectation', report)
 
     def test_same_coordinate_must_be_correct_on_each_occurrence(self):
         case, doc = fixture('nuget', 'lib', '1.0.0', 'nuget-lock', 'pkg:nuget/Lib@1.0.0')
@@ -127,3 +129,29 @@ class PURLTests(unittest.TestCase):
             self.assertEqual(check(case, doc)['metrics']['purls']['matched'], 2)
             items[0]['purl'], items[1]['purl'] = items[1]['purl'], items[0]['purl']
             self.assertEqual(check(case, doc)['status'], 'mismatch')
+
+    def test_pinned_git_identifiers_require_the_correct_revision(self):
+        revision = '0123456789abcdef0123456789abcdef01234567'
+        source = {'kind': 'vcs', 'url': 'https://code.example.invalid/repo', 'revision': revision}
+        vcs = '?vcs_url=git%2Bhttps:%2F%2Fcode.example.invalid%2Frepo%40' + revision
+        for family, collector, name, version, want in [
+            ('shards', 'shards-lock', 'leaf', None, 'pkg:generic/shards/leaf' + vcs),
+            ('r', 'renv-lock', 'Leaf', '1.0', 'pkg:generic/r/Leaf@1.0' + vcs),
+            ('cocoapods', 'cocoapods-lock', 'Leaf/Kit', '1.0', 'pkg:cocoapods/Leaf@1.0' + vcs + '#Kit'),
+        ]:
+            with self.subTest(family=family):
+                case, doc = fixture(family, name, version, collector, want)
+                case['expected']['populations'][0]['packages'][0]['declared_origins'] = [source]
+                self.assertEqual(check(case, doc)['metrics']['purls']['matched'], 1)
+                for wrong in ['', want.replace(revision, 'a'*40), want.split('?')[0]]:
+                    doc['components'][0]['purl'] = wrong
+                    self.assertEqual(check(case, doc)['status'], 'mismatch')
+
+    def test_no_distro_from_package_format(self):
+        for family, collector, prefix in [('rpm', 'rpm-archive', 'fedora'), ('deb', 'deb-archive', 'debian')]:
+            case, doc = fixture(family, 'example', '2:1.2-3', collector, '')
+            case['descriptor']['id'] = family + '-artifact-epoch-contract'
+            case['expected']['populations'][0]['lifecycle'] = 'artifact'
+            self.assertEqual(check(case, doc)['metrics']['purls']['matched'], 1)
+            doc['components'][0]['purl'] = f'pkg:{family}/{prefix}/example@2:1.2-3'
+            self.assertEqual(check(case, doc)['metrics']['purls']['differences'][0]['reason'], 'unexpected_purl')

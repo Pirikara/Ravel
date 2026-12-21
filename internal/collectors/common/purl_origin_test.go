@@ -114,3 +114,41 @@ func TestAmbiguousSourceRetainsVariant(t *testing.T) {
 		t.Fatalf("variant or ambiguity lost: %#v", doc)
 	}
 }
+
+func TestPinnedGitCoordinates(t *testing.T) {
+	const rev = "0123456789abcdef0123456789abcdef01234567"
+	const location = "vcs_url=git%2Bhttps:%2F%2Fcode.example.test%2Fteam%2Frepo.git%40" + rev
+	const uuid = "22222222-2222-4222-8222-222222222222"
+	for _, tc := range []struct {
+		manager, name, version, context, want string
+	}{
+		{"cocoapods", "Pod/Kit", "1.2", "", "pkg:cocoapods/Pod@1.2?" + location + "#Kit"},
+		{"julia", "Demo", "1.2", "uuid=" + uuid, "pkg:julia/Demo@1.2?uuid=" + uuid + "&" + location},
+		{"shards", "demo", "", "", "pkg:generic/shards/demo?" + location},
+		{"renv", "Demo", "1.2", "", "pkg:generic/r/Demo@1.2?" + location},
+	} {
+		t.Run(tc.manager, func(t *testing.T) {
+			scan := func(origins ...model.Origin) model.Component {
+				doc := NewDocument("lock", "test", tc.manager, nil)
+				doc.Components = []model.Component{{ID: "p", Kind: "package", Name: tc.name, Version: tc.version, Context: tc.context}}
+				doc.Origins = origins
+				Finalize(&doc)
+				Finalize(&doc)
+				return doc.Components[0]
+			}
+			git := model.Origin{Occurrence: "p", Kind: "vcs", VCSType: "git", SafeURL: "https://code.example.test/team/repo.git", Revision: rev, Status: "declared"}
+			if got := scan(git); got.PURL != tc.want || got.PURLBasis != "source_qualified" || got.Version != tc.version {
+				t.Fatalf("pinned Git identity: %+v", got)
+			}
+			if got := scan(git, model.Origin{Occurrence: "p", Kind: "local"}); got.PURL != "" {
+				t.Fatalf("conflicting sources: %s", got.PURL)
+			}
+			for _, revision := range []string{"", "main", rev[:12]} {
+				git.Revision = revision
+				if got := scan(git); got.PURL != "" {
+					t.Fatalf("unconfirmed revision %q: %s", revision, got.PURL)
+				}
+			}
+		})
+	}
+}
