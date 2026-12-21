@@ -44,6 +44,7 @@ func TestOfflinePackagePURLs(t *testing.T) {
 		{"npm-workspace-graph", []string{"pkg:npm/builder@1.2.0", "pkg:npm/peer@2.0.0-rc.1", "pkg:npm/shared@1.3.0"}},
 		{"yarn-classic-optional", []string{"pkg:npm/main@1.0.0?download_url=https:%2F%2Fregistry.example.test%2Fmain%2F-%2Fmain-1.0.0.tgz", "pkg:npm/native@2.0.0"}},
 		{"requirements-basic", []string{"pkg:pypi/idna@3.7", "pkg:pypi/requests@2.32.3"}},
+		{"pdm-no-manifest", []string{"pkg:pypi/standalone@1.0.0"}},
 		{"pdm-basic", []string{"pkg:pypi/alpha@1.0.0", "pkg:pypi/beta@2.0.0"}},
 		{"maven-classifier", []string{"pkg:maven/org.example/asset@2.0.0", "pkg:maven/org.example/asset@2.0.0?classifier=dist&type=zip"}},
 		{"nuget-packages-config-basic", []string{"pkg:nuget/Microsoft.Net.Compilers@4.1.0", "pkg:nuget/NLog@5.2.0", "pkg:nuget/Newtonsoft.Json@13.0.3"}},

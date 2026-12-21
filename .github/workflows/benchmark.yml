@@ -79,7 +79,7 @@ jobs:
             > "$RUNNER_TEMP/ravel-benchmark-runner/Dockerfile"
           docker build --tag ravel-benchmark:local "$RUNNER_TEMP/ravel-benchmark-runner"
       - name: Check the consumer adapter
-        run: python3 -m unittest discover -s scripts -p test_benchmark_corpus.py -v
+        run: python3 -m unittest discover -s scripts -p 'test_benchmark*.py' -v
       - name: Run and score the selected cases
         timeout-minutes: 35
         run: |

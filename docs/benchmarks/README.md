@@ -203,7 +203,12 @@ same-target links across native variants and generic Ruby fallback.
 After a successful run the workflow checks the SHA-256 of each scored Ravel
 JSON document and passes it through both exporters. It validates the schemas
 and compares unconditional dependency pairs and conditional links by endpoint,
-role and condition. The check measures preservation of the scanned graph.
+role and condition. It checks PURL presence and the exact value for each native
+component against its CycloneDX `bom-ref` and corresponding SPDX package ID.
+This catches identifiers swapped between occurrences, including nested components.
+For each nonempty component, runtime and tool PURL, the workflow also checks
+that `packageurl-go` can parse and serialize it without changing the string.
+This syntax check cannot establish that the identifier names the right package.
 It does not independently establish that each native declaration is correct.
 The image lock correlation format has separate integration tests.
 
@@ -226,6 +231,42 @@ declared document root. Installed populations require installed-metadata
 collectors. Python system and virtual-environment scopes use the recorded oracle
 executable and evidence paths; npm global scopes use `/usr/local/lib/node_modules`.
 Selection never filters packages by the expected names.
+
+### Package URL checks
+
+The Ravel workflow adds a [PURL check](../../scripts/benchmark_purls.py)
+for authored file inputs. It uses the pinned package names, versions, source
+records and origins in `expected.json`. Some fixtures also need information
+from their inputs, such as a Maven classifier or a Bundler platform. Review
+the fixture-specific expectations when updating the corpus pin. The shared
+corpus metrics and the cross-tool comparison keep their original scope.
+
+The check identifies each owner by collector evidence, lifecycle, name and
+version before looking at its PURL. Where the corpus supplies `source_records`,
+it also matches the input path and record pointer. The Bundler platform fixture
+uses the two spec lines in its pinned lockfile for the same purpose.
+Otherwise the check covers every
+occurrence of the expected coordinate and counts the coordinate once.
+For example, a scoped npm name must have an encoded scope as in
+[`pkg:npm/%40team/lib@1.0.0`](https://github.com/package-url/purl-spec/blob/main/types/npm-definition.json).
+An ordinary Yarn record and its patched variant can have identical names and
+versions but different expectations.
+
+The report separates required identifiers, required absence and unscored
+records. A required absence still needs a matching component. Dropping that
+component fails the check. Wrong identifiers, including incorrect or missing
+source qualifiers, fail the case. NuGet ID case and Composer's optional leading
+`v` follow the corpus coordinate rules. The rules for withholding an identifier
+are Ravel output policy. They do not imply that the PURL specification
+prohibits all other representations.
+
+The check covers native JSON. It makes no assertion about runtime-only cases,
+live images, unspecified placements or unscored records. Unscored examples
+include RPM packages without a distribution identity and VCS records without
+an established ecosystem mapping. See `metrics.purls` in `results.json` for
+the per-population counts and differences.
+
+### Lifecycle and source evidence
 
 NuGet project references count as declarations even when pinned. Lockfiles,
 assets and packages.config supply resolved records. A nested project can

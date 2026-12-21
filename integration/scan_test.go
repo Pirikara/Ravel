@@ -347,19 +347,24 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 				if (tc.manager == "maven" || tc.manager == "gradle") && component.PURL != "" && component.PURLBasis != "ecosystem_inferred" {
 					t.Fatalf("%s package without observed repository has unqualified PURL: %s", tc.manager, component.PURL)
 				}
-				if component.PURL == "" {
-					continue
-				}
-				parsed, err := packageurl.FromString(component.PURL)
-				if err != nil {
-					t.Fatalf("invalid PURL %q: %v", component.PURL, err)
-				}
-				if parsed.ToString() != component.PURL {
-					t.Fatalf("non-canonical PURL %q; canonical %q", component.PURL, parsed.ToString())
-				}
+				checkCanonicalPURL(t, component.PURL)
 			}
 			verifySemantics(t, tc.name, doc, bomData)
 		})
+	}
+}
+
+func checkCanonicalPURL(t *testing.T, raw string) {
+	t.Helper()
+	if raw == "" {
+		return
+	}
+	parsed, err := packageurl.FromString(raw)
+	if err != nil {
+		t.Fatalf("invalid PURL %q: %v", raw, err)
+	}
+	if parsed.ToString() != raw {
+		t.Fatalf("non-canonical PURL %q; canonical %q", raw, parsed.ToString())
 	}
 }
 
