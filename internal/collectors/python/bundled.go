@@ -111,7 +111,7 @@ func (a *archiveInventory) apply(doc *model.Document, root string) {
 		meta, code := proof, proof
 		meta.Pointer, code.Pointer = "/"+member, "/"+payload
 		c := model.Component{ID: "python-bundle:" + common.ID(parent+"|"+member), Evidence: []model.Evidence{meta, code}}
-		identifyDistribution(doc, &c, headers, name, version, member, true)
+		identifyDistribution(doc, &c, headers, name, version, member)
 		common.Bundle(doc, parent, c)
 	}
 	if a.Partial {

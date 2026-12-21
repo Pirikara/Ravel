@@ -93,3 +93,16 @@ func checkExportedPURLs(t *testing.T, lock string, want []string) {
 		})
 	}
 }
+
+func TestOfflineArchivePURLs(t *testing.T) {
+	for _, tc := range []struct{ file, want string }{
+		{"npm/ravel-packed-sample-2.3.4.tgz", "pkg:npm/%40ravel/packed-sample@2.3.4"},
+		{"nuget/Ravel.Beta.1.2.3.nupkg", "pkg:nuget/Ravel.Beta@1.2.3"},
+		{"python/ravel_wheel_sample-1.2.3-py3-none-any.whl", "pkg:pypi/ravel-wheel-sample@1.2.3"},
+		{"ruby/ravel-archive-sample-1.2.3.gem", "pkg:gem/ravel-archive-sample@1.2.3"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			checkExportedPURLs(t, filepath.Join("..", "testdata", "artifacts", tc.file), []string{tc.want})
+		})
+	}
+}

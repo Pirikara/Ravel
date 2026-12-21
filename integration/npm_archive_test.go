@@ -33,7 +33,7 @@ func TestNpmTarballBuiltByNpm(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Coverage.Manager != "npm-archive" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || len(doc.Components) != 1 || doc.Components[0].Name != "@ravel/packed-sample" || doc.Components[0].Version != "2.3.4" || doc.Components[0].PURL != "" || len(doc.Components[0].Hashes) != 1 || doc.Components[0].Hashes[0].Content != hex.EncodeToString(sha[:]) || len(doc.Edges) != 0 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/ravel/packed-sample.git" {
+	if doc.Coverage.Manager != "npm-archive" || doc.Coverage.GraphState != "partial" || doc.Coverage.OriginState != "partial" || len(doc.Components) != 1 || doc.Components[0].Name != "@ravel/packed-sample" || doc.Components[0].Version != "2.3.4" || doc.Components[0].PURL != "pkg:npm/%40ravel/packed-sample@2.3.4" || doc.Components[0].PURLBasis != "ecosystem_inferred" || len(doc.Components[0].Hashes) != 1 || doc.Components[0].Hashes[0].Content != hex.EncodeToString(sha[:]) || len(doc.Edges) != 0 || len(doc.Development) != 1 || doc.Development[0].SafeURL != "https://github.com/ravel/packed-sample.git" {
 		t.Fatalf("unexpected npm archive: %#v", doc)
 	}
 	if !hasArchiveIssue(doc, "declared_dependencies_unresolved") || !hasArchiveIssue(doc, "distribution_source_unavailable") {

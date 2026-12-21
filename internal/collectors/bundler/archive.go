@@ -28,7 +28,7 @@ const maxGemEntries = 10000
 const maxGemUnpackedBytes = 512 << 20
 
 // CollectArchive observes a RubyGems archive. A .gem file does not prove
-// which registry served it, so its package identity has no RubyGems PURL.
+// which registry served it. The gemspec identifies the package and platform.
 func CollectArchive(file, project string) (model.Document, error) {
 	input, err := os.Open(file)
 	if err != nil {
@@ -146,6 +146,7 @@ func inspectGem(input io.Reader, file, project, digest string, files *gemPayload
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "invalid_archive_metadata"})
 		} else {
 			component.Kind, component.Name, component.Version, component.Platform = "package", name, version, platform
+			component.PURL, component.PURLBasis = gemPURL(name, version, platform), "ecosystem_inferred"
 			licenseEvidence := ev
 			licenseEvidence.Pointer = "/" + metadataPath
 			component.Licenses = archiveLicenses(metadata, licenseEvidence)
