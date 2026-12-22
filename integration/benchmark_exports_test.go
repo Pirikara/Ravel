@@ -36,7 +36,7 @@ func TestBenchmarkExports(t *testing.T) {
 	if err := json.Unmarshal(raw, &results); err != nil || len(results.Cases) == 0 {
 		t.Fatalf("invalid or empty benchmark results: %v", err)
 	}
-	withConditions, declarations := 0, 0
+	withConditions, declarations, identifiers := 0, 0, 0
 	for _, row := range results.Cases {
 		t.Run(row.ID, func(t *testing.T) {
 			if row.ID == "." || !filepath.IsLocal(row.ID) || filepath.Base(row.ID) != row.ID {
@@ -53,6 +53,20 @@ func TestBenchmarkExports(t *testing.T) {
 			var doc model.Document
 			if err := json.Unmarshal(data, &doc); err != nil {
 				t.Fatal(err)
+			}
+			checkID := func(raw string) {
+				if raw != "" {
+					checkCanonicalPURL(t, raw)
+					identifiers++
+				}
+			}
+			for _, c := range doc.Components {
+				checkID(c.PURL)
+			}
+			for _, group := range [][]model.VersionRequirement{doc.Runtimes, doc.Tools} {
+				for _, item := range group {
+					checkID(item.PURL)
+				}
 			}
 			count := 0
 			for _, e := range doc.Edges {
@@ -88,7 +102,8 @@ func TestBenchmarkExports(t *testing.T) {
 		})
 	}
 	if !t.Failed() {
-		msg := fmt.Sprintf("CycloneDX 1.7・SPDX 2.3 のスキーマと依存関係を %d 件で照合しました。うち %d 件に条件付きの宣言が計 %d 本ありました。", len(results.Cases), withConditions, declarations)
+		msg := fmt.Sprintf("CycloneDX 1.7・SPDX 2.3 のスキーマ、依存関係、部品ごとの PURL を %d 件で照合しました。うち %d 件に条件付きの宣言が計 %d 本ありました。", len(results.Cases), withConditions, declarations)
+		msg += fmt.Sprintf(" Ravel JSON の PURL %d 件は読み取りと再出力で同じ表記になりました。", identifiers)
 		t.Log(msg)
 		if err := os.WriteFile(filepath.Join(dir, "exports.md"), []byte(msg+"\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -119,6 +134,7 @@ func checkCycloneDXLinks(t *testing.T, data []byte, doc model.Document) {
 	}
 	type component struct {
 		Ref        string `json:"bom-ref"`
+		PURL       string
 		Properties []struct{ Name, Value string }
 		Components []component
 	}
@@ -138,10 +154,12 @@ func checkCycloneDXLinks(t *testing.T, data []byte, doc model.Document) {
 			check(link{From: d.Ref, To: to})
 		}
 	}
+	purls := map[string][]string{}
 	queue := append(bom.Components, bom.Metadata.Component)
 	for len(queue) > 0 {
 		c := queue[0]
 		queue = append(queue[1:], c.Components...)
+		purls[c.Ref] = append(purls[c.Ref], c.PURL)
 		for _, p := range c.Properties {
 			if p.Name != "ravel:conditionalEdge" {
 				continue
@@ -153,7 +171,19 @@ func checkCycloneDXLinks(t *testing.T, data []byte, doc model.Document) {
 			check(link{c.Ref, detail.To, detail.Kind, detail.Condition})
 		}
 	}
+	for _, c := range doc.Components {
+		checkOccurrencePURL(t, "CycloneDX", c.ID, c.PURL, purls[c.ID])
+	}
 	for missing := range want {
 		t.Fatalf("missing CycloneDX link: %+v", missing)
+	}
+}
+
+// A missing component, multiple references, or a PURL moved to another
+// occurrence must fail even when the set of PURL strings is unchanged.
+func checkOccurrencePURL(t *testing.T, format, id, want string, got []string) {
+	t.Helper()
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%s component %s: want PURL %q, got %q", format, id, want, got)
 	}
 }

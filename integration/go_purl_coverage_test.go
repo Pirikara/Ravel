@@ -137,6 +137,7 @@ func TestGoModulePURLCaseDoesNotCollideInExportsOrVEX(t *testing.T) {
 		"example.com/acme/library": "pkg:golang/example.com/acme/library@v1.0.0",
 	}
 	for _, c := range doc.Components {
+		checkCanonicalPURL(t, c.PURL)
 		if purl, ok := wanted[c.Name]; ok && c.PURL != purl {
 			t.Fatal("module identity changed", c)
 		}

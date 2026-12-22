@@ -347,19 +347,54 @@ func TestCLIAndCycloneDXSchema(t *testing.T) {
 				if (tc.manager == "maven" || tc.manager == "gradle") && component.PURL != "" && component.PURLBasis != "ecosystem_inferred" {
 					t.Fatalf("%s package without observed repository has unqualified PURL: %s", tc.manager, component.PURL)
 				}
-				if component.PURL == "" {
-					continue
-				}
-				parsed, err := packageurl.FromString(component.PURL)
-				if err != nil {
-					t.Fatalf("invalid PURL %q: %v", component.PURL, err)
-				}
-				if parsed.ToString() != component.PURL {
-					t.Fatalf("non-canonical PURL %q; canonical %q", component.PURL, parsed.ToString())
-				}
+				checkCanonicalPURL(t, component.PURL)
 			}
 			verifySemantics(t, tc.name, doc, bomData)
 		})
+	}
+}
+
+func checkCanonicalPURL(t *testing.T, raw string) {
+	t.Helper()
+	if raw == "" {
+		return
+	}
+	canonical, err := canonicalPURL(raw)
+	if err != nil {
+		t.Fatalf("invalid PURL %q: %v", raw, err)
+	}
+	if canonical != raw {
+		t.Fatalf("non-canonical PURL %q; canonical %q", raw, canonical)
+	}
+}
+
+func canonicalPURL(raw string) (string, error) {
+	parsed, err := packageurl.FromString(raw)
+	if err != nil {
+		return "", err
+	}
+	// packageurl-go lowercases Go module paths. Recover just the two
+	// case-sensitive fields, retaining type-specific validation and all
+	// other normalization from the original parse.
+	if path, ok := strings.CutPrefix(raw, "pkg:golang/"); ok {
+		preserved, err := packageurl.FromString("pkg:generic/" + path)
+		if err != nil {
+			return "", err
+		}
+		parsed.Namespace, parsed.Name = preserved.Namespace, preserved.Name
+	}
+	return parsed.ToString(), nil
+}
+
+func TestCanonicalPURLPreservesOnlyGoPathCase(t *testing.T) {
+	for raw, want := range map[string]string{
+		"pkg:golang/example.com/Acme/Library@%761.0.0": "pkg:golang/example.com/Acme/Library@v1.0.0",
+		"pkg:golang/example.com/Acme/Library?z=2&a=1":  "pkg:golang/example.com/Acme/Library?a=1&z=2",
+		"pkg:github/Acme/Library@v1.0.0":               "pkg:github/acme/library@v1.0.0",
+	} {
+		if got, err := canonicalPURL(raw); err != nil || got != want {
+			t.Errorf("canonicalPURL(%q) = %q, %v; want %q", raw, got, err, want)
+		}
 	}
 }
 

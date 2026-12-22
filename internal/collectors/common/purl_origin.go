@@ -24,7 +24,7 @@ func originVCSType(o model.Origin) string {
 		return "git"
 	}
 	switch o.Evidence.Collector {
-	case "bundler-lock", "cargo-lock", "cargo-metadata", "uv-lock", "poetry-lock", "pdm-lock", "pipenv-lock", "pip-requirements", "python-pyproject", "npm-lock", "npm-lock-v1", "node-package-json", "bun-lock", "yarn-lock", "yarn-classic", "yarn-berry", "pnpm-lock", "github-actions-workflow":
+	case "cocoapods-lock", "bundler-lock", "cargo-lock", "cargo-metadata", "uv-lock", "poetry-lock", "pdm-lock", "pipenv-lock", "pip-requirements", "python-pyproject", "npm-lock", "npm-lock-v1", "node-package-json", "bun-lock", "yarn-lock", "yarn-classic", "yarn-berry", "pnpm-lock", "github-actions-workflow":
 		return "git"
 	}
 	return ""
@@ -61,6 +61,41 @@ func VCSLocation(o model.Origin) string {
 		location += "#" + strings.Join(parts, "/")
 	}
 	return location
+}
+
+var gitObjectID = regexp.MustCompile(`^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$`)
+
+// pinnedGitBase supplies the coordinate only. qualifyOriginPURLs attaches the
+// actual Git location before publishing it. A branch, short hash or competing
+// local source cannot identify this checkout.
+func pinnedGitBase(manager string, c model.Component, origins []model.Origin) packageurl.PackageURL {
+	if len(origins) != 1 || c.Name == "" {
+		return packageurl.PackageURL{}
+	}
+	o := origins[0]
+	if o.Kind != "vcs" || o.VCSType != "git" || !gitObjectID.MatchString(o.Revision) {
+		return packageurl.PackageURL{}
+	}
+	switch manager {
+	case "renv", "shards":
+		// Git alone does not establish CRAN membership or a shard registry.
+		namespace := manager
+		if manager == "renv" {
+			namespace = "r"
+		}
+		return *packageurl.NewPackageURL("generic", namespace, c.Name, c.Version, nil, "")
+	case "julia":
+		if uuid, ok := strings.CutPrefix(c.Context, "uuid="); ok && uuid != "" {
+			return *packageurl.NewPackageURL("julia", "", c.Name, c.Version,
+				packageurl.Qualifiers{{Key: "uuid", Value: uuid}}, "")
+		}
+	case "cocoapods":
+		name, subpath, _ := strings.Cut(c.Name, "/")
+		if name != "" && !strings.HasSuffix(c.Name, "/") && !strings.Contains(c.Name, "//") {
+			return *packageurl.NewPackageURL("cocoapods", "", name, c.Version, nil, subpath)
+		}
+	}
+	return packageurl.PackageURL{}
 }
 
 func baseOriginPURL(manager string, c model.Component) packageurl.PackageURL {
@@ -220,6 +255,9 @@ func qualifyOriginPURLs(doc *model.Document) {
 			continue
 		}
 		p := baseOriginPURL(doc.Coverage.Manager, *c)
+		if p.Type == "" {
+			p = pinnedGitBase(doc.Coverage.Manager, *c, origins)
+		}
 		if p.Type == "" {
 			continue
 		}

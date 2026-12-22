@@ -34,7 +34,11 @@ func TestShardsLockAndManifest(t *testing.T) {
 	ids := map[string]string{}
 	for _, pkg := range doc.Components {
 		ids[pkg.ID] = pkg.Name
-		if pkg.PURL != "" || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
+		want := ""
+		if pkg.Name == "cli" {
+			want = "pkg:generic/shards/cli@1.1.0%2Bgit.commit.abcdef1234567890abcdef1234567890abcdef12?vcs_url=git%2Bhttps:%2F%2Fexample.org%2Fcli.git%40abcdef1234567890abcdef1234567890abcdef12"
+		}
+		if pkg.PURL != want || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
 			t.Fatalf("unverified Shards registry identity or evidence: %#v", pkg)
 		}
 	}
@@ -76,6 +80,9 @@ func TestShardsLegacyAndPartial(t *testing.T) {
 	legacy := false
 	for _, pkg := range v1.Components {
 		if pkg.Name == "legacy" && pkg.Version == "" {
+			if pkg.PURL != "pkg:generic/shards/legacy?vcs_url=git%2Bhttps:%2F%2Fexample.org%2Flegacy.git%40abcdef1234567890abcdef1234567890abcdef12" {
+				t.Fatalf("commit-only shard: %s", pkg.PURL)
+			}
 			for _, origin := range v1.Origins {
 				if origin.Occurrence == pkg.ID && origin.Kind == "vcs" && origin.Revision == "abcdef1234567890abcdef1234567890abcdef12" {
 					legacy = true

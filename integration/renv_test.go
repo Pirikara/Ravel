@@ -32,9 +32,13 @@ func TestRenvLockCLI(t *testing.T) {
 		t.Fatalf("renv basic coverage: %#v", basic.Coverage)
 	}
 	ids := map[string]string{}
+	want := map[string]string{
+		"markdown": "pkg:cran/markdown@1.13?repository_url=https:%2F%2Fcloud.r-project.org",
+		"mime":     "pkg:generic/r/mime@0.12?vcs_url=git%2Bhttps:%2F%2Fexample.com%2Forg%2Fmime.git%40aabbccddee11223344556677889900aabbccddee",
+	}
 	for _, pkg := range basic.Components {
 		ids[pkg.ID] = pkg.Name
-		if (pkg.Name == "markdown" && !strings.HasPrefix(pkg.PURL, "pkg:cran/markdown@1.13?repository_url=")) || (pkg.Name != "markdown" && pkg.PURL != "") || len(pkg.Hashes) != 0 || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
+		if pkg.PURL != want[pkg.Name] || len(pkg.Hashes) != 0 || len(pkg.Evidence) != 1 || pkg.Evidence[0].InputDigest == "" {
 			t.Fatalf("renv package evidence/hash: %#v", pkg)
 		}
 	}

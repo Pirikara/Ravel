@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlsplit
 import uuid
 
 import benchmark_installations
+import benchmark_purls
 import benchmark_runtimes
 
 CORPUS_COMMIT = 'c4fbb6d94fe74b9a43f9be7a5aef9bfc462bf387'
@@ -340,7 +341,7 @@ def normalize(name, version, family):
 
 
 def family_of(component):
-    purl = component.get('purl', '')
+    purl = component.get('purl') if isinstance(component.get('purl'), str) else ''
     typ = purl.partition(':')[2].partition('/')[0] if purl.startswith('pkg:') else ''
     if typ in FAMILIES:
         return typ
@@ -348,6 +349,12 @@ def family_of(component):
         return 'r'
     for e in component.get('evidence', []):
         collector = e.get('collector', '')
+        if collector in {'conda-lock', 'pixi-lock'}:
+            managers = set(component.get('context', '').split(';'))
+            if managers & {'manager=pip', 'manager=pypi'}:
+                return 'pypi'
+            if 'manager=conda' in managers:
+                return 'conda'
         if collector == 'deno-lock':
             if e.get('pointer', '').startswith('/jsr'):
                 return 'jsr'
@@ -376,7 +383,7 @@ def family_of(component):
 
 def coordinate(component, family):
     name = component.get('name', '')
-    purl = component.get('purl', '')
+    purl = component.get('purl') if isinstance(component.get('purl'), str) else ''
     if family in {'npm', 'hex'} and purl.startswith('pkg:'+family+'/'):
         name = purl[len('pkg:'+family+'/'):].split('?', 1)[0].split('#', 1)[0]
         if '@' in name[1:]:
@@ -431,13 +438,14 @@ def in_population(component, pop, evidence):
     return True
 
 
-def select_population(packages, pop, evidence):
+def select_population(packages, pop, evidence, *, evidence_only=False):
     selected, unclassified, other_stage = [], [], []
     for p in packages:
-        if family_of(p) is None:
+        identity = dict(p, purl='') if evidence_only else p
+        if family_of(identity) is None:
             unclassified.append(p)
             continue
-        if not in_population(p, pop, evidence):
+        if not in_population(identity, pop, evidence):
             continue
         if pop['ecosystem'] == 'nuget' and pop['lifecycle'] in {'declared', 'resolved-declaration'}:
             stages = nuget_lifecycles(p)
@@ -704,7 +712,14 @@ def npm_dependency_applications(doc):
                                           for e in c.get('evidence', []))}
 
 
-def score_document(doc, case, scan_root='/input'):
+def purl_input(case, filename):
+    target = case['descriptor']['target']
+    path = target['directory'] + '/' + filename
+    ref, = [f for f in target['files'] if f['path'] == path]
+    return checked_file(case['home'], ref).read_text(encoding='utf-8')
+
+
+def score_document(doc, case, scan_root='/input', *, check_purls=False):
     need(isinstance(doc, dict) and isinstance(doc.get('components'), list) and isinstance(doc.get('edges'), list), 'not a native Ravel document')
     need(doc.get('schemaVersion') == '0.1', 'unsupported native Ravel schema version')
     results = []
@@ -747,6 +762,13 @@ def score_document(doc, case, scan_root='/input'):
         gold = set(gold_by_id.values())
         missing, extra = gold-actual, actual-gold
         metrics, passed = {}, True
+        if check_purls and case['descriptor']['target']['kind'] == 'files' and pop['packages']:
+            # Classify from collector evidence independently of the identifier being tested.
+            owners, _, _ = select_population(packages, pop, case['evidence'], evidence_only=True)
+            detail = benchmark_purls.score(case, pop, owners, normalize, source_selector,
+                                           lambda path: purl_input(case, path))
+            metrics['purls'] = detail
+            passed &= not detail['differences']
         if 'empty_inventory' in pop['metrics']:
             metrics['empty_inventory'] = {'expected': 0, 'emitted': len(actual), 'extra': sorted_values(actual)}
             passed &= not actual
@@ -995,7 +1017,7 @@ def run_case(case, image, home, timeout, image_policy):
             return row
         try:
             doc = read_json(home/'ravel.json')
-            row['populations'] = score_document(doc, case)
+            row['populations'] = score_document(doc, case, check_purls=True)
             row['ravel_version'] = doc.get('metadata', {}).get('tool', {}).get('version')
             row['output_components'] = len(doc['components'])
             row['coverage'] = doc.get('coverage')
@@ -1039,6 +1061,29 @@ def write_reports(output, metadata, rows, setup_error=None):
              '- 判定は各populationの名前・版、指定されたedge／取得元／source record／空集合・否定系と、明記されたリポジトリのランタイム宣言を採点します。',
              '- 実イメージの既知母集団と自作fixtureを区別し、総合精度には換算しません。', '',
              '状態: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
+    checks = [(r['id'], p['ecosystem'], p['metrics']['purls']) for r in rows
+              for p in r.get('populations', []) if 'purls' in p.get('metrics', {})]
+    if checks:
+        scored = {cid for cid, _, m in checks if m['expected']}
+        required = sum(m['required'] for _, _, m in checks)
+        forbidden = sum(m['forbidden'] for _, _, m in checks)
+        unscored = Counter()
+        reasons = Counter()
+        for _, family, m in checks:
+            if m['unscored']:
+                unscored[family] += m['unscored']
+            reasons.update(d['reason'] for d in m['differences'])
+        matched = sum(m['matched'] for _, _, m in checks)
+        lines += ['## PURL（人工入力・Ravel JSON）', '',
+                  f'{len(scored)} ケースで {matched}/{required + forbidden} 件一致。'
+                  f'付与必須 {required} 件、付与しないことを確認する対象 {forbidden} 件。',
+                  '入力レコードの正解がある場合はレコード単位、それ以外は名前と版の組ごとに照合します。']
+        if reasons:
+            lines.append('不一致の内訳 ' + ', '.join(f'{k}={v}' for k, v in sorted(reasons.items())))
+        if unscored:
+            lines.append(f'期待値未定義のため不合格 {sum(unscored.values())} 件（' +
+                         '、'.join(f'{k} {v}' for k, v in sorted(unscored.items())) + '）。')
+        lines.append('')
     for metric, label in [('runtime_requirements', 'Ravel JSON'), ('cyclonedx_runtime_requirements', 'CycloneDX')]:
         scores = [p['metrics'][metric] for r in rows for p in r.get('populations', []) if metric in p.get('metrics', {})]
         if scores:
@@ -1095,7 +1140,7 @@ def write_reports(output, metadata, rows, setup_error=None):
             if pop.get('unclassified_components'):
                 lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
             for metric, detail in pop.get('metrics', {}).items():
-                for key in ['missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes', 'unclassified_replacements', 'unclassified_records']:
+                for key in ['differences', 'missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes', 'unclassified_replacements', 'unclassified_records']:
                     if detail.get(key):
                         lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
         if row.get('scan', {}).get('exit'):

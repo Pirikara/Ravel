@@ -228,15 +228,33 @@ func TestSPDXReproducibleTimestampAndInvalidEpoch(t *testing.T) {
 func checkSPDXLinks(t *testing.T, data []byte, doc model.Document, unconditional int) {
 	t.Helper()
 	var out struct {
+		Packages []struct {
+			SPDXID       string
+			ExternalRefs []struct{ ReferenceType, ReferenceLocator string }
+		}
 		Relationships []struct{ SPDXElementID, RelatedSPDXElement, RelationshipType, Comment string }
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		t.Fatal(err)
 	}
+	purls := map[string][]string{}
+	for _, p := range out.Packages {
+		var refs []string
+		for _, r := range p.ExternalRefs {
+			if r.ReferenceType == "purl" {
+				refs = append(refs, r.ReferenceLocator)
+			}
+		}
+		if len(refs) == 0 {
+			refs = []string{""}
+		}
+		purls[p.SPDXID] = append(purls[p.SPDXID], refs...)
+	}
 	ids := map[string]string{"root": "SPDXRef-Root"}
 	for _, c := range doc.Components {
 		hash := sha256.Sum256([]byte(c.ID))
 		ids[c.ID] = "SPDXRef-Package-" + hex.EncodeToString(hash[:])
+		checkOccurrencePURL(t, "SPDX", c.ID, c.PURL, purls[ids[c.ID]])
 	}
 	type link struct{ from, to, relation, kind, condition string }
 	want := map[link]bool{}
