@@ -23,8 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    outputs:
-      commit: ${{ steps.source.outputs.commit }}
     env:
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
@@ -34,18 +32,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Validate release source
-        id: source
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]]
           [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.(0|[1-9][0-9]*))?$ ]]
           git fetch origin main --tags
-          source_commit="$(git rev-parse HEAD)"
-          test "$source_commit" = "$(git rev-parse origin/main)"
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          test "$GITHUB_SHA" = "$(git rev-parse origin/main)"
           if git rev-parse -q --verify "refs/tags/$RELEASE_TAG^{commit}" >/dev/null; then
-            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$source_commit"
+            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
           fi
-          echo "commit=$source_commit" >> "$GITHUB_OUTPUT"
 
   verify:
     needs: source
@@ -55,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ needs.source.outputs.commit }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0
         with:
@@ -79,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ needs.source.outputs.commit }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0
         with:
@@ -101,7 +97,7 @@ jobs:
           retention-days: 14
 
   assemble:
-    needs: [source, build]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -110,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ needs.source.outputs.commit }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
@@ -133,7 +129,7 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [source, verify, assemble]
+    needs: [verify, assemble]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
@@ -141,7 +137,7 @@ jobs:
       packages: write
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+      SOURCE_COMMIT: ${{ github.sha }}
     steps:
       - name: Check tap deploy key
         env:
@@ -149,7 +145,7 @@ jobs:
         run: test -n "$TAP_DEPLOY_KEY"
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ needs.source.outputs.commit }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
       - uses: actions/checkout@v7.0.1
         with:
