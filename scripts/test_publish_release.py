@@ -20,7 +20,7 @@ class PublishReleaseTests(unittest.TestCase):
         self.root = Path(self.directory.name)
         for name in ("scripts", "dist", "bin", "docs/releases"):
             (self.root / name).mkdir(parents=True)
-        for name in ("publish-release.sh", "verify-release-assets.py", "release_version.py"):
+        for name in ("publish-release.sh", "verify-release-assets.py", "release_version.py", "release_archives.py"):
             shutil.copy(SCRIPTS / name, self.root / "scripts" / name)
         self.env = {**os.environ, "PATH": str(self.root / "bin") + os.pathsep + os.environ["PATH"]}
         self.stub("git", """

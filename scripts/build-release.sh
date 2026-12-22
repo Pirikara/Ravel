@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 2 || ! "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.(0|[1-9][0-9]*))?$ ]]; then
-  echo "usage: $0 vX.Y.Z[-beta.N] OUTPUT_DIR|--check" >&2
+if [[ $# -lt 2 || $# -gt 3 || ! "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-beta\.(0|[1-9][0-9]*))?$ ]]; then
+  echo "usage: $0 vX.Y.Z[-beta.N] OUTPUT_DIR|--check [OS_ARCH]" >&2
   exit 2
 fi
 
@@ -28,6 +28,21 @@ release_tmp="$(mktemp -d)"
 trap 'rm -rf "$release_tmp"' EXIT
 
 release_targets=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64)
+build_targets=("${release_targets[@]}")
+if [[ $# -eq 3 ]]; then
+  build_targets=()
+  for target in "${release_targets[@]}"; do
+    if [[ "${target%/*}_${target#*/}" == "$3" ]]; then
+      build_targets+=("$target")
+    fi
+  done
+  if [[ ${#build_targets[@]} -ne 1 ]]; then
+    echo "unsupported release target: $3" >&2
+    exit 2
+  fi
+fi
+
+# Every archive carries the same license set, including platform-specific dependencies.
 release_modules="$release_tmp/modules.txt"
 : > "$release_modules"
 for target in "${release_targets[@]}"; do
@@ -63,7 +78,7 @@ if [[ "$release_mode" != "--check" ]]; then
 fi
 
 release_archives=()
-for target in "${release_targets[@]}"; do
+for target in "${build_targets[@]}"; do
   release_os="${target%/*}"
   release_arch="${target#*/}"
   release_name="ravel_${release_version}_${release_os}_${release_arch}"

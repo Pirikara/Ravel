@@ -7,10 +7,10 @@ import json
 from pathlib import Path
 import re
 
+from release_archives import TARGETS, archive_name
 from release_version import is_prerelease
 
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-TARGETS = ("linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64", "windows_amd64")
 
 
 def verify(tag: str, checksum_bytes: bytes, metadata: dict, allow_draft: bool = False) -> None:
@@ -19,7 +19,7 @@ def verify(tag: str, checksum_bytes: bytes, metadata: dict, allow_draft: bool = 
     if len(lines) != 5 or any(len(line) != 2 for line in lines):
         raise ValueError("SHA256SUMS must contain five archives")
     expected = {name: digest for digest, name in lines}
-    names = {f"ravel_{tag}_{target}.{'zip' if target.startswith('windows') else 'tar.gz'}" for target in TARGETS}
+    names = {archive_name(tag, target) for target in TARGETS}
     if set(expected) != names or not all(SHA256.fullmatch(digest) for digest in expected.values()):
         raise ValueError("invalid or duplicate checksum entries")
     if metadata.get("isDraft") is not False and not (allow_draft and metadata.get("isDraft") is True):

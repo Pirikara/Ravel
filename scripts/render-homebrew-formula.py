@@ -6,16 +6,16 @@ from pathlib import Path
 import re
 from string import Template
 
+from release_archives import TARGETS, archive_name
 from release_version import TAG, should_update_formula
 
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-TARGETS = ("darwin_arm64", "darwin_amd64", "linux_arm64", "linux_amd64", "windows_amd64")
 
 
 def render(tag: str, checksum_text: str, template_text: str) -> str:
     if not TAG.fullmatch(tag):
         raise ValueError(f"invalid release tag: {tag}")
-    expected = {f"ravel_{tag}_{target}.{'zip' if target.startswith('windows') else 'tar.gz'}" for target in TARGETS}
+    expected = {archive_name(tag, target) for target in TARGETS}
     sums: dict[str, str] = {}
     for line in checksum_text.splitlines():
         fields = line.split()
