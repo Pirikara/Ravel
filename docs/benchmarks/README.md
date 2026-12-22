@@ -208,6 +208,8 @@ component against its CycloneDX `bom-ref` and corresponding SPDX package ID.
 This catches identifiers swapped between occurrences, including nested components.
 For each nonempty component, runtime and tool PURL, the workflow also checks
 that `packageurl-go` can parse and serialize it without changing the string.
+The check preserves the case of Go module paths because lowercasing can
+merge distinct modules. It still normalizes versions and qualifiers.
 This syntax check cannot establish that the identifier names the right package.
 It does not independently establish that each native declaration is correct.
 The image lock correlation format has separate integration tests.
