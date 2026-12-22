@@ -28,6 +28,12 @@ class InstallerTests(unittest.TestCase):
 while [ "$1" != "-o" ]; do shift; done
 echo "$3" >> "$HOME/requests"
 cp "$HOME/${3##*/}" "$2"
+case "$3" in */SHA256SUMS) exit 0;; esac
+case "${TEST_INSTALL_RACE:-}" in
+    symlink) ln -s "$HOME/elsewhere" "$HOME/.local/bin/ravel" ;;
+    directory) mkdir "$HOME/.local/bin/ravel" ;;
+    file) echo existing > "$HOME/.local/bin/ravel" ;;
+esac
 """)
         self.release()
 
@@ -60,6 +66,7 @@ cp "$HOME/${3##*/}" "$2"
             ("Darwin", "x86_64", "darwin_amd64"), ("Darwin", "arm64", "darwin_arm64"),
         ]:
             with self.subTest(target=target):
+                self.binary.unlink(missing_ok=True)
                 archive = self.release(target=target)
                 self.assertIn(b"export PATH=", self.install(system=system, cpu=arch))
                 self.assertEqual(self.log.read_text().splitlines()[-2:], [
@@ -73,9 +80,7 @@ cp "$HOME/${3##*/}" "$2"
         self.assertFalse(self.binary.exists())
         self.assertEqual(self.log.read_text().splitlines()[0], RELEASES + "/download/v1.2.0-beta.2/SHA256SUMS")
 
-    def test_failures_keep_existing_binary(self):
-        self.bin.mkdir(parents=True)
-        self.binary.write_bytes(b"previous")
+    def test_failures_leave_no_binary(self):
         for error in ("duplicate", "wrong target", "missing archive", "checksum", "version", "member"):
             with self.subTest(error=error):
                 archive = self.release()
@@ -92,7 +97,22 @@ cp "$HOME/${3##*/}" "$2"
                 else:
                     self.release(member="README.md")
                 self.install(success=False)
-                self.assertEqual(self.binary.read_bytes(), b"previous")
+                self.assertFalse(self.binary.exists())
+
+    def test_destination_created_during_download(self):
+        for kind in ("symlink", "file", "directory"):
+            with self.subTest(kind=kind):
+                self.env["TEST_INSTALL_RACE"] = kind
+                self.install(success=False)
+                if kind == "directory":
+                    self.assertEqual(list(self.binary.iterdir()), [])
+                    self.binary.rmdir()
+                else:
+                    if kind == "file":
+                        self.assertEqual(self.binary.read_text(), "existing\n")
+                    else:
+                        self.assertTrue(self.binary.is_symlink())
+                    self.binary.unlink()
 
     def test_invalid_requests_never_download(self):
         self.install("--version", "../main", success=False)

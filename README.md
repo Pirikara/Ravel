@@ -22,7 +22,7 @@ Ravel is a command-line SBOM generator for repositories, package archives, insta
 Install the latest stable release on macOS or Linux.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Pirikara/Ravel/main/install.sh | bash
+(set -o pipefail && curl -fsSL https://raw.githubusercontent.com/Pirikara/Ravel/main/install.sh | bash)
 ```
 
 The [installer](docs/install.md#shell-installer) verifies the release checksum and writes `ravel` to `~/.local/bin`. If that directory is missing from your `PATH`, run `export PATH="$HOME/.local/bin:$PATH"`. You can also install with `brew install pirikara/tap/ravel`.

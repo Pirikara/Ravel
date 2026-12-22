@@ -38,8 +38,8 @@ main() {
   dir=${dir:-${HOME:?set HOME or pass --dir}/.local/bin}
   [[ "$dir" == /* ]] || dir="$PWD/$dir"
   binary="$dir/ravel"
-  if [[ -L "$binary" || ( -e "$binary" && ! -f "$binary" ) ]]; then
-    fail "refusing to replace $binary; choose another directory with --dir"
+  if [[ -L "$binary" || -e "$binary" ]]; then
+    fail "$binary already exists; use 'ravel update' or choose another directory with --dir"
   fi
   mkdir -p "$dir"
   staging=$(mktemp -d "$dir/.ravel-install.XXXXXXXX")
@@ -83,7 +83,9 @@ main() {
   chmod 755 "$staging/ravel"
   actual=$("$staging/ravel" version </dev/null) || fail "could not run downloaded binary"
   [[ "$actual" == "ravel $version" ]] || fail "downloaded binary does not report $version"
-  mv -f "$staging/ravel" "$binary"
+  # Link into the parent by basename. The filesystem refuses an existing
+  # entry, including a symlink or directory created during the download.
+  ln "$staging/ravel" "$dir/" || fail "could not create $binary without overwriting an existing entry"
   printf 'Installed ravel %s at %s\n' "$version" "$binary"
   if [[ "$(command -v ravel || true)" != "$binary" ]]; then
     printf "To use this installation, put its directory first on PATH:\n  export PATH=%q:\"\$PATH\"\n" "$dir"

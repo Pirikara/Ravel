@@ -12,13 +12,13 @@ Use the [shell installer](#shell-installer) or [Homebrew](#install-with-homebrew
 
 ## Shell installer
 
-On macOS and Linux, install the latest stable release with Bash, curl, tar, awk and either `sha256sum` or `shasum`.
+On macOS and Linux, run this command in Bash or Zsh. The installer uses Bash, curl, tar, awk and either `sha256sum` or `shasum`. The subshell enables `pipefail` so a failed download returns a nonzero status without changing your shell settings.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Pirikara/Ravel/main/install.sh | bash
+(set -o pipefail && curl -fsSL https://raw.githubusercontent.com/Pirikara/Ravel/main/install.sh | bash)
 ```
 
-The [script](../install.sh) selects the archive for your OS and CPU, verifies its SHA-256 against the release manifest, then checks the binary's version before replacing `~/.local/bin/ravel`. It leaves shell profiles and symlinks unchanged. If needed, add the first line below to your shell profile.
+The [script](../install.sh) selects the archive for your OS and CPU, verifies its SHA-256 against the release manifest, then checks the binary's version before installing to `~/.local/bin/ravel`. It leaves shell profiles unchanged and never overwrites an existing file. Use `ravel update` to update an existing installation. If needed, add the first line below to your shell profile.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
