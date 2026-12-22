@@ -1,6 +1,6 @@
 # Install Ravel
 
-Choose a tag from [GitHub Releases](https://github.com/Pirikara/Ravel/releases). Download its binaries and `SHA256SUMS` from that release.
+Use the [shell installer](#shell-installer) or [Homebrew](#install-with-homebrew) on macOS and Linux. For a manual installation, choose a tag from [GitHub Releases](https://github.com/Pirikara/Ravel/releases) and download the matching archive and `SHA256SUMS`.
 
 | Platform | Target |
 | --- | --- |
@@ -9,6 +9,32 @@ Choose a tag from [GitHub Releases](https://github.com/Pirikara/Ravel/releases).
 | Linux x86-64 | `linux_amd64` |
 | Linux ARM64 | `linux_arm64` |
 | Windows x86-64 | `windows_amd64` |
+
+## Shell installer
+
+On macOS and Linux, install the latest stable release with Bash, curl, tar, awk and either `sha256sum` or `shasum`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Pirikara/Ravel/main/install.sh | bash
+```
+
+The [script](../install.sh) selects the archive for your OS and CPU, verifies its SHA-256 against the release manifest, then checks the binary's version before replacing `~/.local/bin/ravel`. It leaves shell profiles and symlinks unchanged. If needed, add the first line below to your shell profile.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+ravel version
+```
+
+To inspect the script first, download it and run it separately. Both the version and the destination are optional.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Pirikara/Ravel/main/install.sh -o install.sh
+less install.sh
+bash install.sh --version v0.3.27 --dir "$HOME/bin"
+"$HOME/bin/ravel" version
+```
+
+Use [`ravel update`](#update-ravel) for subsequent stable releases. For a fixed version in CI, keep the installer revision and the requested binary version pinned separately.
 
 ## macOS and Linux
 
