@@ -7,6 +7,10 @@ on:
         description: Release tag to publish (v0.1.0 or v0.2.0-beta.1)
         required: true
         type: string
+      dry_run:
+        description: Run all checks and build archives without publishing
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -15,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
+  source:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -29,7 +33,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate source and create local tag
+      - name: Validate release source
         id: source
         run: |
           set -euo pipefail
@@ -40,11 +44,19 @@ jobs:
           test "$source_commit" = "$(git rev-parse origin/main)"
           if git rev-parse -q --verify "refs/tags/$RELEASE_TAG^{commit}" >/dev/null; then
             test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$source_commit"
-          else
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              tag -a "$RELEASE_TAG" -m "Ravel $RELEASE_TAG" "$source_commit"
           fi
           echo "commit=$source_commit" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: source
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
@@ -52,8 +64,60 @@ jobs:
       - run: go test ./... -count=1
       - run: go vet ./...
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Build release archives
-        run: bash scripts/build-release.sh "$RELEASE_TAG" dist
+
+  build:
+    needs: source
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        target: [linux_amd64, linux_arm64, darwin_amd64, darwin_arm64, windows_amd64]
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build release archive
+        run: |
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git tag "$RELEASE_TAG" HEAD
+          fi
+          bash scripts/build-release.sh "$RELEASE_TAG" dist "$TARGET"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
+  assemble:
+    needs: [source, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: archive-*
+          path: archives
+      - name: Assemble release archives
+        run: python3 scripts/release_archives.py "$RELEASE_TAG" archives dist
       - name: Verify checksums and formula rendering
         run: |
           (cd dist && shasum -a 256 -c SHA256SUMS)
@@ -64,17 +128,20 @@ jobs:
           name: release-${{ inputs.tag }}
           path: dist/
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
           retention-days: 14
 
   publish:
-    needs: verify
+    needs: [source, verify, assemble]
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-      SOURCE_COMMIT: ${{ needs.verify.outputs.commit }}
+      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
     steps:
       - name: Check tap deploy key
         env:
@@ -82,7 +149,7 @@ jobs:
         run: test -n "$TAP_DEPLOY_KEY"
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ needs.verify.outputs.commit }}
+          ref: ${{ needs.source.outputs.commit }}
           fetch-depth: 0
       - uses: actions/checkout@v7.0.1
         with:
