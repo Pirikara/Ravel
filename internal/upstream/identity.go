@@ -27,7 +27,7 @@ func GitHub(raw string) string {
 	default:
 		return ""
 	}
-	parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/"), "/")
+	parts := strings.Split(strings.TrimRight(strings.TrimPrefix(u.Path, "/"), "/"), "/")
 	if len(parts) != 2 {
 		return ""
 	}
@@ -162,7 +162,8 @@ func Normalize(eco, name string) Coordinate {
 		name = strings.ToLower(name)
 	case "swifturl", "swift":
 		eco = "swift"
-		name = strings.TrimSuffix(strings.TrimPrefix(name, "https://"), ".git")
+		name = strings.TrimRight(strings.TrimPrefix(name, "https://"), "/")
+		name = strings.TrimSuffix(name, ".git")
 	}
 	return Coordinate{eco, name}
 }

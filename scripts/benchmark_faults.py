@@ -16,6 +16,12 @@ import benchmark_corpus as corpus
 # Each seed changes exactly one production expression. Match-count and compile
 # failures are invalid experiments, not detected faults.
 FAULTS = {
+    'swift-git-suffix': {
+        'mode': 'repository-name-loss', 'input': 'Package.resolved',
+        'file': 'internal/collectors/swiftpm/swiftpm.go',
+        'before': 'strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")',
+        'after': 'strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/")',
+    },
     'nuget-unlinked-project': {
         'mode': 'unlinked-child-declarations', 'input': ['packages.lock.json', 'project.assets.json'],
         'file': 'cmd/ravel/all.go',
@@ -108,7 +114,7 @@ def failed_metrics(row):
         for metric, detail in pop.get('metrics', {}).items():
             if any(detail.get(field) for field in ['missing', 'extra', 'found', 'missing_origins',
                     'extra_origins', 'unlocated_components', 'unclassified_scopes',
-                    'unclassified_records', 'unclassified_replacements']):
+                    'unclassified_records', 'unclassified_replacements', 'differences']):
                 result.append([pop['id'], metric])
     return result
 

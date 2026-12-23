@@ -115,7 +115,9 @@ func swiftPURL(name, version, source string) string {
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	segments := strings.Split(strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/"), "/")
+	// Strip trailing separators before the Git suffix, leaving the declared URL intact.
+	repoPath := strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
+	segments := strings.Split(repoPath, "/")
 	if len(segments) == 0 || !strings.EqualFold(segments[len(segments)-1], name) {
 		return ""
 	}
