@@ -32,7 +32,7 @@ go test -count=1 ./cmd/ravel -run '^TestUpstreamRepositoryBenchmark$'
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
 or tag to build. The default inputs run all cases from corpus commit
-`64e32141f79df34025952ba7375b26f8c0beaf6a`: **701 authored cases and 16 observed images**, with 703 package populations.
+`316bba1f26df48a59c2b1df30b98d15f0d9fa34d`: **702 authored cases and 16 observed images**, with 704 package populations.
 Eight archive cases score immediate containment and member-level declarations or lock records separately. Two additional cases compare each embedded JAR by parent, path, SHA-256 and identity, including file-only records. These metrics are part of the Ravel contract run. The cross-tool comparison keeps its existing coordinate and dependency projections.
 The workflow also checks the saved package inventory across lifecycles for each
 selected authored package case. See [inventory checks](effectiveness.md#graph-checks-and-selection)
@@ -143,7 +143,7 @@ Origin assertions also cover npm Git/tarball locators, alternate Cargo indexes,
 and SwiftPM v1/v2/v3 pins. NuGet cases check package edges and the absence of
 unsubstantiated feed attribution; configured feeds alone are not per-package
 sources. SwiftPM pin lists do not supply dependency edges. The corpus's
-[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/64e32141f79df34025952ba7375b26f8c0beaf6a/docs/coverage.md#scored-fields-by-ecosystem)
+[field inventory](https://github.com/Pirikara/sbom-benchmark/blob/316bba1f26df48a59c2b1df30b98d15f0d9fa34d/docs/coverage.md#scored-fields-by-ecosystem)
 shows the asserted fields and remaining gaps by ecosystem. Conan 1/2, Gradle,
 Dart Pub, Julia Manifest v1/v2 and Elixir Mix contracts cover previously
 unrepresented input families. The adapter accepts native `requires` and
@@ -225,7 +225,7 @@ RAVEL_BENCHMARK_RESULTS_DIR="$PWD/ravel-benchmark-results" \
 
 The adapter in [scripts/benchmark_corpus.py](../../scripts/benchmark_corpus.py)
 compares **distinct name/version coordinates** under the
-[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/64e32141f79df34025952ba7375b26f8c0beaf6a/docs/data-contract.md).
+[corpus contract](https://github.com/Pirikara/sbom-benchmark/blob/316bba1f26df48a59c2b1df30b98d15f0d9fa34d/docs/data-contract.md).
 It classifies native package records by PURL ecosystem, or collector evidence
 when a PURL is absent. Application roots and runtimes are excluded from external
 package populations; an explicit `declared-project` population may use a
@@ -253,6 +253,8 @@ For example, a scoped npm name must have an encoded scope as in
 [`pkg:npm/%40team/lib@1.0.0`](https://github.com/package-url/purl-spec/blob/main/types/npm-definition.json).
 An ordinary Yarn record and its patched variant can have identical names and
 versions but different expectations.
+For PyPI, the default index is checked in declared origins and omitted from
+the PURL. An alternate index requires a `repository_url` qualifier.
 
 The report separates required identifiers and required absence. A file
 population with a missing PURL rule fails with `undefined_expectation`. A required absence still needs a matching component. Dropping that

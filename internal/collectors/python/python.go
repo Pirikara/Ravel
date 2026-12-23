@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -15,11 +16,12 @@ import (
 )
 
 type dependency struct {
-	Name    string   `toml:"name"`
-	Version string   `toml:"version"`
-	Marker  string   `toml:"marker"`
-	Index   string   `toml:"index"`
-	Source  uvSource `toml:"source"`
+	Specifier string   `toml:"specifier"`
+	Name      string   `toml:"name"`
+	Version   string   `toml:"version"`
+	Marker    string   `toml:"marker"`
+	Index     string   `toml:"index"`
+	Source    uvSource `toml:"source"`
 }
 
 type uvSource struct {
@@ -54,6 +56,10 @@ type uvPackage struct {
 }
 
 type uvLock struct {
+	Revision int `toml:"revision"`
+	Manifest struct {
+		Requirements []dependency `toml:"requirements"`
+	} `toml:"manifest"`
 	RequiresPython    string      `toml:"requires-python"`
 	Version           int         `toml:"version"`
 	ResolutionMarkers []string    `toml:"resolution-markers"`
@@ -130,6 +136,13 @@ func resolutionCondition(label string, markers []string) string {
 	return label + "=(" + strings.Join(markers, " || ") + ")"
 }
 
+// IsUVLockName recognizes project and Python script locks. Reserve Gemfile.*
+// variants for Bundler, which also accepts dotted names.
+func IsUVLockName(name string) bool {
+	return name == "uv.lock" || !strings.HasPrefix(name, "Gemfile.") &&
+		(strings.HasSuffix(name, ".py.lock") || strings.HasSuffix(name, ".pyw.lock"))
+}
+
 func CollectUV(file, project string) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -139,7 +152,11 @@ func CollectUV(file, project string) (model.Document, error) {
 	if err := toml.Unmarshal(data, &lock); err != nil {
 		return model.Document{}, fmt.Errorf("invalid uv.lock: %w", err)
 	}
-	if lock.Version != 1 || len(lock.Packages) == 0 {
+	base := filepath.Base(file)
+	script := IsUVLockName(base) && base != "uv.lock"
+	// uv omits both the manifest and package tables for a dependency-free script.
+	emptyScript := script && lock.Revision > 0 && lock.RequiresPython != "" && len(lock.Manifest.Requirements) == 0
+	if lock.Version != 1 || len(lock.Packages) == 0 && !emptyScript {
 		return model.Document{}, fmt.Errorf("unsupported uv.lock version or empty package list")
 	}
 	doc := common.NewDocument(file, project, "uv", data)
@@ -156,7 +173,7 @@ func CollectUV(file, project string) (model.Document, error) {
 		if pkg.Name == "" {
 			return model.Document{}, fmt.Errorf("uv.lock package %d has no name", i)
 		}
-		root := pkg.Source.Editable == "." || pkg.Source.Virtual == "."
+		root := !script && (pkg.Source.Editable == "." || pkg.Source.Virtual == ".")
 		ref := "uv:" + common.ID(fmt.Sprintf("%d|%s|%s", i, pkg.Name, pkg.Version))
 		if root {
 			ref = "uv-main:" + common.ID(fmt.Sprintf("%d|%s|%s", i, pkg.Name, pkg.Version))
@@ -208,8 +225,15 @@ func CollectUV(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: pkg.Name})
 		}
 	}
+	// A script has a synthetic root. Without requirements, a nonempty lock
+	// cannot establish direct dependencies, so retain the coverage warning.
+	if script && (len(lock.Manifest.Requirements) > 0 || len(nodes) == 0) {
+		nodes = append(nodes, node{ref: "root", root: true, deps: lock.Manifest.Requirements})
+	}
 	addGraph(&doc, nodes, file, data, "uv-lock", globalCondition)
-	collectProjectDevelopment(&doc, file)
+	if !script {
+		collectProjectDevelopment(&doc, file)
+	}
 	common.Finalize(&doc)
 	return doc, nil
 }
@@ -376,7 +400,9 @@ func addGraph(doc *model.Document, nodes []node, file string, data []byte, colle
 		// Editable projects can be dependency targets too, including a
 		// dependency that points back to the application through an extra.
 		// Keep source/version disambiguation for local and registry records.
-		byName[n.name] = append(byName[n.name], n)
+		if n.name != "" {
+			byName[n.name] = append(byName[n.name], n)
+		}
 	}
 	if rootCount == 0 {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
@@ -385,12 +411,20 @@ func addGraph(doc *model.Document, nodes []node, file string, data []byte, colle
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_dependency", Name: "project roots"})
 	}
 	for _, n := range nodes {
+		scriptRoot := n.ref == "root" && collector == "uv-lock"
 		add := func(deps []dependency, category string) {
-			for _, dep := range deps {
+			for i, dep := range deps {
 				name := normalized(dep.Name)
 				candidates := byName[name]
 				filtered := make([]node, 0, len(candidates))
 				for _, c := range candidates {
+					if scriptRoot && dep.Specifier != "" {
+						// Only eliminate candidates for decidable numeric release clauses.
+						// Keep unknown versions in play so a fork cannot win by default.
+						if matched, known := poetryConstraintMatch(dep.Specifier, c.version); known && !matched {
+							continue
+						}
+					}
 					if dep.Version != "" && dep.Version != c.version {
 						continue
 					}
@@ -425,7 +459,11 @@ func addGraph(doc *model.Document, nodes []node, file string, data []byte, colle
 				if condition != "" {
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: dep.Name})
 				}
-				ev := common.Evidence(file, collector, "/packages/dependencies/"+dep.Name, data)
+				pointer := "/packages/dependencies/" + dep.Name
+				if scriptRoot {
+					pointer = fmt.Sprintf("/manifest/requirements/%d", i)
+				}
+				ev := common.Evidence(file, collector, pointer, data)
 				kind := "depends_on"
 				if n.root {
 					kind = "direct"

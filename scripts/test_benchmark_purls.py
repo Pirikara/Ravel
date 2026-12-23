@@ -57,6 +57,22 @@ class PURLTests(unittest.TestCase):
                 self.assertEqual(result['status'], 'mismatch')
                 self.assertEqual(result['metrics']['purls']['differences'][0]['reason'], reason)
 
+    def test_pypi_index_and_download_qualifiers(self):
+        base = 'pkg:pypi/sample@1.0'
+        for kind, url, suffix in [
+            ('declared_registry', 'https://pypi.org/simple', ''),
+            ('declared_registry', 'https://pypi.python.org/simple/', ''),
+            ('declared_registry', 'https://packages.example/simple', '?repository_url=https:%2F%2Fpackages.example%2Fsimple'),
+            ('declared_registry', 'https://pypi.org/other', '?repository_url=https:%2F%2Fpypi.org%2Fother'),
+            ('download_url', 'https://pypi.org/file.whl', '?download_url=https:%2F%2Fpypi.org%2Ffile.whl'),
+        ]:
+            with self.subTest(url=url):
+                case, doc = fixture('pypi', 'sample', '1.0', 'uv-lock', base + suffix)
+                case['expected']['populations'][0]['packages'][0]['declared_origins'] = [{'kind': kind, 'url': url}]
+                self.assertEqual(check(case, doc)['status'], 'passed')
+                doc['components'][0]['purl'] = base if suffix else base + '?repository_url=https:%2F%2Fpypi.org%2Fsimple'
+                self.assertEqual(check(case, doc)['status'], 'mismatch')
+
     def test_wrong_ecosystem_cannot_remove_owner_from_scoring(self):
         case, doc = fixture('pypi', 'EXAMPLE_Lib', '1.0+cpu', 'pdm-lock', 'pkg:pypi/example-lib@1.0%2Bcpu')
         self.assertEqual(check(case, doc)['status'], 'passed')

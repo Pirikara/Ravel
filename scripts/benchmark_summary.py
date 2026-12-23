@@ -19,6 +19,7 @@ MODES = {
 }
 
 EDIT_LABELS = {
+    'uv-script-root-loss': 'uvのスクリプトでパッケージを残したまま直接依存を落とす',
     'swift-git-suffix': 'SwiftPMで .git/ で終わる取得元のPURLを落とす',
     'nuget-unlinked-project': 'NuGetで子の宣言を親の復元結果と別々に出力する',
     'poetry-ignore-fork-ranges': 'Poetryで複数候補をバージョン範囲で絞り込まない',

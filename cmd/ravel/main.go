@@ -846,8 +846,6 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			return "swiftpm"
 		case "packages.lock.json", "project.assets.json", "packages.config":
 			return "nuget"
-		case "uv.lock":
-			return "uv"
 		case "requirements.txt":
 			return "requirements"
 		case "pyproject.toml":
@@ -898,6 +896,9 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			return "helm"
 		case "Podfile.lock":
 			return "cocoapods"
+		}
+		if python.IsUVLockName(name) {
+			return "uv"
 		}
 		if isPylockName(name) {
 			return "pylock"
@@ -1032,7 +1033,7 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		}
 	}
 	if requested == "auto" || requested == "bundler" {
-		locks, err := bundlerLockFiles(input)
+		locks, err := matchingLockFiles(input, isBundlerLockName)
 		if err != nil {
 			return "", "", err
 		}
@@ -1145,6 +1146,18 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		}
 		if len(rpmFiles) > 0 {
 			candidates["rpm"] = rpmFiles[0]
+		}
+	}
+	if wants("uv") && candidates["uv"] == "" {
+		locks, err := matchingLockFiles(input, python.IsUVLockName)
+		if err != nil {
+			return "", "", err
+		}
+		if len(locks) > 1 {
+			return "", "", errors.New("multiple uv script locks found; scan a specific file or use --all")
+		}
+		if len(locks) == 1 {
+			candidates["uv"] = locks[0]
 		}
 	}
 	if requested == "auto" || requested == "pylock" {

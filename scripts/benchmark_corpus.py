@@ -20,7 +20,7 @@ import benchmark_installations
 import benchmark_purls
 import benchmark_runtimes
 
-CORPUS_COMMIT = '64e32141f79df34025952ba7375b26f8c0beaf6a'
+CORPUS_COMMIT = '316bba1f26df48a59c2b1df30b98d15f0d9fa34d'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
@@ -737,7 +737,7 @@ def score_document(doc, case, scan_root='/input', *, check_purls=False):
                     not (pop['ecosystem'] == 'npm' and (r['pointer'].startswith('/packages/') or Path(r['input']).name=='pnpm-lock.yaml' and re.fullmatch(r'/[0-9]+/(packages|snapshots)/.+',r['pointer']) or Path(r['input']).name=='yarn.lock' and re.fullmatch(r'/0/[^/]+',r['pointer'])) or
                          pop['ecosystem'] == 'gem' and Path(r['input']).name=='Gemfile.lock' and re.fullmatch(r'/lines/(0|[1-9][0-9]*)', r['pointer']) or
                          pop['ecosystem'] == 'cargo' and re.fullmatch(r'/package/[0-9]+', r['pointer']) or
-                         pop['ecosystem'] == 'pypi' and Path(r['input']).name in {'uv.lock','poetry.lock','pdm.lock'}
+                         pop['ecosystem'] == 'pypi' and (Path(r['input']).name in {'uv.lock','poetry.lock','pdm.lock'} or r['input'].endswith(('.py.lock','.pyw.lock')))
                          and re.fullmatch(r'/package/[0-9]+', r['pointer']))
                     for r in pop.get('source_records', [])):
                 unsupported.append('source_records:record-format')

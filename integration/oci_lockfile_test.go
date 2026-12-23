@@ -28,6 +28,7 @@ func TestOCIImageLockfileCorrelationAcrossManagers(t *testing.T) {
 		{"bun-basic", "bun.lock", "npm", "alpha", "1.0.0"},
 		{"yarn-berry-basic", "yarn.lock", "npm", "alpha", "1.1.0"},
 		{"uv-basic", "uv.lock", "pypi", "Requests", "2.32.3"},
+		{"uv-script", "report.py.lock", "pypi", "console", "1.4"},
 		{"poetry-basic", "poetry.lock", "pypi", "Requests", "2.32.3"},
 		{"pipenv-basic", "Pipfile.lock", "pypi", "Requests", "2.32.3"},
 		{"pdm-basic", "pdm.lock", "pypi", "alpha", "1.0.0"},

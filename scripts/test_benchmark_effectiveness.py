@@ -17,6 +17,8 @@ class EffectivenessTests(unittest.TestCase):
             root = Path(td)
             for path, contents, expected in [
                 ('gradle/dependency-locks/compileClasspath.lockfile', '', 'gradle-legacy-lock'),
+                ('job.py.lock', '', 'uv-script'),
+                ('job.pyw.lock', '', 'uv-script'),
                 ('shard.lock', 'version: 1.0', 'shards-v1'),
                 ('shard.lock', 'version: 2.0', 'shards-v2'),
                 ('pixi.lock', 'version: 7', 'pixi-v7'),
