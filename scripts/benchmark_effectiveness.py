@@ -301,7 +301,7 @@ def source_fault_evidence(path, cases, catalog_sha256):
             doc = corpus.read_json(home/'ravel.json')
             version = (doc.get('metadata') or {}).get('tool', {}).get('version')
             corpus.need(version == 'effectiveness-'+data['source_commit']+'-'+phase, 'source fault version mismatch')
-            pops = corpus.score_document(doc, cases[row['id']])
+            pops = corpus.score_document(doc, cases[row['id']], check_purls=True)
             state = 'passed' if all(p['status'] == 'passed' for p in pops) else 'mismatch'
             corpus.need(row['status'] == state and all(p['status'] in {'passed', 'mismatch'} for p in pops), 'source fault score mismatch')
             corpus.need(row['failed_metrics'] == faults.failed_metrics({'populations': pops}), 'source fault metric attribution mismatch')

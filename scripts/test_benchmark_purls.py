@@ -22,6 +22,22 @@ def check(case, doc):
 
 
 class PURLTests(unittest.TestCase):
+    def test_swift_git_suffix_and_declared_location(self):
+        import benchmark_faults
+        locator = 'https://code.example.invalid/ExampleTeam/QuartzLib.git/'
+        purl = ('pkg:swift/code.example.invalid/ExampleTeam/QuartzLib@3.1.0'
+                '?vcs_url=git%2Bhttps:%2F%2Fcode.example.invalid%2FExampleTeam%2FQuartzLib.git%2F%40' + 'a'*40)
+        case, doc = fixture('swift', 'quartzlib', '3.1.0', 'swiftpm-lock', purl)
+        case['expected']['populations'][0]['packages'][0]['declared_origins'] = [
+            {'kind': 'vcs', 'url': locator, 'revision': 'a'*40}]
+        self.assertEqual(check(case, doc)['status'], 'passed')
+        for value in ('', purl.replace('QuartzLib@', 'quartzlib@'), purl.replace('.git%2F', '.git')):
+            with self.subTest(value=value):
+                doc['components'][0]['purl'] = value
+                row = check(case, doc)
+                self.assertEqual(row['status'], 'mismatch')
+                self.assertEqual(benchmark_faults.failed_metrics({'populations': [row]}), [['records', 'purls']])
+
     def test_changes_invisible_to_coordinate_scoring(self):
         case, doc = fixture('npm', '@team/lib', '1.0.0', 'yarn-berry', 'pkg:npm/%40team/lib@1.0.0')
         self.assertEqual(check(case, doc)['status'], 'passed')

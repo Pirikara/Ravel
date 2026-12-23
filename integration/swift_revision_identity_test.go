@@ -110,3 +110,35 @@ func TestSwiftLegacyRevisionOnlyPin(t *testing.T) {
 	}
 	assertDevelopmentExports(t, doc)
 }
+
+func TestSwiftGitTrailingSeparators(t *testing.T) {
+	for _, tc := range []struct {
+		name, lock, location, version string
+	}{
+		{"legacy", `{"version":1,"object":{"pins":[{"package":"CedarKit","repositoryURL":"https://code.example.test/Org/CedarKit.git/","state":{"version":"1.2.3","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}}`, "CedarKit.git/", "1.2.3"},
+		{"revision", `{"version":2,"pins":[{"identity":"cedarkit","kind":"remoteSourceControl","location":"https://code.example.test/Org/CedarKit.git/","state":{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}`, "CedarKit.git/", ""},
+		{"repeated", `{"version":3,"pins":[{"identity":"cedarkit","kind":"remoteSourceControl","location":"https://code.example.test/Org/CedarKit.git///","state":{"version":"1.2.3","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}`, "CedarKit.git///", "1.2.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "Package.resolved")
+			if err := os.WriteFile(file, []byte(tc.lock), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			doc := scanDevelopmentSample(t, file)
+			source := "https://code.example.test/Org/" + tc.location
+			if len(doc.Components) != 1 || len(doc.Origins) != 1 || doc.Origins[0].SafeURL != source {
+				t.Fatal(doc)
+			}
+			want := "pkg:swift/code.example.test/Org/CedarKit"
+			if tc.version != "" {
+				want += "@" + tc.version
+			}
+			base, query, _ := strings.Cut(doc.Components[0].PURL, "?")
+			values, err := url.ParseQuery(query)
+			if err != nil || base != want || values.Get("vcs_url") != "git+"+source+"@"+strings.Repeat("a", 40) {
+				t.Fatalf("incorrect Swift identity or Git locator: %s", doc.Components[0].PURL)
+			}
+			assertDevelopmentExports(t, doc)
+		})
+	}
+}

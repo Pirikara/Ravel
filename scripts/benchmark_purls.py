@@ -114,7 +114,7 @@ def expected(case, pop, package, record, read_input):
             pin, = [pin for pin in pins if pin['identity'] == name]
             q['vcs_url'] = 'git+' + pin['location'] + '@' + pin['state']['revision']
         source = urlsplit(q['vcs_url'].removeprefix('git+').rsplit('@', 1)[0])
-        name = source.netloc + source.path.removesuffix('.git')
+        name = source.netloc + source.path.rstrip('/').removesuffix('.git')
     elif family == 'cocoapods':
         if not (q.get('repository_url') or q.get('vcs_url')):
             return None

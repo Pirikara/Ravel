@@ -123,6 +123,7 @@ func TestJavaMetadataContainers(t *testing.T) {
 	qualityWrite(t, nug, embeddedZIP(t, gemTestEntry{"host.nuspec", []byte("<package><metadata><id>host</id><version>1.0</version></metadata></package>")}, gemTestEntry{"lib/leaf-2.4.jar", jar}))
 	layout := ociTestLayout(t)
 	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{{name: "opt/leaf-2.4.jar", data: jar}}}}))
+	digest := sha256.Sum256(jar)
 	for _, src := range []string{war, nug, layout} {
 		doc, out, code := ociTestScan(t, src)
 		if code != 0 {
@@ -131,6 +132,9 @@ func TestJavaMetadataContainers(t *testing.T) {
 		found := 0
 		for _, c := range doc.Components {
 			if c.PURL == "pkg:maven/org.example/leaf@2.4" && len(c.Evidence) == 2 && strings.HasSuffix(c.Evidence[1].Pointer, "/META-INF/MANIFEST.MF") {
+				if len(c.Hashes) != 1 || c.Hashes[0].Alg != "SHA-256" || c.Hashes[0].Content != hex.EncodeToString(digest[:]) {
+					t.Fatalf("%s: component digest does not match the nested JAR: %v", src, c.Hashes)
+				}
 				found++
 			}
 		}

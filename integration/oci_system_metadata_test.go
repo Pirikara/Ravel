@@ -213,3 +213,35 @@ func TestOCIJavaCompilerRequiresInstalledLauncher(t *testing.T) {
 		})
 	}
 }
+
+func TestOCIDpkgLargeStatusRecord(t *testing.T) {
+	// A large multiline field in the middle of the database must not hide
+	// either neighbor or interrupt cross-record dependency resolution.
+	status := "Package: first\nVersion: 1\nArchitecture: arm64\nStatus: install ok installed\nDepends: last\n\n" +
+		"Package: middle\nVersion: 2\nArchitecture: arm64\nStatus: install ok installed\nDescription: multiline\n" +
+		strings.Repeat(" additional package details\n", 6000) +
+		"\nPackage: last\nVersion: 3\nArchitecture: arm64\nStatus: install ok installed\n"
+	layout := ociTestLayout(t)
+	entries := []ociTestEntry{
+		{name: "etc/os-release", data: []byte("ID=debian\nVERSION_ID=12\n")},
+		{name: "var/lib/dpkg/status", data: []byte(status)},
+	}
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: entries}}))
+	doc, out, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 3 {
+		t.Fatal(code, out, doc.Coverage)
+	}
+	ids := map[string]string{}
+	for _, c := range doc.Components {
+		ids[c.Name] = c.ID
+	}
+	if ids["first"] == "" || ids["middle"] == "" || ids["last"] == "" {
+		t.Fatal(ids)
+	}
+	for _, e := range doc.Edges {
+		if e.From == ids["first"] && e.To == ids["last"] {
+			return
+		}
+	}
+	t.Fatal("first -> last missing", doc.Edges)
+}
