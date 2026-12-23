@@ -146,6 +146,11 @@ def expected(case, pop, package, record, read_input):
             return None
         family = 'cran'
     elif family == 'pypi':
+        # PyPI is the type's default repository. Check the declared source
+        # independently, and require a qualifier only for other indexes.
+        if re.fullmatch(r'https://(?:pypi\.org|pypi\.python\.org)(?::443)?(?:/simple)?/?',
+                        q.get('repository_url', '')):
+            del q['repository_url']
         name = re.sub('[-_.]+', '-', name).lower()
     elif family == 'maven':
         name = name.replace(':', '/', 1)

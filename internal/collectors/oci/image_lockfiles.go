@@ -103,8 +103,6 @@ func imageLockManager(name string) string {
 		return "bun"
 	case "deno.lock":
 		return "deno"
-	case "uv.lock":
-		return "uv"
 	case "poetry.lock":
 		return "poetry"
 	case "Pipfile.lock":
@@ -139,6 +137,9 @@ func imageLockManager(name string) string {
 	}
 	if base == "Gemfile.lock" || strings.HasPrefix(base, "Gemfile.") && strings.HasSuffix(base, ".lock") {
 		return "bundler"
+	}
+	if python.IsUVLockName(base) {
+		return "uv"
 	}
 	if base == "pylock.toml" || strings.HasPrefix(base, "pylock.") && strings.HasSuffix(base, ".toml") {
 		return "pylock"

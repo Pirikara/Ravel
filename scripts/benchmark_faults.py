@@ -16,6 +16,12 @@ import benchmark_corpus as corpus
 # Each seed changes exactly one production expression. Match-count and compile
 # failures are invalid experiments, not detected faults.
 FAULTS = {
+    'uv-script-root-loss': {
+        'mode': 'missing-script-requirements', 'input': 'daily.py.lock',
+        'file': 'internal/collectors/python/python.go',
+        'before': 'deps: lock.Manifest.Requirements',
+        'after': 'deps: nil',
+    },
     'swift-git-suffix': {
         'mode': 'repository-name-loss', 'input': 'Package.resolved',
         'file': 'internal/collectors/swiftpm/swiftpm.go',

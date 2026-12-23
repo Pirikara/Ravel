@@ -51,9 +51,10 @@ The cross-tool report and machine-readable results include:
 ## Source-level regression seeds
 
 With `source_faults=true`, the workflow archives the selected Ravel commit into
-temporary storage, builds an unmodified baseline, and independently applies fifteen
+temporary storage, builds an unmodified baseline, and independently applies sixteen
 isolated edits to the scanner:
 
+- Drop the direct requirements of a uv script while keeping all locked packages.
 - Strip the Swift Git suffix before trailing slashes, losing the repository PURL.
 - Leave NuGet child declarations separate from the parent restore result.
 - Ignore Poetry ranges when a name has multiple locked candidates.
@@ -66,7 +67,7 @@ isolated edits to the scanner:
 - For each of npm and Bun, drop regular package edges, stop traversal after
   direct dependencies, or suppress unreachable-package diagnostics.
 
-The first nine seeds model historical regressions. The six graph edits are
+The first ten seeds model historical regressions. The six graph edits are
 controlled experiments. Applicability follows input filenames, not expected package
 names. All applicable inputs are scanned through the normal CLI, sequentially,
 offline, read-only, with two CPUs and a combined 1 GiB memory/swap limit. Inputs
@@ -183,7 +184,7 @@ limitation. Four more change dependency matching or conditions. Nine alter
 exported identifiers, hashes, locations, conditional edges, completeness
 annotations or deduplication.
 Each edit must trigger its expected assertion after a passing baseline. These
-checks do not change the fifteen source edits scored against fixed cases.
+checks do not change the sixteen source edits scored against fixed cases.
 
 ### Executable graph specifications
 

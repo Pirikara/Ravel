@@ -96,6 +96,8 @@ def format_stratum(case):
             version = re.search(r'''(?m)^version:\s*['"]?(\d+)''', raw)
             family = 'shards' if name == 'shard.lock' else 'pixi'
             formats.add(family + ('-v'+version[1] if version else '-unknown'))
+        elif name.endswith(('.py.lock', '.pyw.lock')):
+            formats.add('uv-script')
         elif name.endswith('.sbt.lock'):
             formats.add('sbt-lock')
         elif path.parent.parts[-2:] == ('.github', 'workflows') and path.suffix in {'.yml', '.yaml'}:

@@ -184,9 +184,9 @@ func TestSPDX23AllFixtures(t *testing.T) {
 			}
 		})
 	}
-	const expectedFixtures = 286
+	const expectedFixtures = 287
 	if count != expectedFixtures {
-		t.Fatalf("SPDX fixture suite omitted a known fixture: got %d, want %d", count, expectedFixtures)
+		t.Fatalf("unexpected SPDX fixture count: got %d, want %d", count, expectedFixtures)
 	}
 }
 

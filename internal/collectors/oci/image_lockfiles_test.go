@@ -29,6 +29,7 @@ func TestImageLockParsersAndEvidence(t *testing.T) {
 		{"bun-basic", "bun.lock"},
 		{"deno-v4", "deno.lock"},
 		{"uv-basic", "uv.lock"},
+		{"uv-script", "report.py.lock"},
 		{"poetry-basic", "poetry.lock"},
 		{"pdm-basic", "pdm.lock"},
 		{"pipenv-basic", "Pipfile.lock"},

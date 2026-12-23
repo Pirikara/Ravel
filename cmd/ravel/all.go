@@ -141,7 +141,13 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 			var locks []string
 			var requirements []string
 			if manager == "bundler" {
-				locks, err = bundlerLockFiles(directory)
+				locks, err = matchingLockFiles(directory, isBundlerLockName)
+			} else if manager == "uv" {
+				locks, err = matchingLockFiles(directory, python.IsUVLockName)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "ravel: uv:", err)
+					return 1
+				}
 			} else if manager == "nuget" {
 				locks, err = nugetFiles(directory, true)
 				if err != nil {
@@ -233,7 +239,10 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 					}
 				}
 				inputs = append(inputs, doc)
-				foundManagers[manager] = true
+				// A script lock is independent of a sibling Python project.
+				if manager != "uv" || filepath.Base(lock) == "uv.lock" {
+					foundManagers[manager] = true
+				}
 			}
 		}
 		foundJS := foundManagers["npm"] || foundManagers["pnpm"] || foundManagers["yarn"] || foundManagers["bun"] || foundManagers["deno"]
@@ -720,14 +729,14 @@ func isBundlerLockName(name string) bool {
 	return true
 }
 
-func bundlerLockFiles(directory string) ([]string, error) {
+func matchingLockFiles(directory string, matches func(string) bool) ([]string, error) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil, err
 	}
 	var locks []string
 	for _, entry := range entries {
-		if !isBundlerLockName(entry.Name()) {
+		if !matches(entry.Name()) {
 			continue
 		}
 		path := filepath.Join(directory, entry.Name())
@@ -830,11 +839,11 @@ func workflowFiles(directory string) ([]string, error) {
 }
 
 func recursiveCandidate(name string) bool {
-	if nuget.IsProject(name) || isBundlerLockName(name) {
+	if nuget.IsProject(name) || isBundlerLockName(name) || python.IsUVLockName(name) {
 		return true
 	}
 	switch name {
-	case "Chart.lock", "Chart.yaml", "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "uv.lock", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", "global.json":
+	case "Chart.lock", "Chart.yaml", "Gemfile.lock", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "deno.lock", "Package.resolved", "packages.lock.json", "packages.config", "pnpm-lock.yaml", "poetry.lock", "Pipfile.lock", "pdm.lock", "go.mod", "go.work", "pubspec.lock", "pubspec.yaml", "gradle.lockfile", "buildscript-gradle.lockfile", "build.gradle", "build.gradle.kts", "dependency-tree.json", "pom.xml", "yarn.lock", "Cargo.lock", "Cargo.toml", "composer.lock", "conan.lock", "mix.lock", "rebar.lock", "shard.lock", "cabal.project.freeze", "Manifest.toml", "JuliaManifest.toml", "renv.lock", "conda-lock.yml", "conda-lock.yaml", "pixi.lock", "Podfile.lock", "package.json", "pyproject.toml", "Package.swift", "oci-layout", ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", "global.json":
 		return true
 	}
 	return isPylockName(name) || isJuliaManifestName(name) || isCondaLockName(name) || strings.HasSuffix(name, ".gemspec") || strings.HasSuffix(name, ".sbt.lock") || strings.HasSuffix(name, ".project.freeze") || strings.HasSuffix(name, ".yaml.lock") || isRequirementsName(name)
