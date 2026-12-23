@@ -95,7 +95,10 @@ jobs:
         run: |
           graphs="$RUNNER_TEMP/benchmark-effectiveness/graphs"
           mkdir -p "$graphs"
-          RAVEL_GRAPH_RESULTS_DIR="$graphs" go test -p 2 -count=1 -v ./scripts/graphmodel ./internal/collectors/gradle
+          # Rewrite the small generated fixtures on tmpfs. Keep Go's build
+          # files and test executables off the noexec mount.
+          TMPDIR=/dev/shm GOTMPDIR="$RUNNER_TEMP" RAVEL_GRAPH_RESULTS_DIR="$graphs" \
+            go test -p 2 -parallel 2 -count=1 -v ./scripts/graphmodel ./internal/collectors/gradle
           python3 scripts/check_graph_seeds.py --output "$graphs/edits.json"
       - name: Replay bounded source faults offline
         id: replay

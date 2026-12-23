@@ -52,6 +52,7 @@ type lockCase struct {
 
 func (tc lockCase) run(t *testing.T) {
 	t.Run(tc.name, func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		Run(t, tc.shape, tc.spec, func(g Graph) (model.Document, error) {
 			for path, content := range tc.render(g) {
