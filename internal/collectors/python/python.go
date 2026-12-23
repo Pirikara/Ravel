@@ -161,7 +161,12 @@ func CollectUV(file, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "uv", data)
 	if value := lock.RequiresPython; value != "" {
-		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "uv-lock", "/requires-python", data))
+		ev := common.Evidence(file, "uv-lock", "/requires-python", data)
+		if script {
+			common.RecordScopedRuntime(&doc, "python", value, "compatibility", "", strings.TrimSuffix(file, ".lock"), ev)
+		} else {
+			common.RecordRuntime(&doc, "python", value, "compatibility", "", ev)
+		}
 	}
 	globalCondition := ""
 	if len(lock.ResolutionMarkers) > 0 {

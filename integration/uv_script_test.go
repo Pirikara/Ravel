@@ -43,9 +43,8 @@ func TestUVScriptIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"a.py.lock", "b.pyw.lock"} {
-		runtimeTestWrite(t, dir, name, string(data))
-	}
+	runtimeTestWrite(t, dir, "a.py.lock", string(data))
+	runtimeTestWrite(t, dir, "b.pyw.lock", strings.Replace(string(data), ">=3.11", "<3.11", 1))
 	runtimeTestWrite(t, dir, "pyproject.toml", "[project]\nname='unrelated'\nversion='1.0'\ndependencies=['other==4.2']\n")
 	single := scanDevelopmentSample(t, filepath.Join(dir, "a.py.lock"))
 	if len(single.Development) != 0 || len(single.Components) != 3 {
@@ -69,10 +68,24 @@ func TestUVScriptIsolation(t *testing.T) {
 			t.Fatal("edge crosses independent inputs", e)
 		}
 	}
-	runtimeTestWrite(t, dir, "uv.lock", "version = 1\n[[package]]\nname='unrelated'\nversion='1.0'\nsource={virtual='.'}\n")
+	runtimeTestWrite(t, dir, "uv.lock", "version = 1\nrequires-python = '!=3.9.*'\n[[package]]\nname='unrelated'\nversion='1.0'\nsource={virtual='.'}\n")
 	_, merged = diffScan(t, dir, "--all")
 	if len(merged.Components) != 7 || len(merged.Edges) != 7 {
 		t.Fatal(merged.Coverage, len(merged.Components), len(merged.Edges))
+	}
+	wantScopes := map[string]string{
+		filepath.Join(dir, "a.py"):  ">=3.11",
+		filepath.Join(dir, "b.pyw"): "<3.11",
+		dir:                         "!=3.9.*",
+	}
+	for _, runtime := range merged.Runtimes {
+		if runtime.Name != "python" || wantScopes[runtime.Scope] != runtime.Requirement {
+			t.Fatal("unexpected Python requirement", runtime)
+		}
+		delete(wantScopes, runtime.Scope)
+	}
+	if len(wantScopes) != 0 {
+		t.Fatal("missing Python requirements", wantScopes)
 	}
 	var projectEdges int
 	for _, e := range merged.Edges {
