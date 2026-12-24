@@ -220,6 +220,13 @@ This syntax check cannot establish that the identifier names the right package.
 It does not independently establish that each native declaration is correct.
 The image lock correlation format has separate integration tests.
 
+Full runs also build a small Go executable offline from fictional modules.
+The compiler records a local replacement in the binary. The check scans the
+same bytes in a directory and an OCI image, verifies the embedded dependency
+and its local path, and checks that neither export claims the requested
+release or a registry PURL. This generated check is counted separately from
+the pinned corpus.
+
 To replay the conversion checks against an extracted workflow artifact, run
 
 ```sh

@@ -72,6 +72,13 @@ Find the format in the [supported input matrix](supported-inputs.md), then use t
 
 ## Installed packages and images
 
+- **Local Go replacements in binaries have no known release.** For example,
+  if the build record maps `example.org/lib v1.2.3` to `./fork (devel)`,
+  Ravel retains `example.org/lib` as an embedded dependency with a local
+  origin and no version or PURL. The directory is a build-time path. It
+  need not exist in the image or the scanned directory. This applies to
+  both image scans and repository scans with `--include-binaries`.
+
 - **Installed Python directory scans inspect metadata.** Recursive directory scans can inventory `.venv` and other `site-packages` / `dist-packages` environments without executing their interpreters. Records do not prove file contents, active environments, or a download origin. PyPI PURLs are marked `ecosystem_inferred`; declarations and installed occurrences remain separate. Discovery does not follow nested symlinks or scan package-local test manifests. Metadata is capped at 2 MiB per file, 64 MiB and 5,000 metadata/requirements files per scan; installed dependency linking is capped at 200,000 edges, with partial coverage reported when limited.
 
 - **Image lockfiles supplement observed installations.** Source records and dependency links from a matching lock entry are declarations, not proof that the installed bytes came from that source. Lock-only entries do not create packages, lock hashes are not transferred to installed files, and correlated links remain conditional. npm occurrences must match lock paths; native gems and Conda packages must match their variant. Conflicting sources, multiple independent global-install projects, unsupported files and resource limits remain visible in coverage. See [image lockfile correlation](supported-inputs.md#image-lockfile-correlation) for supported inputs and standard-format annotations.

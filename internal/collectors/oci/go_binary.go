@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 
 	"github.com/Pirikara/Ravel/internal/collectors/common"
@@ -268,20 +269,34 @@ func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryP
 			continue
 		}
 		selected := item
+		localPath := ""
 		pointer := "buildinfo/deps/" + strconv.Itoa(i)
 		moduleContext := "binary=/" + binaryPath
 		if item.Replace != nil {
 			selected = item.Replace
 			pointer += "/replace"
-			if item.Replace.Version == "" {
+			if modfile.IsDirectoryPath(selected.Path) {
+				// A local build records the linked module under its import
+				// path. The requested release does not identify those bytes.
+				if (selected.Version != "" && selected.Version != "(devel)") ||
+					len(selected.Path) > 4096 || strings.ContainsAny(selected.Path, "\x00\r\n\t") {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_local_replacement_unresolved", Name: binaryPath})
+					continue
+				}
+				localPath = selected.Path
+				selected = &debug.Module{Path: item.Path}
+			} else if item.Replace.Version == "" {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_local_replacement_unresolved", Name: binaryPath})
 				continue
-			}
-			if module.CheckPath(item.Path) == nil && len(item.Path) <= 255 && len(item.Version) <= 128 {
+			} else if module.CheckPath(item.Path) == nil && len(item.Path) <= 255 && len(item.Version) <= 128 {
 				moduleContext += ";replaces=" + item.Path + "@" + item.Version
 			}
 		}
-		if len(selected.Path) > 255 || len(selected.Version) > 128 || module.CheckPath(selected.Path) != nil {
+		checkPath := module.CheckPath
+		if localPath != "" {
+			checkPath = module.CheckImportPath
+		}
+		if len(selected.Path) > 255 || len(selected.Version) > 128 || checkPath(selected.Path) != nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_module_unparsed", Name: binaryPath})
 			continue
 		}
@@ -289,7 +304,9 @@ func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryP
 		purl := ""
 		if version == "" || version == "(devel)" {
 			version = ""
-			purl = common.GoMainModulePURL(selected.Path)
+			if localPath == "" {
+				purl = common.GoMainModulePURL(selected.Path)
+			}
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_module_version_unavailable", Name: selected.Path, Scope: binaryPath})
 		} else if module.Check(selected.Path, version) != nil {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "go_binary_module_unparsed", Name: binaryPath})
@@ -298,6 +315,9 @@ func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryP
 			purl = common.GoModulePURL(selected.Path, version)
 		}
 		key := selected.Path + "\x00" + version
+		if localPath != "" {
+			key += "\x00local\x00" + localPath
+		}
 		if seen[key] {
 			continue
 		}
@@ -305,9 +325,11 @@ func goBuildInfoDocument(info *debug.BuildInfo, digest, source, project, binaryP
 		componentID := "go-binary:" + common.ID(source+"\x00"+key)
 		moduleEvidence := evidence
 		moduleEvidence.Pointer = pointer
-		// Build information names the selected replacement, so this identifies
-		// its recorded coordinate, not the original module it replaced.
-		common.RecordGoPURLCompatibility(&doc, selected.Path, purl, moduleEvidence)
+		if localPath != "" {
+			doc.Origins = append(doc.Origins, model.Origin{Occurrence: componentID, Kind: "local", LocalPath: localPath, Status: "declared", Evidence: moduleEvidence})
+		} else {
+			common.RecordGoPURLCompatibility(&doc, selected.Path, purl, moduleEvidence)
+		}
 		basis := ""
 		if purl != "" {
 			basis = "ecosystem_inferred"
