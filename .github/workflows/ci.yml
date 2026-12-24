@@ -10,9 +10,15 @@ on:
 permissions:
   contents: read
 
+# Only supersede an earlier commit on the same pull request.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -21,6 +27,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Lint workflows and release script
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
+          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh
       - name: Verify Lean proofs and generated graph expectations
         id: oracle
         run: |
@@ -37,22 +48,27 @@ jobs:
         id: gotests
         run: |
           mkdir "$RUNNER_TEMP/graphs"
-          RAVEL_GRAPH_RESULTS_DIR="$RUNNER_TEMP/graphs" go test -p 2 ./... -count=1
+          export RAVEL_GRAPH_RESULTS_DIR="$RUNNER_TEMP/graphs"
+          if ! go test -p 2 ./... -count=1 -json > "$RUNNER_TEMP/go-tests.jsonl"; then
+            jq -r 'select(.Output) | .Output | rtrimstr("\n")' "$RUNNER_TEMP/go-tests.jsonl"
+            exit 1
+          fi
+      - run: go vet ./...
+        id: vet
       - name: Summarize SBOM checks
         if: always()
         run: |
           if [[ "${{ steps.oracle.outcome }}" != success ]]; then
             echo '## SBOMの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
-            echo 'Leanの証明と正解表の再生成が完了していません。セットアップと証明のログを確認してください。' >> "$GITHUB_STEP_SUMMARY"
+            echo '事前検査またはLeanの証明と正解表の再生成が完了していません。最初に失敗したステップを確認してください。' >> "$GITHUB_STEP_SUMMARY"
           elif [[ "${{ steps.gotests.outcome }}" != success ]]; then
             echo '## SBOMの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
             echo '正解表の検査は通りました。Goのテスト結果は Run Go tests のログを確認してください。' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ steps.vet.outcome }}" != success ]]; then
+            echo '## Goテストは通過しましたが、go vet が完了していません。' >> "$GITHUB_STEP_SUMMARY"
           else
             python3 scripts/benchmark_summary.py "$RUNNER_TEMP/graphs" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - run: go vet ./...
-      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Lint workflows and release script
-        run: |
-          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
-          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh
+          if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
+            python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
+          fi

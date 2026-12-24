@@ -115,15 +115,18 @@ def mutation_overview(mutation, graphs=None):
     detected = mutation['detected']
     diagnostics = mutation['with_diagnostics']
     combined = mutation['combined_detected']
-    missed = [f['id'] for f in mutation['faults'] if not (f['killed_by'] or f['diagnostic_mismatches'] or f['inventory_mismatches'])]
+    missed = [f['id'] for f in mutation['faults'] if not f['detected_by']]
     lines = ['## SBOMの検証結果（拡張）' if graphs else '## 共有ベンチマークの検証結果', '',
-             '**Ravelは今回の対象入力すべてで期待どおりに動作しました。**', '']
+             '**変更前のRavelは今回の対象入力すべてで期待どおりに動作しました。**', '']
+    if missing := mutation['missing_required_detections']:
+        lines += ['**回帰検査に失敗しました。共有ベンチマークで次の必須項目の検出を確認できませんでした。**',
+                  '', ', '.join(f'`{name}`' for name in missing), '']
     if missed:
         lines.append(f'**共有ベンチマークで見逃した変更は{len(missed)}種類です。**')
         for name in missed:
             extra = '同じ変更を生成テストでは検出しました。' if graphs and name in graphs['detected_edits'] else ''
             lines.append(f'- {EDIT_LABELS.get(name, name)}（`{name}`）。{extra}')
-    else:
+    elif not missing:
         lines.append(f'**評価対象別の正解、診断、入力全体の部品一覧を照合し、試した {total} 種類の変更をすべて検出できました。**')
     lines += ['', 'テストの検出力を調べるため、Ravelのコードに意図的に誤りを入れました。'
               '「検出」は、その変更でテストが想定どおり失敗したことを示します。', '',
@@ -137,6 +140,10 @@ def mutation_overview(mutation, graphs=None):
               f'| 入力全体の名前・版の照合を追加 | **{combined} / {total} 種類を検出** | '
               f'宣言と復元結果をまとめて照合し、さらに {combined-diagnostics} 種類を検出 |', '']
     if graphs:
+        shared = {f['id'] for f in mutation['faults']}
+        generated = set(graphs['detected_edits'])
+        lines += [f'生成テストと共有ベンチマークで共通の変更は{len(generated & shared)}種類、'
+                  f'重複を除いた変更IDは{len(generated | shared)}種類です。', '']
         lines += ['生成テストは依存関係の組み合わせから入力を作ります。共有ベンチマークは固定の入力を使います。試した変更の範囲も異なります。'
                   '診断と入力全体の照合は同じ変更への累積結果です。', *graph_details(graphs), '']
     lines += ['**未評価**　実プロジェクトや公開イメージ全体での検出精度は、今回の検査範囲外です。', '']

@@ -43,23 +43,28 @@ jobs:
             test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
           fi
 
-  verify:
+  benchmark:
     needs: source
-    runs-on: ubuntu-latest
     permissions:
+      contents: read
+    uses: ./.github/workflows/benchmark.yml
+
+  verify:
+    needs: [assemble, smoke, benchmark]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: go test ./... -count=1
-      - run: go vet ./...
-      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Require successful main CI for the exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_ci.py
 
   build:
     needs: source
@@ -96,6 +101,47 @@ jobs:
           overwrite: true
           retention-days: 14
 
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux_amd64, runner: ubuntu-24.04 }
+          - { target: linux_arm64, runner: ubuntu-24.04-arm }
+          - { target: darwin_amd64, runner: macos-15-intel }
+          - { target: darwin_arm64, runner: macos-15 }
+          - { target: windows_amd64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist
+      - name: Run the packaged CLI and check a known dependency
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          dir="ravel_${RELEASE_TAG}_${TARGET}"
+          if [[ "$TARGET" == windows_* ]]; then
+            unzip -q "dist/$dir.zip"
+            cli="./$dir/ravel.exe"
+          else
+            tar -xzf "dist/$dir.tar.gz"
+            cli="./$dir/ravel"
+          fi
+          test "$("$cli" version)" = "ravel $RELEASE_TAG"
+          "$cli" scan testdata/fixtures/npm-v1/package-lock.json --format ravel-json |
+            jq -e '[.components[] | [.name, .version, .purl]] == [["alpha", "1.0.0", "pkg:npm/alpha@1.0.0"]]'
+
   assemble:
     needs: build
     runs-on: ubuntu-latest
@@ -129,7 +175,7 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [verify, assemble]
+    needs: verify
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:

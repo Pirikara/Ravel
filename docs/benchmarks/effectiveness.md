@@ -81,6 +81,14 @@ not a killed mutant. Successful scans whose asserted results differ are recorded
 as detections. A seed with no detections survives; it is not rewritten to force
 a passing score. Source/patch/image identities and raw results are retained.
 
+The workflow requires each established edit in `REQUIRED_DETECTIONS` to have
+a witness in at least one of the population, diagnostic or inventory checks.
+The report lists the evidence in `detected_by` and records any missing IDs
+in `missing_required_detections`. A missing required detection fails the
+analysis after the reports are written. New edits outside that set are
+exploratory. A comparison-only run makes no claim about these checks.
+The generated and shared suites overlap on six npm and Bun edits.
+
 ## Graph checks and selection
 
 The native assertions check each lifecycle separately. The regular benchmark

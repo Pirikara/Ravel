@@ -86,6 +86,7 @@ jobs:
           (home/'comparison-run.json').write_text(json.dumps(run,indent=2)+'\n')
           PY
       - name: Test the analysis and source fault controls
+        id: controls
         run: python3 -m unittest discover -s scripts -p 'test_*benchmark*.py'
       - name: Check bounded package graphs and replay isolated collector edits
         id: graphs
@@ -102,7 +103,8 @@ jobs:
           python3 scripts/check_graph_seeds.py --output "$graphs/edits.json"
       - name: Replay bounded source faults offline
         id: replay
-        if: inputs.source_faults
+        # Keep the independent replay evidence even if the graph tests failed.
+        if: ${{ !cancelled() && inputs.source_faults && steps.controls.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           set -o pipefail
@@ -126,19 +128,25 @@ jobs:
             --output "$RUNNER_TEMP/benchmark-effectiveness/analysis" "${extra[@]}"
       - name: Publish the measured limits and subset proposal
         if: always()
+        env:
+          GRAPHS: ${{ steps.graphs.outcome }}
+          REPLAY: ${{ steps.replay.outcome }}
         run: |
           if test -f "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md"; then
-            cat "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md" >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/benchmark-effectiveness/analysis/report-ja.md"
           else
-            echo '## ベンチマークの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
-            if [[ "${{ steps.graphs.outcome }}" == failure ]]; then
+            echo '## ベンチマークの検証は未完了'
+            if [[ "$GRAPHS" == failure ]]; then
               echo '生成テストまたは意図的な変更の検査で停止しました。Check bounded package graphs のログを確認してください。'
-            elif [[ "${{ steps.replay.outcome }}" == failure ]]; then
+            fi
+            if [[ "$REPLAY" == failure ]]; then
               echo '共有ベンチマークでの再実行に失敗しました。Replay bounded source faults のログを確認してください。'
-            else
+            elif [[ "$GRAPHS" == failure && "$REPLAY" == success ]]; then
+              echo '共有ベンチマークの再実行は完了しました。未集計の結果は成果物の source-faults にあります。'
+            elif [[ "$GRAPHS" != failure ]]; then
               echo '準備または集計が完了していません。実行ログを確認してください。'
-            fi >> "$GITHUB_STEP_SUMMARY"
-          fi
+            fi
+          fi >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
