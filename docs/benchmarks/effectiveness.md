@@ -17,7 +17,7 @@ the two suites have different denominators. Expand the tables for individual
 formats and edits. The artifact contains the same report in
 `analysis/report-ja.md` and the measurements in `analysis/results.json`.
 
-Regular CI reports the smaller graph suite and Lean table checks separately.
+Regular CI reports the smaller graph suite, [OCI image models](#oci-image-models) and Lean table checks separately.
 It does not run the source edits.
 
 For cross-tool analysis add `-f comparison_run_id="$RUN_ID"`. Use a successful
@@ -241,6 +241,47 @@ mise exec -- python3 scripts/check_graph_seeds.py
 bash scripts/graphmodel/oracle.sh
 # Only after an intentional specification or layout change
 bash scripts/graphmodel/oracle.sh generate
+```
+
+## OCI image models
+
+Regular CI generates temporary local OCI layouts, runs the image collector and
+decodes its CycloneDX and SPDX output. No image pull, Docker daemon or execution
+of image contents is needed for these tests.
+
+| Test | Finite inputs | Checks |
+| --- | --- | --- |
+| `TestOCIModelLayers` | 4,096 assignments × 3 layouts | PURLs, evidence paths, installed edges, npm and Python dependency targets and conditions in native and exported graphs |
+| `TestOCIModelOwnership` | 1,296 assignments | Node binary and header agreement, ELF ownership and diagnostics, JAR count and digest, amd64 selection across both manifest orders |
+| `TestOCIModelSources` | 729 assignments | Recorded URLs, absent origins and occurrence IDs across two installations each of npm, Python and Composer, including both exports |
+| `TestOCIModelControls` | 12 output edits | Each checker must accept the clean baseline and reject the corresponding edit |
+
+The first row places dpkg, npm, Python, RubyGems, Composer and PEAR in the same
+image. Each can retain, delete, update or recreate a package under an opaque
+directory. The same assignments run with two layers, reversed entries and a
+compressed upper layer, and a separately rendered single layer. Several inputs
+share the same final state. The counts measure executions within these models.
+They do not estimate accuracy on arbitrary images.
+
+[Image.lean](../../scripts/imagemodel/Image.lean) proves that applying changes
+from the bottom agrees with looking up the newest applicable change for each
+slot, and that unrelated layers and flattening preserve its value.
+[Evidence.lean](../../scripts/imagemodel/Evidence.lean) checks the rules for
+runtime selection, matching a single owner's digest and looking up a source
+by occurrence. CI regenerates the tables with Lean 4.25.0 and compares their
+bytes. Mapping real paths to slots, parsing archives, choosing evidence and
+projecting a graph into each format are tested in Go. The proofs cover the
+abstract rules only.
+
+Run the models locally with the checked-in tables. On failure the summary
+shows the layout and zero-based assignment index. The index identifies a row
+in the corresponding table under `scripts/imagemodel/testdata`. The control
+test reports the name of the edit instead.
+
+```sh
+go test -count=1 -v ./integration -run '^TestOCIModel'
+# Optional, with Lean 4.25.0 on PATH
+bash scripts/imagemodel/oracle.sh
 ```
 
 ## Local replay

@@ -31,8 +31,8 @@ jobs:
       - name: Lint workflows and release script
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
-          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh
-      - name: Verify Lean proofs and generated graph expectations
+          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh
+      - name: Verify Lean proofs and generated graph and image expectations
         id: oracle
         run: |
           lean_dir=$(mktemp -d)
@@ -43,7 +43,9 @@ jobs:
             --output "$archive"
           echo "97bee7bda676ca54f4b1cebe323242a08323d75134fecd1ba31cee4db66abb8a  $archive" | sha256sum --check
           tar --zstd -xf "$archive" -C "$lean_dir" --strip-components=1
-          PATH="$lean_dir/bin:$PATH" bash scripts/graphmodel/oracle.sh
+          export PATH="$lean_dir/bin:$PATH"
+          bash scripts/graphmodel/oracle.sh
+          bash scripts/imagemodel/oracle.sh
       - name: Run Go tests
         id: gotests
         run: |
@@ -71,4 +73,8 @@ jobs:
           fi
           if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
             python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
+            python3 scripts/image_model_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ steps.gotests.outcome }}" == success ]]; then
+            echo 'Goテストの計測結果がありません。' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
