@@ -83,15 +83,15 @@ func (r *pearReader) take(prefix string) bool {
 
 func (r *pearReader) length() (int, bool) {
 	i := bytes.IndexByte(*r, ':')
-	if i < 1 || i > 7 {
+	if i < 1 || i > 7 || (*r)[0] < '0' || (*r)[0] > '9' {
 		return 0, false
 	}
-	n, err := strconv.ParseUint(string((*r)[:i]), 10, 32)
-	if err != nil || n > uint64(len(*r)-i-1) {
+	n, err := strconv.Atoi(string((*r)[:i]))
+	if err != nil || n > len(*r)-i-1 {
 		return 0, false
 	}
 	*r = (*r)[i+1:]
-	return int(n), true
+	return n, true
 }
 
 func (r *pearReader) text() ([]byte, bool) {

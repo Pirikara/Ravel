@@ -45,3 +45,18 @@ func TestPEARFields(t *testing.T) {
 		})
 	}
 }
+
+func TestPEARLength(t *testing.T) {
+	for _, raw := range []string{":", "-1:x", "+1:x", "2:x", "1x:xx", "00000001:x", "4294967295:x"} {
+		reader := pearReader(raw)
+		if _, ok := reader.length(); ok || string(reader) != raw {
+			t.Errorf("expected rejection without consuming %q", raw)
+		}
+	}
+	for _, raw := range []string{"0:", "1:x", "3:字"} {
+		reader := pearReader(raw)
+		if n, ok := reader.length(); !ok || n != len(reader) {
+			t.Errorf("wrong byte count for %q", raw)
+		}
+	}
+}
