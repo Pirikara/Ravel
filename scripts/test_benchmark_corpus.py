@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -621,6 +622,82 @@ class InputTests(unittest.TestCase):
             self.assertEqual(benchmark.main(), 1)
         self.assertEqual(scan.call_count, 2)
         self.assertEqual(json.loads((output/'results.json').read_text())['states'], {'timeout': 1, 'passed': 1})
+
+    def test_parallel_scans_keep_order_and_report_all_failures(self):
+        self.fixture()
+        selected = [{'descriptor': {'id': f'case-{i}', 'category': category}}
+                    for i, category in enumerate(['observed-image']*3 + ['authored-contract']*3)]
+        output = self.root.parent/(self.root.name+'-results')
+        self.addCleanup(lambda: benchmark.shutil.rmtree(output, ignore_errors=True))
+        argv = ['benchmark_corpus.py', '--parallel', '--corpus', str(self.root), '--output', str(output),
+                '--ravel-image', 'test:local', '--ravel-commit', 'a'*40]
+        # Block the first two cases in each pool until both pools are busy.
+        ready = threading.Barrier(4, timeout=5)
+        def scan(case, image, home, timeout, policy):
+            desc = case['descriptor']
+            self.assertEqual(home, output.resolve()/desc['id'])
+            self.assertEqual(benchmark.read_json(home/'case-results.json')['status'], 'running')
+            if desc['id'] not in ('case-2', 'case-5'):
+                ready.wait()
+            if desc['id'] == 'case-0':
+                raise OSError('pull failed')
+            return dict(desc, status='timeout' if desc['id'] == 'case-3' else 'passed')
+        with mock.patch('sys.argv', argv), \
+             mock.patch.object(benchmark, 'load_corpus', return_value=selected), \
+             mock.patch.object(benchmark.subprocess, 'check_output', side_effect=[
+                 benchmark.CORPUS_COMMIT+'\n', '[{"Id":"sha256:test"}]', 'ravel test']), \
+             mock.patch.object(benchmark.subprocess, 'run', return_value=mock.Mock(returncode=0)), \
+             mock.patch.object(benchmark, 'run_case', side_effect=scan), \
+             mock.patch.object(benchmark, 'write_reports', wraps=benchmark.write_reports) as reports, \
+             mock.patch('builtins.print'):
+            self.assertEqual(benchmark.main(), 1)
+            self.assertEqual(reports.call_count, 2)
+        result = benchmark.read_json(output/'results.json')
+        self.assertEqual(result['states'], {'runner_error': 1, 'timeout': 1, 'passed': 4})
+        self.assertEqual(result['cases'][0]['error'], 'OSError: pull failed')
+        self.assertEqual([r['id'] for r in result['cases']], [c['descriptor']['id'] for c in selected])
+        for row in result['cases']:
+            self.assertEqual(benchmark.read_json(output/row['id']/'case-results.json'), row)
+
+    def test_checkpoint_failure_keeps_later_parallel_results(self):
+        rows = [dict(id=str(i), category='authored-contract', status='not_run') for i in range(3)]
+        selected = [{'descriptor': row.copy()} for row in rows]
+        original = benchmark.dump
+        def write(path, row):
+            if row['id'] == '1' and row['status'] == 'passed':
+                raise OSError('checkpoint failed')
+            original(path, row)
+        def scan(case, *_args):
+            return dict(case['descriptor'], status='passed')
+        with mock.patch.object(benchmark, 'dump', side_effect=write), \
+             mock.patch.object(benchmark, 'scan_one', side_effect=scan), mock.patch('builtins.print'):
+            benchmark.run_parallel(selected, None, self.root, rows)
+        self.assertEqual([row['status'] for row in rows], ['passed', 'runner_error', 'passed'])
+        self.assertEqual(rows[1]['error'], 'OSError: checkpoint failed')
+
+    def test_recover_stale_markdown_from_completed_parallel_results(self):
+        rows = [dict(id='done', category='authored-contract', status='passed')]
+        benchmark.write_reports(self.root, {'parallel': True}, rows)
+        report = self.root/'report.md'
+        expected = report.read_text()
+        report.write_text('not_run=1')
+        benchmark.recover_parallel(self.root)
+        self.assertEqual(report.read_text(), expected)
+        self.assertNotIn('interrupted', benchmark.read_json(self.root/'results.json')['metadata'])
+
+    def test_recover_interrupted_parallel_scan(self):
+        rows = [dict(id=str(i), category='authored-contract', status='not_run') for i in range(3)]
+        benchmark.write_reports(self.root, {'parallel': True}, rows)
+        for index, status in enumerate(['passed', 'running']):
+            benchmark.dump(self.root/str(index)/'case-results.json', dict(rows[index], status=status))
+        benchmark.recover_parallel(self.root)
+        result = benchmark.read_json(self.root/'results.json')
+        self.assertEqual(result['states'], {'running': 1, 'passed': 1, 'not_run': 1})
+        self.assertTrue(result['metadata']['interrupted'])
+        self.assertIn('走査が中断', (self.root/'report.md').read_text())
+        benchmark.dump(self.root/'0'/'case-results.json', rows[2])
+        with self.assertRaisesRegex(benchmark.CorpusError, 'identity'):
+            benchmark.recover_parallel(self.root)
 
 
 if __name__ == '__main__':

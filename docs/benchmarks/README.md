@@ -71,7 +71,9 @@ arbitrary external checkout.
 ## Execution and resources
 
 The workflow builds the exact Ravel source checkout and records its commit and
-container image ID. Shared Go caches are disabled for this workflow. It checks
+container image ID. It caches Go modules and compilation using the module
+files as inputs. Builds and export tests use the same CGO and path settings.
+Every run scans the selected inputs and scores fresh output. It checks
 the corpus hash chain before scanning. Project
 fixtures are copied outside the corpus Git checkout so the corpus's own project
 identity cannot become fixture metadata. Rootfs fixtures are wrapped into a
@@ -85,8 +87,10 @@ architecture when a registry is unavailable. The Ravel scanner runs on the
 runner's native architecture and reads target files statically, so the ARM64
 image cases do not require emulation on an AMD64 runner.
 
-Scans run sequentially, offline, with a read-only input and root filesystem,
-2 CPUs, and a 1 GiB combined RAM/swap cap. Go's memory target is 256 MiB; temporary
+CI runs at most two observed images and two authored fixtures at a time.
+Each scan runs offline with a separate working directory, a read-only input
+and root filesystem, 2 CPUs, and a 1 GiB combined RAM/swap cap per container.
+The containers share the runner's CPU and disk bandwidth. Go's memory target is 256 MiB; temporary
 extraction uses a writable disk directory. Image acquisition occurs before the
 offline scan. A pull or export has a separate 10-minute limit; the scan step has
 a 35-minute limit and the job a 45-minute limit. These are resource limits, not
@@ -104,9 +108,11 @@ The run's summary contains a Japanese report. Download the
 - Per-case native `ravel.json`, scanner stderr, and image preparation logs.
 - The requested inputs and Ravel build log.
 
-Results are checkpointed after every case. If a later case times out or the job
-is interrupted, the artifact retains the latest checkpoint with `running` or
-`not_run` cases visible. Setup failures before the consumer starts are reported
+Parallel workers save each case's state in its own `case-results.json` at
+start and completion. The aggregate report preserves catalog order regardless
+of completion order. If the scan step is interrupted, the summary step uses
+these checkpoints to reconstruct the report with `running` and `not_run`
+cases visible. Setup failures before the consumer starts are reported
 in the summary instead. Artifact upload is attempted even after failure and
 retains data for 14 days. Image archives and temporary inputs are removed after
 each case; benchmark results are not committed to this repository.
@@ -351,6 +357,7 @@ python3 scripts/benchmark_corpus.py \
   --output /path/to/new-result-directory --suite all
 ```
 
+Local runs are sequential by default. Add `--parallel` to use the CI worker limits.
 The output directory must be new and outside the corpus. The default pulls each
 recorded image digest. `--image-policy cached` is an explicit local replay option
 that requires those exact images to exist in Docker already; it does not fall

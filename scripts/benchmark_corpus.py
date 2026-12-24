@@ -2,6 +2,7 @@
 """Ravel-owned consumer for the pinned Pirikara/sbom-benchmark data contract."""
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -1110,6 +1111,8 @@ def write_reports(output, metadata, rows, setup_error=None):
             if 'workload_images' in p.get('metrics', {}):
                 m = p['metrics']['workload_images']
                 lines.append(f"Kubernetes の宣言と解決済みイメージの対応は {m['matched']}/{m['expected']} 件一致。余分な対応は {len(m['extra'])} 件。")
+    if metadata.get('interrupted'):
+        lines += ['走査が中断されました。ケースごとに最後に保存された状態を表示しています。', '']
     if setup_error:
         lines += ['セットアップ失敗: '+cell(setup_error), '']
     lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',
@@ -1147,7 +1150,71 @@ def write_reports(output, metadata, rows, setup_error=None):
             lines.append('- 走査の終了コード: '+str(row['scan']['exit'])+'。詳細はケースのscan.logを参照。')
     lines += ['', '未実行・未対応・準備失敗・走査失敗・差分を合格へ読み替えません。',
               '入力アーカイブは一時領域から削除し、SBOM・ログ・実行条件・このレポートをArtifactに残します。']
-    (output/'report.md').write_text('\n'.join(lines)+'\n')
+    temp = output/'report.md.tmp'
+    temp.write_text('\n'.join(lines)+'\n')
+    temp.replace(output/'report.md')
+
+
+def runner_error(case, error):
+    descriptor = case['descriptor']
+    return {'id': descriptor['id'], 'category': descriptor['category'],
+            'status': 'runner_error', 'error': type(error).__name__+': '+str(error)}
+
+
+def scan_one(case, args, home):
+    try:
+        return run_case(case, args.ravel_image, home, args.timeout_seconds, args.image_policy)
+    except Exception as error:
+        return runner_error(case, error)
+
+
+def run_parallel(selected, args, output, rows):
+    # Each worker owns one directory. Only the coordinator updates the ordered
+    # result list. A slow pull must not occupy a fixture worker.
+    def worker(case):
+        desc = case['descriptor']
+        home = output/desc['id']
+        checkpoint = home/'case-results.json'
+        dump(checkpoint, {'id': desc['id'], 'category': desc['category'], 'status': 'running'})
+        row = scan_one(case, args, home)
+        dump(checkpoint, row)
+        print(row['id']+': '+row['status'], flush=True)
+        return row
+
+    with ThreadPoolExecutor(max_workers=2) as images, ThreadPoolExecutor(max_workers=2) as fixtures:
+        futures = []
+        for case in selected:
+            pool = images if case['descriptor']['category'] == 'observed-image' else fixtures
+            futures.append(pool.submit(worker, case))
+        for index, future in enumerate(futures):
+            try:
+                rows[index] = future.result()
+            except Exception as error:
+                # A checkpoint write can fail independently of the scan.
+                rows[index] = runner_error(selected[index], error)
+                print(rows[index]['id']+': runner_error', flush=True)
+
+
+def recover_parallel(output):
+    """Reconstruct an interrupted run from the initial selection and atomic checkpoints."""
+    if not (output/'results.json').is_file():
+        return
+    saved = read_json(output/'results.json')
+    if not saved['metadata'].get('parallel'):
+        return
+    rows = saved['cases']
+    if not saved['states'].get('not_run'):
+        # The final JSON can reach disk before the Markdown is replaced.
+        write_reports(output, saved['metadata'], rows, setup_error=saved.get('setup_error'))
+        return
+    for index, row in enumerate(rows):
+        path = safe_path(output, row['id']+'/case-results.json')
+        if path.is_file():
+            recorded = read_json(path)
+            need(recorded['id'] == row['id'] and recorded['category'] == row['category'],
+                 'checkpoint identity mismatch')
+            rows[index] = recorded
+    write_reports(output, dict(saved['metadata'], interrupted=True), rows, setup_error=saved.get('setup_error'))
 
 
 def main():
@@ -1160,6 +1227,8 @@ def main():
     parser.add_argument('--suite', choices=['all', 'contracts', 'images', 'runtimes'], default='all')
     parser.add_argument('--case', dest='case_id', default='')
     parser.add_argument('--timeout-seconds', type=int, default=300)
+    parser.add_argument('--parallel', action='store_true',
+                        help='run up to two image cases and two authored cases concurrently')
     parser.add_argument('--image-policy', choices=['pull','cached'], default='pull',
                         help='cached is for explicit local replay; CI always pulls the recorded digest')
     args = parser.parse_args()
@@ -1172,7 +1241,8 @@ def main():
     metadata = {'corpus_repository': 'Pirikara/sbom-benchmark', 'corpus_commit': args.corpus_commit,
                 'ravel_commit': args.ravel_commit, 'ravel_image': args.ravel_image,
                 'suite': args.suite, 'case_filter': args.case_id, 'scan_timeout_seconds': args.timeout_seconds,
-                'image_policy': args.image_policy, 'scanner_resources': {'cpus': 2, 'memory_swap_bytes': 1024**3,
+                'image_policy': args.image_policy, 'parallel': args.parallel,
+                'scanner_resources': {'cpus': 2, 'memory_swap_bytes': 1024**3,
                 'GOMEMLIMIT': '256MiB', 'network': 'none'}, 'consumer_revision': os.environ.get('GITHUB_SHA')}
     rows = []
     try:
@@ -1197,15 +1267,16 @@ def main():
             '--memory','256m','--memory-swap','256m','--cpus','2',args.ravel_image,'version'], text=True, timeout=30).strip()
         rows = [{'id': c['descriptor']['id'], 'category': c['descriptor']['category'], 'status': 'not_run'} for c in selected]
         write_reports(output, metadata, rows)
-        for index, case in enumerate(selected):
-            rows[index]['status'] = 'running'
+        if args.parallel:
+            run_parallel(selected, args, output, rows)
             write_reports(output, metadata, rows)
-            try:
-                rows[index] = run_case(case, args.ravel_image, output/case['descriptor']['id'], args.timeout_seconds, args.image_policy)
-            except Exception as error:
-                rows[index].update(status='runner_error', error=type(error).__name__+': '+str(error))
-            write_reports(output, metadata, rows)
-            print(rows[index]['id']+': '+rows[index]['status'], flush=True)
+        else:
+            for index, case in enumerate(selected):
+                rows[index]['status'] = 'running'
+                write_reports(output, metadata, rows)
+                rows[index] = scan_one(case, args, output/rows[index]['id'])
+                write_reports(output, metadata, rows)
+                print(rows[index]['id']+': '+rows[index]['status'], flush=True)
         return 0 if all(r['status'] == 'passed' for r in rows) else 1
     except Exception as error:
         message = type(error).__name__+': '+str(error)

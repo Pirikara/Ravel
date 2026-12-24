@@ -40,6 +40,8 @@ jobs:
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
       GOMAXPROCS: '2'
       GOMEMLIMIT: 512MiB
+      CGO_ENABLED: '0'
+      GOFLAGS: '-trimpath'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -72,26 +74,30 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
       - name: Build Ravel from this workflow revision
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/ravel-benchmark-runner"
-          CGO_ENABLED=0 go build -p 2 -trimpath -ldflags "-X main.version=benchmark-$GITHUB_SHA" \
+          go build -p 2 -ldflags "-X main.version=benchmark-$GITHUB_SHA" \
             -o "$RUNNER_TEMP/ravel-benchmark-runner/ravel" ./cmd/ravel \
             2>&1 | tee "$RUNNER_TEMP/ravel-benchmark-build.log"
-          CGO_ENABLED=0 go build -p 2 -trimpath -o "$RUNNER_TEMP/ravel-benchmark-runner/benchmark-registry" ./scripts/benchmark-registry
+          go build -p 2 -o "$RUNNER_TEMP/ravel-benchmark-runner/benchmark-registry" ./scripts/benchmark-registry
           printf 'FROM scratch\nCOPY ravel /ravel\nCOPY benchmark-registry /benchmark-registry\nENTRYPOINT ["/ravel"]\n' \
             > "$RUNNER_TEMP/ravel-benchmark-runner/Dockerfile"
           docker build --tag ravel-benchmark:local "$RUNNER_TEMP/ravel-benchmark-runner"
       - name: Check the consumer adapter
         run: python3 -m unittest discover -s scripts -p 'test_benchmark*.py' -v
       - name: Run and score the selected cases
+        id: score
         timeout-minutes: 35
         run: |
           export TMPDIR="$RUNNER_TEMP"
           df -hT /tmp "$TMPDIR"
-          python3 scripts/benchmark_corpus.py \
+          python3 scripts/benchmark_corpus.py --parallel \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
             --corpus-commit "$CORPUS_COMMIT" \
             --ravel-image ravel-benchmark:local \
@@ -103,14 +109,12 @@ jobs:
         if: env.BENCHMARK_SUITE == 'all' && env.BENCHMARK_CASE == ''
         env:
           RAVEL_UPSTREAM_BENCHMARK_SUMMARY: ${{ runner.temp }}/ravel-benchmark-results/upstreams.md
-          CGO_ENABLED: '0'
         run: |
           go test -count=1 -p 2 ./cmd/ravel -run '^TestUpstreamRepositoryBenchmark$'
           cat "$RAVEL_UPSTREAM_BENCHMARK_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
       - name: Check CycloneDX and SPDX exports against the scored scans
         env:
           RAVEL_BENCHMARK_RESULTS_DIR: ${{ runner.temp }}/ravel-benchmark-results
-          CGO_ENABLED: '0'
         run: |
           go test -count=1 -p 2 ./integration -run '^TestBenchmarkExports$'
           cat "$RAVEL_BENCHMARK_RESULTS_DIR/exports.md" >> "$GITHUB_STEP_SUMMARY"
@@ -120,6 +124,15 @@ jobs:
           python3 scripts/benchmark_inventory.py \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
             --output "$RUNNER_TEMP/ravel-benchmark-results" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Recover interrupted case checkpoints
+        if: always() && (steps.score.outcome == 'failure' || steps.score.outcome == 'cancelled')
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, sys
+          sys.path.insert(0, 'scripts')
+          import benchmark_corpus
+          benchmark_corpus.recover_parallel(pathlib.Path(os.environ['RUNNER_TEMP'])/'ravel-benchmark-results')
+          PY
       - name: Publish the benchmark summary
         if: always()
         run: |
