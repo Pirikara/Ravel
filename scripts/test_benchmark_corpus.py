@@ -659,6 +659,32 @@ class InputTests(unittest.TestCase):
         for row in result['cases']:
             self.assertEqual(benchmark.read_json(output/row['id']/'case-results.json'), row)
 
+    def test_checkpoint_failure_keeps_later_parallel_results(self):
+        rows = [dict(id=str(i), category='authored-contract', status='not_run') for i in range(3)]
+        selected = [{'descriptor': row.copy()} for row in rows]
+        original = benchmark.dump
+        def write(path, row):
+            if row['id'] == '1' and row['status'] == 'passed':
+                raise OSError('checkpoint failed')
+            original(path, row)
+        def scan(case, *_args):
+            return dict(case['descriptor'], status='passed')
+        with mock.patch.object(benchmark, 'dump', side_effect=write), \
+             mock.patch.object(benchmark, 'scan_one', side_effect=scan), mock.patch('builtins.print'):
+            benchmark.run_parallel(selected, None, self.root, rows)
+        self.assertEqual([row['status'] for row in rows], ['passed', 'runner_error', 'passed'])
+        self.assertEqual(rows[1]['error'], 'OSError: checkpoint failed')
+
+    def test_recover_stale_markdown_from_completed_parallel_results(self):
+        rows = [dict(id='done', category='authored-contract', status='passed')]
+        benchmark.write_reports(self.root, {'parallel': True}, rows)
+        report = self.root/'report.md'
+        expected = report.read_text()
+        report.write_text('not_run=1')
+        benchmark.recover_parallel(self.root)
+        self.assertEqual(report.read_text(), expected)
+        self.assertNotIn('interrupted', benchmark.read_json(self.root/'results.json')['metadata'])
+
     def test_recover_interrupted_parallel_scan(self):
         rows = [dict(id=str(i), category='authored-contract', status='not_run') for i in range(3)]
         benchmark.write_reports(self.root, {'parallel': True}, rows)

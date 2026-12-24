@@ -1150,16 +1150,22 @@ def write_reports(output, metadata, rows, setup_error=None):
             lines.append('- 走査の終了コード: '+str(row['scan']['exit'])+'。詳細はケースのscan.logを参照。')
     lines += ['', '未実行・未対応・準備失敗・走査失敗・差分を合格へ読み替えません。',
               '入力アーカイブは一時領域から削除し、SBOM・ログ・実行条件・このレポートをArtifactに残します。']
-    (output/'report.md').write_text('\n'.join(lines)+'\n')
+    temp = output/'report.md.tmp'
+    temp.write_text('\n'.join(lines)+'\n')
+    temp.replace(output/'report.md')
+
+
+def runner_error(case, error):
+    descriptor = case['descriptor']
+    return {'id': descriptor['id'], 'category': descriptor['category'],
+            'status': 'runner_error', 'error': type(error).__name__+': '+str(error)}
 
 
 def scan_one(case, args, home):
     try:
         return run_case(case, args.ravel_image, home, args.timeout_seconds, args.image_policy)
     except Exception as error:
-        descriptor = case['descriptor']
-        return {'id': descriptor['id'], 'category': descriptor['category'],
-                'status': 'runner_error', 'error': type(error).__name__+': '+str(error)}
+        return runner_error(case, error)
 
 
 def run_parallel(selected, args, output, rows):
@@ -1181,7 +1187,12 @@ def run_parallel(selected, args, output, rows):
             pool = images if case['descriptor']['category'] == 'observed-image' else fixtures
             futures.append(pool.submit(worker, case))
         for index, future in enumerate(futures):
-            rows[index] = future.result()
+            try:
+                rows[index] = future.result()
+            except Exception as error:
+                # A checkpoint write can fail independently of the scan.
+                rows[index] = runner_error(selected[index], error)
+                print(rows[index]['id']+': runner_error', flush=True)
 
 
 def recover_parallel(output):
@@ -1189,9 +1200,13 @@ def recover_parallel(output):
     if not (output/'results.json').is_file():
         return
     saved = read_json(output/'results.json')
-    if not saved['metadata'].get('parallel') or not saved['states'].get('not_run'):
+    if not saved['metadata'].get('parallel'):
         return
     rows = saved['cases']
+    if not saved['states'].get('not_run'):
+        # The final JSON can reach disk before the Markdown is replaced.
+        write_reports(output, saved['metadata'], rows, setup_error=saved.get('setup_error'))
+        return
     for index, row in enumerate(rows):
         path = safe_path(output, row['id']+'/case-results.json')
         if path.is_file():
