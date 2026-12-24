@@ -22,7 +22,7 @@ NO_REGISTRY = {
     'cocoapods-subspec-sources-contract': {'p4'},
 }
 TYPES = {'npm', 'pypi', 'maven', 'nuget', 'golang', 'cargo', 'hackage', 'pub',
-         'gem', 'composer', 'hex', 'jsr', 'wordpress', 'swift', 'github-actions',
+         'gem', 'composer', 'hex', 'jsr', 'wordpress', 'pear', 'swift', 'github-actions',
          'conda', 'r', 'apk', 'deb', 'cocoapods', 'helm', 'conan', 'julia', 'shards'}
 
 
@@ -125,6 +125,18 @@ def expected(case, pop, package, record, read_input):
         channel, subdir, archive = q['download_url'].rsplit('/', 2)
         build = archive.removeprefix(f'{name}-{version}-').removesuffix('.conda')
         q = {'build': build, 'subdir': subdir, 'channel': channel}
+    elif family == 'pear':
+        # The fixture uses one registry path per package. Derive the channel
+        # from its directory independently of the serialized package fields.
+        paths = [entry['path'] for entry in case['descriptor']['target']['files']
+                 if entry['path'].endswith('/' + name.lower() + '.reg')]
+        if len(paths) != 1:
+            return None
+        parent = paths[0].split('/')[-2]
+        if parent != '.registry' and not parent.startswith('.channel.'):
+            return None
+        channel = 'pear.php.net' if parent == '.registry' else parent.removeprefix('.channel.')
+        family, name = 'generic', 'pear/' + channel + '/' + name
     elif family == 'helm':
         if cid != 'helm-chart-lock-contract':
             return None

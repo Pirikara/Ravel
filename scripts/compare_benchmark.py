@@ -36,7 +36,7 @@ CASES = (
 )
 SYFT_TYPES = {'github-action': 'github-actions', 'github-action-workflow': 'github-actions',
               'wordpress-plugin': 'wordpress', 'java-archive': 'maven', 'npm': 'npm', 'gem': 'gem', 'rust-crate': 'cargo',
-              'go-module': 'golang', 'php-composer': 'composer', 'swift': 'swift',
+              'go-module': 'golang', 'php-composer': 'composer', 'php-pear': 'pear', 'php-pecl': 'pear', 'swift': 'swift',
               'apk': 'apk', 'r-package': 'r', 'conda': 'conda', 'dart-pub': 'pub', 'hex': 'hex',
               'hackage': 'hackage', 'rpm': 'rpm', 'deb': 'deb', 'conan': 'conan',
               'python': 'pypi', 'dotnet': 'nuget', 'cocoapods': 'cocoapods', 'julia': 'julia'}

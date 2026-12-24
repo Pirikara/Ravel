@@ -21,18 +21,18 @@ import benchmark_installations
 import benchmark_purls
 import benchmark_runtimes
 
-CORPUS_COMMIT = '316bba1f26df48a59c2b1df30b98d15f0d9fa34d'
+CORPUS_COMMIT = '72e3c3e0003484c96ed2717cbebf4f9db6e0ba75'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
            'configuration_memberships'}
 FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
             'cargo', 'nuget', 'swift', 'maven', 'conda', 'jsr', 'conan', 'pub', 'julia', 'hex',
-            'rpm', 'cocoapods', 'hackage', 'helm', 'shards', 'github-actions', 'wordpress'}
+            'rpm', 'cocoapods', 'hackage', 'helm', 'shards', 'github-actions', 'wordpress', 'pear'}
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
-             'r-installed-description', 'rpmdb', 'wordpress-plugin-header'}
+             'r-installed-description', 'rpmdb', 'wordpress-plugin-header', 'pear-registry'}
 ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'python-egg', 'python-sdist', 'nuget-archive'}
 MAX_JSON = 32 * 1024**2
 
@@ -368,7 +368,7 @@ def family_of(component):
             ('composer', ('composer-',)), ('gem', ('ruby-', 'bundler-', 'gemspec')),
             ('nuget', ('nuget-',)), ('swift', ('swift-', 'swiftpm-')), ('maven', ('maven-', 'sbt-', 'gradle-', 'java-archive')),
             ('shards', ('shards-lock',)), ('github-actions', ('github-actions-workflow',)),
-            ('wordpress', ('wordpress-plugin-header',)),
+            ('wordpress', ('wordpress-plugin-header',)), ('pear', ('pear-registry',)),
             ('helm', ('helm-chart',)), ('apk', ('apk-',)), ('deb', ('dpkg-',)), ('r', ('renv-', 'r-installed-')),
             ('conda', ('conda-',)),
             ('conan', ('conan-',)), ('pub', ('pub-',)),

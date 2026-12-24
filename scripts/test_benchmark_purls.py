@@ -22,6 +22,20 @@ def check(case, doc):
 
 
 class PURLTests(unittest.TestCase):
+    def test_pear_channel_comes_from_registry_path(self):
+        for channel, directory in [('pear.php.net', ''), ('pecl.php.net', '.channel.pecl.php.net/'),
+                                   ('repo.example.invalid', '.channel.repo.example.invalid/')]:
+            with self.subTest(channel=channel):
+                path = 'opt/php/.registry/' + directory + 'tool.reg'
+                purl = 'pkg:generic/pear/' + channel + '/Tool@1.0'
+                case, doc = fixture('pear', 'Tool', '1.0', 'pear-registry', purl)
+                case['expected']['populations'][0]['lifecycle'] = 'installed-metadata'
+                case['descriptor']['target']['files'] = [{'path': path}]
+                doc['components'][0]['evidence'][0]['inputPath'] = 'oci:layer!/' + path
+                self.assertEqual(check(case, doc)['status'], 'passed')
+                doc['components'][0]['purl'] = purl.replace(channel, 'wrong.example.invalid')
+                self.assertEqual(check(case, doc)['status'], 'mismatch')
+
     def test_swift_git_suffix_and_declared_location(self):
         import benchmark_faults
         locator = 'https://code.example.invalid/ExampleTeam/QuartzLib.git/'

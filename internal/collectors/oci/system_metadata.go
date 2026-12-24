@@ -27,7 +27,7 @@ func isDPKGStatusFragment(name string) bool {
 }
 
 func isImageSystemFile(name string) bool {
-	return isPkgConfig(name) || isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isDotnetSDKFile(name, ".version") || isComposerPHARPath(name) || isRustupManifestPath(name)
+	return isPkgConfig(name) || isDPKGStatusFragment(name) || isJavaRuntimeMetadataPath(name) || isDotnetSDKFile(name, ".version") || isComposerPHARPath(name) || isRustupManifestPath(name) || isPEARRegistry(name)
 }
 
 func isComposerPHARPath(name string) bool {
@@ -86,6 +86,10 @@ func collectImageSystemMetadata(doc *model.Document, files map[string]imageSyste
 		appendSystemDocument(doc, installed)
 	}
 	for _, name := range names {
+		if isPEARRegistry(name) {
+			collectPEARRegistration(doc, name, files[name])
+			continue
+		}
 		if !isComposerPHARPath(name) {
 			continue
 		}

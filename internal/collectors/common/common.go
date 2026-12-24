@@ -202,6 +202,11 @@ func Finalize(doc *model.Document) {
 	}
 	for _, issue := range doc.Coverage.Issues {
 		switch issue.Code {
+		case "pear_registry_invalid", "pear_registry_limited", "pear_registry_unsupported":
+			doc.Coverage.GraphState = "partial"
+			doc.Coverage.OriginState = "partial"
+		case "pear_registry_graph_unavailable":
+			doc.Coverage.GraphState = "partial"
 		case "python_installed_metadata_unscanned":
 			doc.Coverage.GraphState = "partial"
 			doc.Coverage.OriginState = "partial"
