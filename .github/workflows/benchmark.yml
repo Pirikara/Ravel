@@ -116,8 +116,15 @@ jobs:
         env:
           RAVEL_BENCHMARK_RESULTS_DIR: ${{ runner.temp }}/ravel-benchmark-results
         run: |
-          go test -count=1 -p 2 ./integration -run '^TestBenchmarkExports$'
+          checks='^TestBenchmarkExports$'
+          if [[ "$BENCHMARK_SUITE" == all && -z "$BENCHMARK_CASE" ]]; then
+            checks='^(TestBenchmarkExports|TestGoBinaryLocalReplacement)$'
+          fi
+          go test -count=1 -p 2 ./integration -run "$checks"
           cat "$RAVEL_BENCHMARK_RESULTS_DIR/exports.md" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$BENCHMARK_SUITE" == all && -z "$BENCHMARK_CASE" ]]; then
+            echo '共有ケースとは別に、Go のローカル置換を含むバイナリを生成し、OCI とディレクトリの両方で依存先・置換先・出力形式を確認しました。' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Check the whole inventory against the comparison projection
         run: |
           set -o pipefail

@@ -96,3 +96,74 @@ func TestGoCommandVersionBelongsToCmdGo(t *testing.T) {
 		}
 	}
 }
+
+func TestGoBuildInfoLocalReplacements(t *testing.T) {
+	for _, tc := range []struct {
+		target, version string
+	}{
+		{"./local module", "(devel)"}, {"../fork", ""}, {"/build/checkout", "(devel)"}, {`..\fork`, "(devel)"}, {`C:\src\fork`, ""},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			info := &debug.BuildInfo{GoVersion: "go1.27.0", Deps: []*debug.Module{
+				{Path: "example.org/lib", Version: "v1.2.3", Replace: &debug.Module{Path: tc.target, Version: tc.version}},
+				{Path: "example.org/other", Version: "v1.0.0", Replace: &debug.Module{Path: "example.org/fork", Version: "v1.1.0"}},
+			}}
+			doc, ok, err := goBuildInfoDocument(info, "digest", "input", "fixture", "bin/app")
+			if !ok || err != nil || len(doc.Components) != 4 || len(doc.Origins) != 1 {
+				t.Fatalf("unexpected inventory: %v, %+v", err, doc.Components)
+			}
+			o := doc.Origins[0]
+			if o.Kind != "local" || o.LocalPath != tc.target || o.Status != "declared" || o.Evidence.Pointer != "buildinfo/deps/0/replace" {
+				t.Fatal(o)
+			}
+			for _, c := range doc.Components {
+				switch c.Name {
+				case "example.org/lib":
+					if c.Version != "" || c.PURL != "" || c.PURLBasis != "" || c.ID != o.Occurrence {
+						t.Fatal(c)
+					}
+				case "example.org/fork":
+					if c.PURL != "pkg:golang/example.org/fork@v1.1.0" {
+						t.Fatal(c)
+					}
+				case "app", "stdlib":
+				default:
+					t.Fatal(c)
+				}
+			}
+		})
+	}
+}
+
+func TestGoBuildInfoLocalReplacementIsolation(t *testing.T) {
+	info := &debug.BuildInfo{GoVersion: "go1.27", Deps: []*debug.Module{
+		{Path: "example.org/lib", Version: "(devel)"},
+		{Path: "example.org/lib", Replace: &debug.Module{Path: "./local", Version: "(devel)"}},
+		{Path: "example.org/lib", Replace: &debug.Module{Path: "./local", Version: "(devel)"}},
+		{Path: "internal/lib", Replace: &debug.Module{Path: "./fork"}},
+		{Path: "example.org/bad", Replace: &debug.Module{Path: "./other", Version: "v1.0.0"}},
+		{Path: "example.org/bad", Replace: &debug.Module{Path: "../bad\npath"}},
+		{Path: "example.org/bad", Replace: &debug.Module{Path: ""}},
+		{Path: "not valid", Replace: &debug.Module{Path: "./other"}},
+	}}
+	doc, ok, err := goBuildInfoDocument(info, "digest", "input", "fixture", "bin/tool")
+	if !ok || err != nil || len(doc.Components) != 5 || len(doc.Origins) != 2 || len(doc.Edges) != 5 {
+		t.Fatalf("unexpected inventory: %v %+v", err, doc.Components)
+	}
+	var public, local, short bool
+	for _, c := range doc.Components {
+		switch c.Name {
+		case "example.org/lib":
+			if c.PURL == "pkg:golang/example.org/lib" {
+				public = true
+			} else if c.PURL == "" {
+				local = true
+			}
+		case "internal/lib":
+			short = c.PURL == ""
+		}
+	}
+	if !public || !local || !short {
+		t.Fatal(doc.Components)
+	}
+}

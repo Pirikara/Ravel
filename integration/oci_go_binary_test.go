@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"archive/tar"
+	"bytes"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/binary"
@@ -13,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Pirikara/Ravel/internal/export"
 )
 
 func ociGoBinaryFixture(t *testing.T) ([]byte, string, string) {
@@ -342,5 +345,103 @@ func TestOCIGoCommandVersionIndependentOfProductName(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Fatalf("missing commands %v", want)
+	}
+}
+
+func TestGoBinaryLocalReplacement(t *testing.T) {
+	src, bin := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(src, "fork"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "github.com/example/linked"
+	for file, content := range map[string]string{
+		"go.mod":      "module example.org/app\n\ngo 1.27\nrequire " + name + " v1.2.3\nreplace " + name + " => ./fork\n",
+		"main.go":     "package main\nimport _ \"" + name + "\"\nfunc main(){}\n",
+		"fork/go.mod": "module " + name + "\n\ngo 1.27\n",
+		"fork/lib.go": "package linked\nfunc init(){println(1)}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(src, file), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := filepath.Join(bin, "demo")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", app, ".")
+	cmd.Dir = src
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %s %v", out, err)
+	}
+	info, err := buildinfo.ReadFile(app)
+	if err != nil || len(info.Deps) != 1 || info.Deps[0].Replace == nil || info.Deps[0].Replace.Path != "./fork" {
+		t.Fatalf("fixture: %v %+v", err, info)
+	}
+	data, err := os.ReadFile(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := ociTestLayout(t)
+	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{{name: "opt/bin/demo", data: data, mode: 0755}}}})
+	ociTestIndex(t, layout, image)
+	for _, where := range []string{"image", "directory"} {
+		t.Run(where, func(t *testing.T) {
+			input := layout
+			var args []string
+			if where == "directory" {
+				input = bin
+				args = []string{"--all", "--recursive", "--include-binaries"}
+			}
+			doc, out, code := ociTestScan(t, input, args...)
+			if code != 0 {
+				t.Fatal(out)
+			}
+			var id, appID string
+			for _, c := range doc.Components {
+				if c.Kind == "application" {
+					appID = c.ID
+				}
+				if c.Name == name {
+					if id != "" || c.Version != "" || c.PURL != "" || c.PURLBasis != "" || len(c.Evidence) != 1 || c.Evidence[0].Pointer != "buildinfo/deps/0/replace" {
+						t.Fatal(c)
+					}
+					id = c.ID
+				}
+			}
+			if id == "" || appID == "" {
+				t.Fatalf("missing binary or embedded local module: %+v", doc.Coverage)
+			}
+			origin, edge := false, false
+			for _, o := range doc.Origins {
+				if o.Occurrence == id {
+					origin = o.Kind == "local" && o.LocalPath == "./fork" && o.Status == "declared"
+				}
+			}
+			for _, e := range doc.Edges {
+				if e.From == appID && e.To == id && e.Kind == "embedded" {
+					edge = true
+				}
+			}
+			if !origin || !edge {
+				t.Fatalf("local origin=%v embedded=%v", origin, edge)
+			}
+			for _, source := range doc.Development {
+				if source.Occurrence == id {
+					t.Fatalf("local fork acquired an upstream: %+v", source)
+				}
+			}
+			cdx, err := export.CycloneDX(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spdx, err := export.SPDX23(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, data := range [][]byte{cdx, spdx} {
+				if !bytes.Contains(data, []byte("./fork")) || !bytes.Contains(data, []byte(name)) || bytes.Contains(data, []byte("pkg:golang/"+name)) || bytes.Contains(data, []byte("v1.2.3")) {
+					t.Fatal("export lost local evidence or claimed a released module")
+				}
+			}
+			assertDevelopmentExports(t, doc)
+		})
 	}
 }
