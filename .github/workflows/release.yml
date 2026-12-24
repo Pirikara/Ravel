@@ -132,7 +132,7 @@ jobs:
         run: |
           dir="ravel_${RELEASE_TAG}_${TARGET}"
           if [[ "$TARGET" == windows_* ]]; then
-            unzip -q "dist/$dir.zip"
+            python -m zipfile -e "dist/$dir.zip" .
             cli="./$dir/ravel.exe"
           else
             tar -xzf "dist/$dir.tar.gz"
