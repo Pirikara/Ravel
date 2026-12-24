@@ -92,6 +92,7 @@ jobs:
       - name: Check the consumer adapter
         run: python3 -m unittest discover -s scripts -p 'test_benchmark*.py' -v
       - name: Run and score the selected cases
+        id: score
         timeout-minutes: 35
         run: |
           export TMPDIR="$RUNNER_TEMP"
@@ -123,8 +124,8 @@ jobs:
           python3 scripts/benchmark_inventory.py \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
             --output "$RUNNER_TEMP/ravel-benchmark-results" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Publish the benchmark summary
-        if: always()
+      - name: Recover interrupted case checkpoints
+        if: always() && (steps.score.outcome == 'failure' || steps.score.outcome == 'cancelled')
         run: |
           python3 - <<'PY'
           import os, pathlib, sys
@@ -132,6 +133,9 @@ jobs:
           import benchmark_corpus
           benchmark_corpus.recover_parallel(pathlib.Path(os.environ['RUNNER_TEMP'])/'ravel-benchmark-results')
           PY
+      - name: Publish the benchmark summary
+        if: always()
+        run: |
           if test -f "$RUNNER_TEMP/ravel-benchmark-results/report.md"; then
             cat "$RUNNER_TEMP/ravel-benchmark-results/report.md" >> "$GITHUB_STEP_SUMMARY"
           else

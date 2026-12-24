@@ -1111,6 +1111,8 @@ def write_reports(output, metadata, rows, setup_error=None):
             if 'workload_images' in p.get('metrics', {}):
                 m = p['metrics']['workload_images']
                 lines.append(f"Kubernetes の宣言と解決済みイメージの対応は {m['matched']}/{m['expected']} 件一致。余分な対応は {len(m['extra'])} 件。")
+    if metadata.get('interrupted'):
+        lines += ['走査が中断されました。ケースごとに最後に保存された状態を表示しています。', '']
     if setup_error:
         lines += ['セットアップ失敗: '+cell(setup_error), '']
     lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',
@@ -1191,13 +1193,13 @@ def recover_parallel(output):
         return
     rows = saved['cases']
     for index, row in enumerate(rows):
-        path = output/row['id']/'case-results.json'
+        path = safe_path(output, row['id']+'/case-results.json')
         if path.is_file():
             recorded = read_json(path)
             need(recorded['id'] == row['id'] and recorded['category'] == row['category'],
                  'checkpoint identity mismatch')
             rows[index] = recorded
-    write_reports(output, saved['metadata'], rows, setup_error=saved.get('setup_error') or 'interrupted')
+    write_reports(output, dict(saved['metadata'], interrupted=True), rows, setup_error=saved.get('setup_error'))
 
 
 def main():
