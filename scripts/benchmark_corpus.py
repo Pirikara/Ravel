@@ -2,6 +2,7 @@
 """Ravel-owned consumer for the pinned Pirikara/sbom-benchmark data contract."""
 import argparse
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
@@ -1150,6 +1151,55 @@ def write_reports(output, metadata, rows, setup_error=None):
     (output/'report.md').write_text('\n'.join(lines)+'\n')
 
 
+def scan_one(case, args, home):
+    try:
+        return run_case(case, args.ravel_image, home, args.timeout_seconds, args.image_policy)
+    except Exception as error:
+        descriptor = case['descriptor']
+        return {'id': descriptor['id'], 'category': descriptor['category'],
+                'status': 'runner_error', 'error': type(error).__name__+': '+str(error)}
+
+
+def run_parallel(selected, args, output, rows):
+    # Each worker owns one directory. Only the coordinator updates the ordered
+    # result list. A slow pull must not occupy a fixture worker.
+    def worker(case):
+        desc = case['descriptor']
+        home = output/desc['id']
+        checkpoint = home/'case-results.json'
+        dump(checkpoint, {'id': desc['id'], 'category': desc['category'], 'status': 'running'})
+        row = scan_one(case, args, home)
+        dump(checkpoint, row)
+        print(row['id']+': '+row['status'], flush=True)
+        return row
+
+    with ThreadPoolExecutor(max_workers=2) as images, ThreadPoolExecutor(max_workers=2) as fixtures:
+        futures = []
+        for case in selected:
+            pool = images if case['descriptor']['category'] == 'observed-image' else fixtures
+            futures.append(pool.submit(worker, case))
+        for index, future in enumerate(futures):
+            rows[index] = future.result()
+
+
+def recover_parallel(output):
+    """Reconstruct an interrupted run from the initial selection and atomic checkpoints."""
+    if not (output/'results.json').is_file():
+        return
+    saved = read_json(output/'results.json')
+    if not saved['metadata'].get('parallel') or not saved['states'].get('not_run'):
+        return
+    rows = saved['cases']
+    for index, row in enumerate(rows):
+        path = output/row['id']/'case-results.json'
+        if path.is_file():
+            recorded = read_json(path)
+            need(recorded['id'] == row['id'] and recorded['category'] == row['category'],
+                 'checkpoint identity mismatch')
+            rows[index] = recorded
+    write_reports(output, saved['metadata'], rows, setup_error=saved.get('setup_error') or 'interrupted')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', required=True, type=Path)
@@ -1160,6 +1210,8 @@ def main():
     parser.add_argument('--suite', choices=['all', 'contracts', 'images', 'runtimes'], default='all')
     parser.add_argument('--case', dest='case_id', default='')
     parser.add_argument('--timeout-seconds', type=int, default=300)
+    parser.add_argument('--parallel', action='store_true',
+                        help='run up to two image cases and two authored cases concurrently')
     parser.add_argument('--image-policy', choices=['pull','cached'], default='pull',
                         help='cached is for explicit local replay; CI always pulls the recorded digest')
     args = parser.parse_args()
@@ -1172,7 +1224,8 @@ def main():
     metadata = {'corpus_repository': 'Pirikara/sbom-benchmark', 'corpus_commit': args.corpus_commit,
                 'ravel_commit': args.ravel_commit, 'ravel_image': args.ravel_image,
                 'suite': args.suite, 'case_filter': args.case_id, 'scan_timeout_seconds': args.timeout_seconds,
-                'image_policy': args.image_policy, 'scanner_resources': {'cpus': 2, 'memory_swap_bytes': 1024**3,
+                'image_policy': args.image_policy, 'parallel': args.parallel,
+                'scanner_resources': {'cpus': 2, 'memory_swap_bytes': 1024**3,
                 'GOMEMLIMIT': '256MiB', 'network': 'none'}, 'consumer_revision': os.environ.get('GITHUB_SHA')}
     rows = []
     try:
@@ -1197,15 +1250,16 @@ def main():
             '--memory','256m','--memory-swap','256m','--cpus','2',args.ravel_image,'version'], text=True, timeout=30).strip()
         rows = [{'id': c['descriptor']['id'], 'category': c['descriptor']['category'], 'status': 'not_run'} for c in selected]
         write_reports(output, metadata, rows)
-        for index, case in enumerate(selected):
-            rows[index]['status'] = 'running'
+        if args.parallel:
+            run_parallel(selected, args, output, rows)
             write_reports(output, metadata, rows)
-            try:
-                rows[index] = run_case(case, args.ravel_image, output/case['descriptor']['id'], args.timeout_seconds, args.image_policy)
-            except Exception as error:
-                rows[index].update(status='runner_error', error=type(error).__name__+': '+str(error))
-            write_reports(output, metadata, rows)
-            print(rows[index]['id']+': '+rows[index]['status'], flush=True)
+        else:
+            for index, case in enumerate(selected):
+                rows[index]['status'] = 'running'
+                write_reports(output, metadata, rows)
+                rows[index] = scan_one(case, args, output/rows[index]['id'])
+                write_reports(output, metadata, rows)
+                print(rows[index]['id']+': '+rows[index]['status'], flush=True)
         return 0 if all(r['status'] == 'passed' for r in rows) else 1
     except Exception as error:
         message = type(error).__name__+': '+str(error)
