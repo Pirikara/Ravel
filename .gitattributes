@@ -1,3 +1,4 @@
 # npm 12 generates patch headers with a literal tab after the filename.
 testdata/fixtures/npm-v4-*/patches/*.patch whitespace=-blank-at-eol
 scripts/graphmodel/testdata/*.hex text eol=lf linguist-generated=true
+scripts/imagemodel/testdata/*.txt text eol=lf linguist-generated=true
