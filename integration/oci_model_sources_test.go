@@ -67,21 +67,18 @@ func imageOrigins(doc model.Document, wants map[string]string) (map[string]strin
 		}
 		urls[o.Occurrence] = o.SafeURL
 	}
-	seen := map[string]bool{}
 	expected := map[string]string{}
 	for _, c := range doc.Components {
-		if c.ID == "" || seen[c.ID] || len(c.Evidence) == 0 {
+		if _, duplicate := expected[c.ID]; c.ID == "" || duplicate || len(c.Evidence) == 0 {
 			return nil, fmt.Errorf("missing evidence or invalid occurrence ID %q", c.ID)
 		}
-		seen[c.ID] = true
 		_, key, ok := strings.Cut(c.Evidence[0].InputPath, "!/")
 		url, found := remaining[key]
 		if !ok || !found || urls[c.ID] != url {
 			return nil, fmt.Errorf("origin for %q: got %q, want %q (known path %t)", key, urls[c.ID], url, found)
 		}
-		if url != "" {
-			expected[c.ID] = url
-		}
+		// An absent URL is still an expected occurrence in each export.
+		expected[c.ID] = url
 		delete(remaining, key)
 		delete(urls, c.ID)
 	}
@@ -92,50 +89,84 @@ func imageOrigins(doc model.Document, wants map[string]string) (map[string]strin
 }
 
 func checkImageOrigins(cdx imageCDX, spdx imageSPDX, expected map[string]string) error {
-	consume := func(remaining map[string]string, owner, value string) error {
-		var src struct{ Occurrence, SafeURL, Status, Kind string }
-		if json.Unmarshal([]byte(value), &src) != nil || src.Occurrence != owner || src.Kind != "download_url" || src.Status != "recorded_in_install_metadata" || src.SafeURL == "" || src.SafeURL != remaining[owner] {
-			return fmt.Errorf("incorrect origin on %q: got %q, want %q", owner, src.SafeURL, remaining[owner])
+	// Require a bijection between native occurrences and each export,
+	// including installations without a recorded source.
+	check := func(id, url string, annotations []string) error {
+		if url == "" && len(annotations) == 0 {
+			return nil
 		}
-		delete(remaining, owner)
+		if url == "" || len(annotations) != 1 {
+			return fmt.Errorf("occurrence %s: got %d origin annotations, expected URL %q", id, len(annotations), url)
+		}
+		var src struct{ Occurrence, SafeURL, Status, Kind string }
+		if json.Unmarshal([]byte(annotations[0]), &src) != nil || src.Occurrence != id || src.Kind != "download_url" || src.Status != "recorded_in_install_metadata" || src.SafeURL != url {
+			return fmt.Errorf("incorrect origin on %q: got %q, want %q", id, src.SafeURL, url)
+		}
 		return nil
 	}
 	remaining := maps.Clone(expected)
 	for _, c := range cdx.Components {
+		url, ok := remaining[c.Ref]
+		if !ok {
+			return fmt.Errorf("CycloneDX unexpected or duplicate occurrence %q", c.Ref)
+		}
+		var origins []string
 		for _, prop := range c.Properties {
 			if prop.Name == "ravel:installedOrigin" {
-				if err := consume(remaining, c.Ref, prop.Value); err != nil {
-					return fmt.Errorf("CycloneDX: %w", err)
-				}
+				origins = append(origins, prop.Value)
 			}
 		}
+		if err := check(c.Ref, url, origins); err != nil {
+			return fmt.Errorf("CycloneDX: %w", err)
+		}
+		delete(remaining, c.Ref)
 	}
 	if len(remaining) > 0 {
-		return fmt.Errorf("CycloneDX missing origins %v", remaining)
+		return fmt.Errorf("CycloneDX missing occurrences %v", remaining)
 	}
-	remaining = maps.Clone(expected)
+	ids := map[string]string{}
+	for id := range expected {
+		ids[imageSPDXID(id)] = id
+	}
+	if len(spdx.DocumentDescribes) != 1 {
+		return fmt.Errorf("SPDX expected one root")
+	}
+	roots := 0
 	for _, pkg := range spdx.Packages {
+		if pkg.SPDXID == spdx.DocumentDescribes[0] {
+			roots++
+			continue
+		}
+		id, ok := ids[pkg.SPDXID]
+		if !ok {
+			return fmt.Errorf("SPDX unexpected or duplicate occurrence %q", pkg.SPDXID)
+		}
 		// These fixture URLs and paths contain no semicolon delimiters.
-		var id string
+		var origins []string
+		seen := false
 		for field := range strings.SplitSeq(pkg.Comment, "; ") {
 			if v, ok := strings.CutPrefix(field, "ravel:occurrence="); ok {
-				if id != "" || pkg.SPDXID != imageSPDXID(v) {
-					return fmt.Errorf("SPDX occurrence %q on wrong or duplicate package %q", v, pkg.SPDXID)
+				if seen || v != id {
+					return fmt.Errorf("SPDX incorrect or duplicate occurrence %q on %s", v, pkg.SPDXID)
 				}
-				id = v
+				seen = true
 			}
-		}
-		for field := range strings.SplitSeq(pkg.Comment, "; ") {
 			if v, ok := strings.CutPrefix(field, "ravel:installedOrigin="); ok {
-				if err := consume(remaining, id, v); err != nil {
-					return fmt.Errorf("SPDX: %w", err)
-				}
+				origins = append(origins, v)
 			}
 		}
+		if len(origins) > 0 && !seen {
+			return fmt.Errorf("SPDX missing occurrence annotation for %s", id)
+		}
+		if err := check(id, expected[id], origins); err != nil {
+			return fmt.Errorf("SPDX: %w", err)
+		}
+		delete(ids, pkg.SPDXID)
 	}
-	if len(remaining) > 0 {
-		return fmt.Errorf("SPDX missing origins %v", remaining)
+	if roots != 1 || len(ids) > 0 {
+		return fmt.Errorf("SPDX roots=%d missing occurrences %v", roots, ids)
 	}
+
 	return nil
 }
 

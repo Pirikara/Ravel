@@ -8,7 +8,7 @@ MODELS = {
     'TestOCIModelLayers': ('最終レイヤー・依存先・両形式への出力', 4**6 * 3),
     'TestOCIModelOwnership': ('ランタイム・ファイル所有・JAR・CPU選択', 3**4 * 2 * 4 * 2),
     'TestOCIModelSources': ('配置別の取得元と両形式への記録', 3**6),
-    'TestOCIModelControls': ('検証器が検出した意図的な誤り', 10),
+    'TestOCIModelControls': ('検証器が検出した意図的な誤り', 12),
 }
 MEASUREMENT = re.compile(r'OCI_MODEL completed=(\d+) total=(\d+) case=([a-zA-Z0-9/_-]+)$')
 

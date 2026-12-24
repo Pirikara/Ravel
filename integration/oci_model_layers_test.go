@@ -128,6 +128,7 @@ type imageProjection struct {
 func (w imageInventory) projection(root string) *imageProjection {
 	return &imageProjection{map[string]string{root: "root"}, maps.Clone(w.paths), maps.Clone(w.links)}
 }
+
 func (p *imageProjection) add(id, purl string) error {
 	if id == "" || p.refs[id] != "" || p.paths[purl] == "" {
 		return fmt.Errorf("unexpected or duplicate record %q (%q)", id, purl)
@@ -136,9 +137,11 @@ func (p *imageProjection) add(id, purl string) error {
 	delete(p.paths, purl)
 	return nil
 }
+
 func (p *imageProjection) edge(from, to, condition string) {
 	p.links[imageLink{p.refs[from], p.refs[to], condition}]--
 }
+
 func (p *imageProjection) finish() error {
 	if len(p.paths) > 0 {
 		return fmt.Errorf("missing packages %v", p.paths)
@@ -150,6 +153,7 @@ func (p *imageProjection) finish() error {
 	}
 	return nil
 }
+
 func (w imageInventory) native(doc model.Document) error {
 	p := w.projection("root")
 	for _, c := range doc.Components {
@@ -206,8 +210,10 @@ func (w imageInventory) spdx(b imageSPDX) error {
 	}
 	root := b.DocumentDescribes[0]
 	p := w.projection(root)
+	roots := 0
 	for _, pkg := range b.Packages {
 		if pkg.SPDXID == root {
+			roots++
 			continue
 		}
 		var url string
@@ -222,6 +228,9 @@ func (w imageInventory) spdx(b imageSPDX) error {
 		if err := p.add(pkg.SPDXID, url); err != nil {
 			return err
 		}
+	}
+	if roots != 1 {
+		return fmt.Errorf("SPDX expected one root package, got %d", roots)
 	}
 	for _, e := range b.Relationships {
 		var condition string

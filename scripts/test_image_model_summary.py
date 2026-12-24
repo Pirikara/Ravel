@@ -15,7 +15,7 @@ class ImageModelSummaryTests(unittest.TestCase):
         report, complete = summary(events())
         self.assertTrue(complete)
         self.assertIn('12,288 / 12,288', report)
-        self.assertIn('10 / 10', report)
+        self.assertIn('12 / 12', report)
 
     def test_missing_or_inconsistent_measurements_fail(self):
         good = list(events())

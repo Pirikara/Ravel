@@ -254,7 +254,7 @@ of image contents is needed for these tests.
 | `TestOCIModelLayers` | 4,096 assignments × 3 layouts | PURLs, evidence paths, installed edges, npm and Python dependency targets and conditions in native and exported graphs |
 | `TestOCIModelOwnership` | 1,296 assignments | Node binary and header agreement, ELF ownership and diagnostics, JAR count and digest, amd64 selection across both manifest orders |
 | `TestOCIModelSources` | 729 assignments | Recorded URLs, absent origins and occurrence IDs across two installations each of npm, Python and Composer, including both exports |
-| `TestOCIModelControls` | 10 output edits | Each checker must accept the clean baseline and reject the corresponding edit |
+| `TestOCIModelControls` | 12 output edits | Each checker must accept the clean baseline and reject the corresponding edit |
 
 The first row places dpkg, npm, Python, RubyGems, Composer and PEAR in the same
 image. Each can retain, delete, update or recreate a package under an opaque

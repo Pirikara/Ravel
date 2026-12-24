@@ -18,7 +18,7 @@ func TestOCIModelControls(t *testing.T) {
 	layout := ociTestLayout(t)
 	detected := 0
 	current := "baseline"
-	defer func() { t.Logf("OCI_MODEL completed=%d total=10 case=%s", detected, current) }()
+	defer func() { t.Logf("OCI_MODEL completed=%d total=12 case=%s", detected, current) }()
 	reject := func(name string, err error) {
 		t.Helper()
 		current = name
@@ -102,5 +102,24 @@ func TestOCIModelControls(t *testing.T) {
 		previous = &b.Packages[i].Comment
 	}
 	reject("misplaced-spdx-origin", checkImageOrigins(a, b, urls))
+	// Losing a source-free occurrence must not pass as an empty origin list.
+	entries, paths = renderImageSources(0, "000000")
+	doc, err = modelImage(t, layout, ociTestLayer{entries: entries})
+	require(err)
+	urls, err = imageOrigins(doc, paths)
+	require(err)
+	a, b, err = modelExports(doc)
+	require(err)
+	require(checkImageOrigins(a, b, urls))
+	reduced := a
+	reduced.Components = a.Components[1:]
+	reject("missing-cyclonedx-occurrence", checkImageOrigins(reduced, b, urls))
+	for i, pkg := range b.Packages {
+		if pkg.SPDXID != b.DocumentDescribes[0] {
+			b.Packages = slices.Delete(b.Packages, i, i+1)
+			break
+		}
+	}
+	reject("missing-spdx-occurrence", checkImageOrigins(a, b, urls))
 	current = "done"
 }
