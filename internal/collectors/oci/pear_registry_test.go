@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/Pirikara/Ravel/internal/model"
 )
 
 func TestPEARFields(t *testing.T) {
@@ -57,6 +59,27 @@ func TestPEARLength(t *testing.T) {
 		reader := pearReader(raw)
 		if n, ok := reader.length(); !ok || n != len(reader) {
 			t.Errorf("wrong byte count for %q", raw)
+		}
+	}
+}
+
+func TestPEARLicenseCoverage(t *testing.T) {
+	const prefix = `a:4:{s:4:"name";s:4:"Tool";s:7:"channel";s:13:"-repo.test/-a";s:7:"version";a:1:{s:7:"release";s:3:"1.0";}s:7:"license";`
+	for _, license := range []string{"MIT", strings.Repeat("a", 1025), "a\x00b", "bad\xff"} {
+		var doc model.Document
+		raw := fmt.Appendf(nil, prefix+`s:%d:"%s";}`, len(license), license)
+		collectPEARRegistration(&doc, ".registry/.channel.-repo.test_-a/tool.reg", imageSystemFile{data: raw})
+		if len(doc.Components) != 1 || doc.Components[0].PURL != "pkg:generic/pear/-repo.test/-a/Tool@1.0" {
+			t.Fatal(doc)
+		}
+		unresolved := 0
+		for _, issue := range doc.Coverage.Issues {
+			if issue.Code == "license_declaration_unresolved" && issue.Name == "Tool" {
+				unresolved++
+			}
+		}
+		if n := len(doc.Components[0].Licenses); n+unresolved != 1 || (n == 1) != (license == "MIT") {
+			t.Fatal(doc)
 		}
 	}
 }

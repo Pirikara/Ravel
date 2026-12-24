@@ -18,7 +18,7 @@ import (
 var (
 	pearName    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,127}$`)
 	pearVersion = regexp.MustCompile(`^[0-9][A-Za-z0-9.+_-]{0,127}$`)
-	pearChannel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
+	pearChannel = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(/[A-Za-z0-9-]+)*$`)
 )
 
 func isPEARRegistry(name string) bool {
@@ -59,6 +59,9 @@ func collectPEARRegistration(doc *model.Document, file string, state imageSystem
 	}
 	if len(license) <= 1024 && utf8.ValidString(license) && !strings.ContainsRune(license, 0) {
 		c.Licenses = licensing.Declare(license, "license", licenseEv)
+	}
+	if _, declared := fields["license"]; declared && len(c.Licenses) == 0 {
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "license_declaration_unresolved", Name: name})
 	}
 	doc.Components = append(doc.Components, c)
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: id, Kind: "installed", Evidence: ev})
@@ -207,7 +210,7 @@ func pearFields(file string, data []byte) (map[string]string, bool) {
 	}
 	name, version, channel := fields["name"], fields["version.release"], fields["channel"]
 	if !pearName.MatchString(name) || !pearVersion.MatchString(version) || len(channel) > 255 || !pearChannel.MatchString(channel) ||
-		strings.Contains(channel, "..") || path.Base(file) != strings.ToLower(name)+".reg" {
+		path.Base(file) != strings.ToLower(name)+".reg" {
 		return nil, false
 	}
 	channel = strings.ToLower(channel)

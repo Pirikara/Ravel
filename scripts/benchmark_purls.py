@@ -126,16 +126,22 @@ def expected(case, pop, package, record, read_input):
         build = archive.removeprefix(f'{name}-{version}-').removesuffix('.conda')
         q = {'build': build, 'subdir': subdir, 'channel': channel}
     elif family == 'pear':
-        # The fixture uses one registry path per package. Derive the channel
-        # from its directory independently of the serialized package fields.
-        paths = [entry['path'] for entry in case['descriptor']['target']['files']
+        # The authored arrays start with the name and channel. Bind the
+        # expectation to those bytes and verify the registry directory too.
+        target = case['descriptor']['target']
+        paths = [entry['path'] for entry in target['files']
                  if entry['path'].endswith('/' + name.lower() + '.reg')]
         if len(paths) != 1:
             return None
-        parent = paths[0].split('/')[-2]
-        if parent != '.registry' and not parent.startswith('.channel.'):
+        raw = read_input(paths[0].removeprefix(target['directory'] + '/'))
+        prefix = f's:4:"name";s:{len(name.encode())}:"{name}";s:7:"channel";'
+        match = re.match(r'a:[0-9]+:\{' + re.escape(prefix) + r's:([0-9]+):"([^"]+)";', raw)
+        if not match or match[1] != str(len(match[2].encode())):
             return None
-        channel = 'pear.php.net' if parent == '.registry' else parent.removeprefix('.channel.')
+        channel = match[2].lower()
+        parent = '.registry/' if channel == 'pear.php.net' else '.registry/.channel.' + channel.replace('/', '_') + '/'
+        if not paths[0].endswith('/' + parent + name.lower() + '.reg'):
+            return None
         family, name = 'generic', 'pear/' + channel + '/' + name
     elif family == 'helm':
         if cid != 'helm-chart-lock-contract':

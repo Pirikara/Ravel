@@ -24,13 +24,21 @@ def check(case, doc):
 class PURLTests(unittest.TestCase):
     def test_pear_channel_comes_from_registry_path(self):
         for channel, directory in [('pear.php.net', ''), ('pecl.php.net', '.channel.pecl.php.net/'),
-                                   ('repo.example.invalid', '.channel.repo.example.invalid/')]:
-            with self.subTest(channel=channel):
+                                   ('repo.example.invalid', '.channel.repo.example.invalid/'),
+                                   ('repo.example.invalid/stable', '.channel.repo.example.invalid_stable/')]:
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as directory_root:
                 path = 'opt/php/.registry/' + directory + 'tool.reg'
                 purl = 'pkg:generic/pear/' + channel + '/Tool@1.0'
                 case, doc = fixture('pear', 'Tool', '1.0', 'pear-registry', purl)
                 case['expected']['populations'][0]['lifecycle'] = 'installed-metadata'
-                case['descriptor']['target']['files'] = [{'path': path}]
+                case['home'] = Path(directory_root)
+                file = case['home'] / 'input' / path
+                file.parent.mkdir(parents=True)
+                raw = ('a:2:{s:4:"name";s:4:"Tool";s:7:"channel";'
+                       f's:{len(channel)}:"{channel}";}}').encode()
+                file.write_bytes(raw)
+                case['descriptor']['target']['files'] = [
+                    {'path': 'input/' + path, 'sha256': hashlib.sha256(raw).hexdigest()}]
                 doc['components'][0]['evidence'][0]['inputPath'] = 'oci:layer!/' + path
                 self.assertEqual(check(case, doc)['status'], 'passed')
                 doc['components'][0]['purl'] = purl.replace(channel, 'wrong.example.invalid')
