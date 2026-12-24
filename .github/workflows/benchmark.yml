@@ -1,6 +1,12 @@
 name: SBOM benchmark
 
 on:
+  # Releases always use the complete suite. Only manual runs accept a subset.
+  workflow_call:
+    inputs:
+      timeout_seconds:
+        type: number
+        default: 300
   workflow_dispatch:
     inputs:
       suite:
@@ -21,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sbom-benchmark
+  group: sbom-benchmark-${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BENCHMARK_SUITE: ${{ inputs.suite }}
+      BENCHMARK_SUITE: ${{ inputs.suite || 'all' }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
       GOMAXPROCS: '2'
@@ -94,7 +100,7 @@ jobs:
             --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" \
             --timeout-seconds "$BENCHMARK_TIMEOUT"
       - name: Check upstream repositories against fixed provider responses
-        if: inputs.suite == 'all' && inputs.case_id == ''
+        if: env.BENCHMARK_SUITE == 'all' && env.BENCHMARK_CASE == ''
         env:
           RAVEL_UPSTREAM_BENCHMARK_SUMMARY: ${{ runner.temp }}/ravel-benchmark-results/upstreams.md
           CGO_ENABLED: '0'

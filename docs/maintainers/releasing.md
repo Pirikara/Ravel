@@ -2,9 +2,10 @@
 
 Stable releases use `vX.Y.Z` tags and are published as normal GitHub Releases marked Latest. Beta releases use `vX.Y.Z-beta.N` tags and remain GitHub prereleases. The [Release workflow](../../.github/workflows/release.yml) handles the full release from one manual run.
 
-1. Merge the changes to `main` and confirm its CI succeeds.
+1. Merge the changes to `main`. The release checks the CI run triggered by that push.
 2. In GitHub Actions, open **Release**, select **Run workflow** on `main`, and enter the new tag (for example `v0.1.0`). Alternatively, run `gh workflow run release.yml --ref main -f tag=v0.1.0`.
-3. Watch the single workflow. It runs tests and five platform builds in parallel. Once tests pass and all five archives, checksums, and the formula have been verified, it creates the tag and a published GitHub Release with the appropriate prerelease status and release notes, publishes the Linux amd64/arm64 container to GHCR, and updates the Homebrew tap formula. It also checks that the container is publicly pullable.
+3. Watch the workflow. It runs the [full SBOM benchmark](../benchmarks/README.md) on the release commit alongside the five platform builds. Each target runs its packaged CLI on a native runner and checks the version and a sample SBOM. The workflow verifies the checksums and Homebrew formula, then requires a successful `test` job in the matching main push CI run. This includes the Lean, Go, Python and lint checks. A missing, skipped or unsuccessful check blocks publication. If CI failed, fix the cause or rerun the original push CI before retrying the release.
+4. After verification the workflow publishes the GitHub release and both Linux container images, checks that the container is publicly pullable and updates the Homebrew tap.
 
 To rehearse a release, select **dry_run** or append `-f dry_run=true` to the command above. The workflow checks the same source and produces the combined release artifact without pushing a tag, publishing a release or container, or updating Homebrew.
 

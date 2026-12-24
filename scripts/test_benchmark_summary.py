@@ -88,7 +88,34 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(analysis.mutation_summary({'state': 'completed', 'faults': [fault]})['combined_detected'], 1)
 
     def test_comparison_only_does_not_claim_zero_detections(self):
+        self.assertEqual(analysis.mutation_exit_code({'state': 'not_run'}), 0)
+        self.assertEqual(analysis.mutation_exit_code({'state': 'invalid_experiment'}), 2)
         text = '\n'.join(report.mutation_overview({'state': 'not_run'}))
         self.assertIn('未検証', text)
         self.assertNotIn('0 / 0', text)
         self.assertNotIn('合格', text)
+
+    def test_required_detection_cannot_be_replaced_by_an_experimental_one(self):
+        self.assertTrue(analysis.REQUIRED_DETECTIONS <= benchmark_faults.FAULTS.keys())
+        self.measurements(True)
+        graphs = report.load_graphs(self.root, expanded=True)
+        rows = [dict(id=name, mode='test', state='survived', cases=[{'failed_metrics': []}],
+                     killed_by=[], diagnostic_checks=1, diagnostic_mismatches=['x'],
+                     inventory_mismatches=[], inventory_differences={})
+                for name in sorted(analysis.REQUIRED_DETECTIONS)]
+        source = {'state': 'completed', 'faults': rows}
+        summary = analysis.mutation_summary(source)
+        self.assertEqual(analysis.mutation_exit_code(summary), 0)
+        self.assertEqual(summary['faults'][0]['detected_by'], ['diagnostic'])
+        self.assertIn('重複を除いた変更IDは45種類', '\n'.join(report.mutation_overview(summary, graphs)))
+        rows.append(dict(rows[0], id='experiment', diagnostic_mismatches=[]))
+        self.assertEqual(analysis.mutation_exit_code(analysis.mutation_summary(source)), 0)
+        rows[0]['diagnostic_mismatches'] = []
+        rows[-1]['inventory_mismatches'] = ['x']
+        changed = analysis.mutation_summary(source)
+        self.assertEqual(summary['combined_detected'], changed['combined_detected'])
+        self.assertEqual(changed['missing_required_detections'], [rows[0]['id']])
+        self.assertEqual(analysis.mutation_exit_code(changed), 1)
+        self.assertIn('回帰検査に失敗', '\n'.join(report.mutation_overview(changed, graphs)))
+        rows.pop(0)
+        self.assertEqual(analysis.mutation_exit_code(analysis.mutation_summary(source)), 1)

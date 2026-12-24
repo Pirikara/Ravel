@@ -21,6 +21,16 @@ import compare_benchmark as comparison
 TOOLS = ('ravel', 'syft', 'trivy')
 FIELDS = ('coordinate_state', 'matched', 'expected', 'emitted', 'missing', 'extra')
 
+# Preserve the established detections by identity. A new experimental edit
+# cannot compensate for a lost detection or silently become a release target.
+REQUIRED_DETECTIONS = frozenset({
+    'uv-script-root-loss', 'swift-git-suffix', 'nuget-unlinked-project',
+    'poetry-ignore-fork-ranges', 'poetry-trust-sole-range', 'apk-ignore-fuzzy',
+    'pnpm-dev-scope', 'classic-dev-scope', 'berry-parent-binding', 'pnpm-record-location',
+    'npm-lost-edges', 'npm-direct-only', 'npm-silent-orphans',
+    'bun-lost-edges', 'bun-direct-only', 'bun-silent-orphans',
+})
+
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
@@ -339,6 +349,11 @@ def source_fault_evidence(path, cases, catalog_sha256):
 
 def mutation_summary(source):
     seeds = source['faults']
+    detections = {f['id']: [channel for channel, key in (
+        ('population', 'killed_by'), ('diagnostic', 'diagnostic_mismatches'),
+        ('inventory', 'inventory_mismatches')) if f[key]] for f in seeds}
+    detected_ids = {name for name, channels in detections.items() if channels}
+    missing = sorted(REQUIRED_DETECTIONS - detected_ids) if source['state'] == 'completed' else []
     fields = ('id', 'mode', 'state', 'killed_by', 'diagnostic_checks', 'diagnostic_mismatches',
               'inventory_mismatches', 'inventory_differences')
     return {'state': source['state'], 'source_commit': source.get('source_commit'),
@@ -349,10 +364,19 @@ def mutation_summary(source):
                 for _, metric in row['failed_metrics']) for f in seeds),
             'diagnostic_baseline': source.get('diagnostic_baseline', []),
             'with_diagnostics': sum(bool(f['killed_by'] or f['diagnostic_mismatches']) for f in seeds),
-            'combined_detected': sum(bool(f['killed_by'] or f['diagnostic_mismatches'] or f['inventory_mismatches'])
-                                     for f in seeds),
+            'combined_detected': len(detected_ids),
+            'missing_required_detections': missing,
             'minimum_combined_witnesses': minimum_witnesses(seeds),
-            'faults': [{**{k: f[k] for k in fields}, 'tested_cases': len(f['cases'])} for f in seeds]}
+            'faults': [{**{k: f[k] for k in fields}, 'detected_by': detections[f['id']],
+                        'tested_cases': len(f['cases'])} for f in seeds]}
+
+
+def mutation_exit_code(summary):
+    if summary['state'] == 'not_run':
+        return 0  # comparison-only request
+    if summary['state'] != 'completed':
+        return 2
+    return int(bool(summary['missing_required_detections']))
 
 
 def package_comparison_cases(all_cases):
@@ -594,7 +618,7 @@ def main():
             'generated_graphs': graphs})
         lines = [*report.mutation_overview(summary, graphs), *mutation_report(summary)]
         (args.output/'report-ja.md').write_text('\n'.join(lines)+'\n')
-        return 0
+        return mutation_exit_code(summary)
     reader = Results(args.comparison)
     try:
         result = evaluate(args.corpus.resolve(), reader, args.source_faults)
@@ -610,7 +634,7 @@ def main():
         write_report(args.output/'report-ja.md', result)
     finally:
         reader.close()
-    return 0
+    return mutation_exit_code(result['source_mutation'])
 
 
 if __name__ == '__main__':
