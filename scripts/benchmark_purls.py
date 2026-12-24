@@ -22,7 +22,7 @@ NO_REGISTRY = {
     'cocoapods-subspec-sources-contract': {'p4'},
 }
 TYPES = {'npm', 'pypi', 'maven', 'nuget', 'golang', 'cargo', 'hackage', 'pub',
-         'gem', 'composer', 'hex', 'jsr', 'wordpress', 'swift', 'github-actions',
+         'gem', 'composer', 'hex', 'jsr', 'wordpress', 'pear', 'swift', 'github-actions',
          'conda', 'r', 'apk', 'deb', 'cocoapods', 'helm', 'conan', 'julia', 'shards'}
 
 
@@ -125,6 +125,24 @@ def expected(case, pop, package, record, read_input):
         channel, subdir, archive = q['download_url'].rsplit('/', 2)
         build = archive.removeprefix(f'{name}-{version}-').removesuffix('.conda')
         q = {'build': build, 'subdir': subdir, 'channel': channel}
+    elif family == 'pear':
+        # The authored arrays start with the name and channel. Bind the
+        # expectation to those bytes and verify the registry directory too.
+        target = case['descriptor']['target']
+        paths = [entry['path'] for entry in target['files']
+                 if entry['path'].endswith('/' + name.lower() + '.reg')]
+        if len(paths) != 1:
+            return None
+        raw = read_input(paths[0].removeprefix(target['directory'] + '/'))
+        prefix = f's:4:"name";s:{len(name.encode())}:"{name}";s:7:"channel";'
+        match = re.match(r'a:[0-9]+:\{' + re.escape(prefix) + r's:([0-9]+):"([^"]+)";', raw)
+        if not match or match[1] != str(len(match[2].encode())):
+            return None
+        channel = match[2].lower()
+        parent = '.registry/' if channel == 'pear.php.net' else '.registry/.channel.' + channel.replace('/', '_') + '/'
+        if not paths[0].endswith('/' + parent + name.lower() + '.reg'):
+            return None
+        family, name = 'generic', 'pear/' + channel + '/' + name
     elif family == 'helm':
         if cid != 'helm-chart-lock-contract':
             return None
