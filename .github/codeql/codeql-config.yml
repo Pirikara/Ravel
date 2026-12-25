@@ -1,0 +1,5 @@
+name: Ravel source analysis
+
+# Go uses the manual build in codeql.yml; these filters apply to Python.
+paths-ignore:
+  - testdata
