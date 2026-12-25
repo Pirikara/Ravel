@@ -19,7 +19,11 @@ func CollectVirtualStore(file, project string) (model.Document, map[string]strin
 	return doc, paths, err
 }
 
-var storeEscapes = strings.NewReplacer("/", "+", ":", "+", ")(", "_", "(", "_", ")", "_")
+var storeEscapes = strings.NewReplacer(
+	"/", "+", "\\", "+", ":", "+", "?", "+", "*", "+", `"`, "+",
+	"<", "+", ">", "+", "|", "+", "#", "+",
+	")(", "_", "(", "_", ")", "_",
+)
 
 // Keep peer and patch suffixes in the locator. For pnpm 10's default
 // shortened names the suffix is the first 32 hex digits of the digest of
@@ -31,9 +35,11 @@ func storeManifest(key, name string) string {
 	}
 	const maxLength, digestLength = 120, 32
 	dir := storeEscapes.Replace(key)
-	if len(dir) > maxLength {
+	// pnpm also disambiguates mixed case on case-insensitive filesystems.
+	mixedCase := !strings.HasPrefix(dir, "file+") && strings.ToLower(dir) != dir
+	if len(dir) > maxLength || mixedCase {
 		sum := sha256.Sum256([]byte(dir))
-		dir = fmt.Sprintf("%s_%x", dir[:maxLength-digestLength-1], sum[:digestLength/2])
+		dir = fmt.Sprintf("%s_%x", dir[:min(len(dir), maxLength-digestLength-1)], sum[:digestLength/2])
 	}
 	return dir + "/node_modules/" + name + "/package.json"
 }
