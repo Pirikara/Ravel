@@ -95,6 +95,10 @@ def cases():
     yield 'duplicate', first+'\n\n'+first.replace('1.0', '1.1'), None
     yield 'duplicate-field', first+'\npACKAGE: liba', None
     yield 'bad-field', first+'\nbroken', None
+    yield 'bad-field-name', first+'\nX Test: ignored', None
+    yield 'non-ascii-separator', first.replace(' ok ', '\u00a0ok '), None
+    for label, value in [('package', 'liba'), ('version', '1.0'), ('arch', 'amd64')]:
+        yield 'continued-'+label, first.replace(value, value+'\n continued'), None
     for line in first.splitlines():
         yield 'missing-'+line.split(':')[0], '\n'.join(s for s in first.splitlines() if s != line), None
     for label, value in [('flag','install bad installed'), ('state','install ok missing'),
@@ -199,7 +203,7 @@ def main():
     args = parser.parse_args()
     cli = args.ravel.resolve(strict=True)
     inputs = list(cases())
-    require(len(inputs) == len({row[0] for row in inputs}) == 35, 'incomplete synthetic suite')
+    require(len(inputs) == len({row[0] for row in inputs}) == 40, 'incomplete synthetic suite')
     manifest = json.loads(Path(__file__).with_name('snapshots.json').read_text(), object_pairs_hook=unique_object)
     records = manifest['snapshots']
     require(len(records) == len({r['statusSha256'] for r in records}) == len({r['id'] for r in records}) == 10,

@@ -307,6 +307,19 @@ func validStatus(words []string) bool {
 	return false
 }
 
+func validFieldName(name string) bool {
+	// The caller has already split the line at the first colon.
+	if name == "" || name[0] == '#' || name[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < '!' || name[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, error) {
 	var packages []statusPackage
 	var current statusPackage
@@ -322,7 +335,7 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 		if stanzas > 200000 {
 			return errors.New("dpkg status file has too many stanzas")
 		}
-		state := strings.Fields(current.status)
+		state := strings.FieldsFunc(current.status, func(r rune) bool { return r == ' ' || r == '\t' })
 		missingState := allowMissingStatus && !seen["status"]
 		if !missingState && !validStatus(state) {
 			return fmt.Errorf("invalid dpkg Status field near line %d", current.line)
@@ -342,29 +355,32 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 	scanner.Buffer(make([]byte, 4096), 2<<20)
 	for scanner.Scan() {
 		line++
-		text := strings.TrimSuffix(scanner.Text(), "\r")
-		if strings.TrimSpace(text) == "" {
+		text := scanner.Text()
+		if strings.Trim(text, " \t") == "" {
 			if err := flush(); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		if text[0] == ' ' || text[0] == '\t' {
-			if field == "status" {
+			switch field {
+			case "status":
 				return nil, fmt.Errorf("invalid dpkg Status continuation near line %d", line)
-			} else if field == "depends" {
+			case "package", "architecture", "version":
+				return nil, fmt.Errorf("invalid dpkg %s continuation near line %d", field, line)
+			case "depends":
 				current.depends += " " + strings.TrimSpace(text)
-			} else if field == "pre-depends" {
+			case "pre-depends":
 				current.preDepends += " " + strings.TrimSpace(text)
-			} else if field == "provides" {
+			case "provides":
 				current.provides += " " + strings.TrimSpace(text)
-			} else if field == "" {
+			case "":
 				return nil, fmt.Errorf("orphan dpkg continuation near line %d", line)
 			}
 			continue
 		}
 		name, value, ok := strings.Cut(text, ":")
-		if !ok || name == "" {
+		if !ok || !validFieldName(name) {
 			return nil, fmt.Errorf("invalid dpkg field near line %d", line)
 		}
 		field = strings.ToLower(name)
@@ -372,7 +388,7 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 			return nil, fmt.Errorf("duplicate dpkg field %s near line %d", name, line)
 		}
 		seen[field] = true
-		value = strings.TrimSpace(value)
+		value = strings.Trim(value, " \t")
 		if current.line == 0 {
 			current.line = line
 		}

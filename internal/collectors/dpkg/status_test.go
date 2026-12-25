@@ -35,3 +35,30 @@ func TestStatusSelectionFlagAndState(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusFieldBoundaries(t *testing.T) {
+	const record = "Package: alpha\nVersion: 1.0\nArchitecture: amd64\nStatus: install ok installed\n"
+	for _, invalid := range []struct{ original, replacement string }{
+		{"alpha", "alpha\n continued"},
+		{"1.0", "1.0\n\tcontinued"},
+		{"amd64", "amd64\n continued"},
+		{"install ok", "install\u00a0ok"},
+		{"installed", "installed\u00a0"},
+		{"Status: ", "Status:\u00a0"},
+		{"Package:", "-X: ignored\nPackage:"},
+		{"Package:", "#X: ignored\nPackage:"},
+		{"Package:", "X Test: ignored\nPackage:"},
+		{"Package:", "X\tTest: ignored\nPackage:"},
+		{"Package:", "X\u00a0Test: ignored\nPackage:"},
+	} {
+		input := strings.Replace(record, invalid.original, invalid.replacement, 1)
+		if _, err := CollectBytes([]byte(input), "status", "example"); err == nil {
+			t.Errorf("accepted malformed field in %q", input)
+		}
+	}
+	const notes = "X-Other: label\n Package: continued\n\tmore text\nDescription: détail\n suite\n"
+	doc, err := CollectBytes([]byte(notes+record), "status", "example")
+	if err != nil || len(doc.Components) != 1 || doc.Components[0].Name != "alpha" {
+		t.Fatalf("valid continuation: %v, %v", doc.Components, err)
+	}
+}
