@@ -68,7 +68,7 @@ An HTTPS or `ssh://` Git URL with `--git-ref REF --allow-network` is fetched at 
 
 | Input | Current scope |
 | --- | --- |
-| Debian rootfs | Installed packages from `var/lib/dpkg/status` and declared `Depends` and `Pre-Depends`. For a standalone copy named `status`, use `ravel scan status --manager dpkg`. Unknown selection, error or package state words fail the scan. |
+| Debian rootfs | Installed packages from `var/lib/dpkg/status` and declared `Depends` and `Pre-Depends`. For a standalone copy named `status`, use `ravel scan status --manager dpkg`. Malformed field names, unknown status words and continued `Package`, `Version`, `Architecture` or `Status` values fail the scan. Spaces and tabs delimit status words. |
 | APK rootfs and images | APK text v2 `installed` and binary v3 `installed.adb` (plain, deflate, or zstd) in `lib/apk/db` or `usr/lib/apk/db`, including Wolfi images. Reports installed package versions and supported virtual providers. |
 | RPM rootfs | SQLite `rpmdb.sqlite`, NDB `Packages.db`, and Berkeley DB `Packages`; name, epoch, version, release, architecture, capability links verified where the dependency tags settle the constraint, and exact file-path requirements linked through database ownership. |
 | Installed Conda in OCI | `conda-meta/<name>-<version>-<build>.json` under any environment prefix; package identity and build are checked against the filename after final layer whiteouts. An HTTPS archive URL is recorded when its filename and platform match the installed record and its path is safe to disclose. Declared dependencies link to unique candidates in the same environment and remain conditional. Constraints, package archive bytes, and actual download origin remain unverified. |

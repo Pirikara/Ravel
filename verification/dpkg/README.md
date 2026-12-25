@@ -14,7 +14,7 @@ go build -o ./ravel ./cmd/ravel
 python3 verification/dpkg/baseline.py ./ravel
 ```
 
-The default run has no network or Docker dependency. Each of the 35 examples
+The default run has no network or Docker dependency. Each of the 40 examples
 has a predetermined list of installed occurrences, including first field
 lines, or requires input rejection. On the two-architecture example the suite
 also modifies the emitted JSON in 14 ways. It includes a consistent removal
