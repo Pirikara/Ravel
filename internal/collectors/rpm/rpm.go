@@ -54,23 +54,31 @@ type rpmProvider struct {
 // Collect reads an RPM installed-package database from a filesystem tree.
 // The database alone does not identify the distribution or repository.
 func Collect(file, project string) (model.Document, error) {
-	wal, err := os.Stat(file + "-wal")
-	if err == nil && wal.Size() != 0 {
-		return model.Document{}, errors.New("RPM SQLite database has an uncheckpointed WAL")
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return model.Document{}, err
-	}
-	input, err := os.Open(file)
-	if err != nil {
-		return model.Document{}, err
-	}
-	defer input.Close()
-	data, err := io.ReadAll(io.LimitReader(input, MaxDatabaseBytes+1))
+	data, err := readDatabase(file)
 	if err != nil {
 		return model.Document{}, err
 	}
 	return CollectBytes(data, file, project)
+}
+
+func readDatabase(file string) ([]byte, error) {
+	wal, err := os.Stat(file + "-wal")
+	if err == nil && wal.Size() != 0 {
+		return nil, errors.New("RPM SQLite database has an uncheckpointed WAL")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	input, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer input.Close()
+	data, err := io.ReadAll(io.LimitReader(input, MaxDatabaseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // CollectBytes reads a database already verified from a container layer.

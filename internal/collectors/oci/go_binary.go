@@ -25,15 +25,33 @@ import (
 )
 
 const (
-	maxGoBinaryBytes      = 64 << 20
-	maxGoBinaryDiskBytes  = 256 << 20
-	maxGoBinaryLayerBytes = 512 << 20
-	maxGoBinaryFiles      = 1000
-	maxGoBinaryImageFiles = 10000
-	maxGoBinaryModules    = 2000
-	maxELFSectionNames    = 2 << 20
-	goBuildInfoMagic      = "\xff Go buildinf:"
+	maxGoBinaryBytes         = 64 << 20
+	maxGoBinaryDiskBytes     = 256 << 20
+	maxOCIELFBytes           = 512 << 20
+	maxELFBufferedLayerBytes = 1280 << 20
+	maxELFSpoolLayerBytes    = 2 << 30
+	maxGoBinaryFiles         = 1000
+	maxGoBinaryImageFiles    = 10000
+	maxGoBinaryModules       = 2000
+	maxELFSectionNames       = 2 << 20
+	goBuildInfoMagic         = "\xff Go buildinf:"
 )
+
+// Bound cumulative work independently. Each large executable uses one
+// temporary file and cannot exhaust the budget for smaller shared objects.
+type layerELFBudget struct{ buffered, spooled int64 }
+
+func (b *layerELFBudget) reserve(size int64) bool {
+	used, limit := &b.buffered, int64(maxELFBufferedLayerBytes)
+	if size > maxGoBinaryBytes {
+		used, limit = &b.spooled, maxELFSpoolLayerBytes
+	}
+	if size <= 0 || size > maxOCIELFBytes || size > limit-*used {
+		return false
+	}
+	*used += size
+	return true
+}
 
 var errGoBinaryModuleLimit = errors.New("Go binary contains too many module records")
 var errGoBinaryIO = errors.New("could not spool Go binary")
@@ -150,7 +168,7 @@ type largeELFInspection struct {
 
 // inspectLargeELFBinaries shares a single bounded spool across ELF collectors.
 func inspectLargeELFBinaries(prefix []byte, reader io.Reader, size int64, source, project, binaryPath, denoArch string) (largeELFInspection, error) {
-	if !isELFMagic(prefix) || size <= maxGoBinaryBytes || size > maxGoBinaryDiskBytes {
+	if !isELFMagic(prefix) || size <= maxGoBinaryBytes || size > maxOCIELFBytes {
 		return largeELFInspection{}, errors.New("invalid large ELF input")
 	}
 	file, err := os.CreateTemp("", "ravel-elf-")
