@@ -21,7 +21,7 @@ import benchmark_installations
 import benchmark_purls
 import benchmark_runtimes
 
-CORPUS_COMMIT = 'fdb63538ec1f87f951d43d3be8e3eaef2da9d1b8'
+CORPUS_COMMIT = '01ad9c73d4f9beb4afdb4c417cebc8fa2a9ced96'
 METRICS = {'embedded_jars', 'containment_edges', 'archive_references', 'artifact_sha256', 'coordinate_recall', 'coordinate_precision', 'dependency_edges',
            'declared_distribution_urls', 'declared_origins', 'recorded_origins', 'forbidden_packages',
            'source_records', 'record_dependencies', 'empty_inventory', 'root_dependencies', 'go_replacements',
