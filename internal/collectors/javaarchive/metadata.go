@@ -111,6 +111,11 @@ func localIdentity(archive *zip.Reader, name string, budget *metadataBudget) (*c
 		version = build[1]
 	}
 	artifact, ok := strings.CutSuffix(strings.TrimSuffix(filename, path.Ext(filename)), "-"+version)
+	// Some distributions prefix the release filename with its exact group.
+	// Confirm both fields before stripping anything: artifact IDs can contain dots.
+	if strings.Contains(vendor, ".") && javaGroup.MatchString(vendor) && artifact == vendor+"."+title {
+		artifact = title
+	}
 	if !ok || !javaToken.MatchString(version) || !javaToken.MatchString(artifact) {
 		return nil, "", ""
 	}
@@ -235,7 +240,11 @@ func pomIdentity(entry *zip.File, filename string) *coordinate {
 	if p.Version == "" {
 		p.Version = p.ParentVersion
 	}
-	if p.Group != parts[2] || p.Artifact != parts[3] || len(p.Group) > 256 || !javaGroup.MatchString(p.Group) || !javaToken.MatchString(p.Artifact) || !javaToken.MatchString(p.Version) || filename != p.Artifact+"-"+p.Version+path.Ext(filename) {
+	if p.Group != parts[2] || p.Artifact != parts[3] || len(p.Group) > 256 || !javaGroup.MatchString(p.Group) || !javaToken.MatchString(p.Artifact) || !javaToken.MatchString(p.Version) {
+		return nil
+	}
+	release := p.Artifact + "-" + p.Version + path.Ext(filename)
+	if filename != release && filename != p.Group+"."+release {
 		return nil
 	}
 	return &coordinate{p.Group, p.Artifact, p.Version}
