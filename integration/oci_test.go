@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/Pirikara/Ravel/internal/collectors/python"
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -35,6 +37,7 @@ type ociTestEntry struct {
 type ociTestLayer struct {
 	entries []ociTestEntry
 	gzip    bool
+	zstd    bool
 	diffID  string
 }
 
@@ -127,6 +130,9 @@ func ociTestImageWithEnv(t *testing.T, layout, osName, arch string, layers []oci
 			}
 			data = compressed.Bytes()
 			media += "+gzip"
+		} else if layer.zstd {
+			data = ociZstdFrame(t, plain)
+			media += "+zstd"
 		}
 		layerDescriptors = append(layerDescriptors, ociTestBlob(t, layout, media, data))
 		diffIDs = append(diffIDs, diffID)
@@ -1246,4 +1252,44 @@ func TestOCINodeDuplicateUnusedFields(t *testing.T) {
 		}
 	}
 	t.Fatalf("missing dependency between installed packages: %#v", doc.Edges)
+}
+
+func ociZstdFrame(t *testing.T, data []byte) []byte {
+	t.Helper()
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	return enc.EncodeAll(data, nil)
+}
+
+func TestOCIZstdLayers(t *testing.T) {
+	layers := []ociTestLayer{
+		{gzip: true, entries: []ociTestEntry{{name: "app/node_modules/old/package.json", data: []byte(`{"name":"old","version":"1.0.0"}`)}}},
+		{zstd: true, entries: []ociTestEntry{
+			{name: "app/node_modules/.wh.old"},
+			{name: "app/node_modules/new/package.json", data: []byte(`{"name":"new","version":"2.0.0"}`)},
+		}},
+	}
+	layout := ociTestLayout(t)
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
+	legacy := dockerTestEntries(t, layers)
+	legacy[1].data = ociZstdFrame(t, legacy[1].data)
+	for _, input := range []string{layout, ociTestArchive(t, layout, "mixed.oci.tar"), dockerTestArchive(t, "mixed.docker.tar", legacy)} {
+		doc, output, code := ociTestScan(t, input)
+		if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "new" || doc.Components[0].Version != "2.0.0" {
+			t.Errorf("zstd overlay %s: %d %s", input, code, output)
+		}
+	}
+	bad := ociTestLayout(t)
+	layers[1].diffID = "sha256:" + strings.Repeat("0", 64)
+	ociTestIndex(t, bad, ociTestImage(t, bad, "linux", "amd64", layers))
+	if _, output, code := ociTestScan(t, bad); code == 0 || !strings.Contains(output, "diff ID mismatch") {
+		t.Errorf("zstd diff ID check: %d %s", code, output)
+	}
+	legacy[1].data = legacy[1].data[:len(legacy[1].data)-1]
+	if _, _, code := ociTestScan(t, dockerTestArchive(t, "truncated.docker.tar", legacy)); code == 0 {
+		t.Error("accepted truncated zstd layer")
+	}
 }
