@@ -22,6 +22,30 @@ def check(case, doc):
 
 
 class PURLTests(unittest.TestCase):
+    def test_installed_gem_uses_hashed_spec_platform_without_lock(self):
+        for platform in ['ruby', 'arm64-linux']:
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as root:
+                suffix = '' if platform == 'ruby' else '-' + platform
+                path = f'usr/local/bundle/specifications/lib-1.0{suffix}.gemspec'
+                purl = 'pkg:gem/lib@1.0' + ('' if platform == 'ruby' else '?platform=' + platform)
+                case, doc = fixture('gem', 'lib', '1.0', 'ruby-installed-gemspec', purl)
+                pop = case['expected']['populations'][0]
+                pop.update(lifecycle='installed-metadata', evidence=['input/' + path])
+                case['evidence'] = {'input/' + path: {'method': 'authored fixture metadata'}}
+                case['home'] = Path(root)
+                file = case['home'] / 'input' / path
+                file.parent.mkdir(parents=True)
+                data = f'# stub: lib 1.0 {platform} lib\n'.encode()
+                file.write_bytes(data)
+                case['descriptor']['target']['files'] = [
+                    {'path': 'input/' + path, 'sha256': hashlib.sha256(data).hexdigest()}]
+                item = doc['components'][0]
+                item['evidence'][0]['inputPath'] = 'oci:layer!/' + path
+                self.assertEqual(check(case, doc)['status'], 'passed')
+                for wrong in ['', 'pkg:gem/lib@1.0?platform=java']:
+                    item['purl'] = wrong
+                    self.assertEqual(check(case, doc)['status'], 'mismatch')
+
     def test_pear_channel_comes_from_registry_path(self):
         for channel, directory in [('pear.php.net', ''), ('pecl.php.net', '.channel.pecl.php.net/'),
                                    ('repo.example.invalid', '.channel.repo.example.invalid/'),

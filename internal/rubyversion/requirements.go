@@ -1,4 +1,4 @@
-// Package rubyversion verifies bounded numeric RubyGems version requirements.
+// Package rubyversion verifies RubyGems constraints on numeric releases.
 package rubyversion
 
 import (
@@ -9,7 +9,10 @@ import (
 
 var numericVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
 
-// Match returns known=false for syntax or versions outside the numeric subset.
+var prereleaseBound = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)*)\.[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*$`)
+
+// Match supports numeric candidates. A bound can also have a dotted
+// prerelease suffix. Comparing two prereleases is outside this subset.
 func Match(version string, requirements []string) (match, known bool) {
 	actual, ok := parseNumericVersion(version)
 	if !ok {
@@ -20,11 +23,24 @@ func Match(version string, requirements []string) (match, known bool) {
 		if len(parts) != 2 {
 			return false, false
 		}
-		want, ok := parseNumericVersion(parts[1])
+		bound := parts[1]
+		if len(bound) > 128 {
+			return false, false
+		}
+		pre := prereleaseBound.FindStringSubmatch(bound)
+		if pre != nil {
+			// RubyGems bumps the release portion for the upper limit of ~>.
+			bound = pre[1]
+		}
+		want, ok := parseNumericVersion(bound)
 		if !ok {
 			return false, false
 		}
 		comparison := compareNumericVersions(actual, want)
+		if comparison == 0 && pre != nil {
+			// A final release sorts after all prereleases of the same version.
+			comparison = 1
+		}
 		satisfied := false
 		switch parts[0] {
 		case ">=":

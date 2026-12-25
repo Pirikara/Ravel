@@ -186,3 +186,68 @@ func TestOCIInstalledRubyDependencyCallLimit(t *testing.T) {
 		t.Fatalf("Ruby dependency call cap was not enforced: %#v", doc.Coverage.Issues)
 	}
 }
+
+func TestOCIInstalledRubyCompatibilityBranches(t *testing.T) {
+	const home = "usr/local/lib/ruby/gems/2.5.0/specifications/"
+	const declarations = `  if s.respond_to? :specification_version then
+    s.specification_version = 4
+
+    if Gem::Version.new(Gem::VERSION) >= Gem::Version.new('1.2.0') then
+      s.add_runtime_dependency(%q<lib>.freeze, [">= 1.0", "< 2"])
+      s.add_development_dependency(%q<dev>.freeze, [">= 0"])
+    else
+      s.add_dependency(%q<lib>.freeze, [">= 1.0", "< 2"])
+      s.add_dependency(%q<dev>.freeze, [">= 0"])
+    end
+  else
+    s.add_dependency(%q<lib>.freeze, [">= 1.0", "< 2"])
+    s.add_dependency(%q<dev>.freeze, [">= 0"])
+  end`
+	for _, tc := range []struct {
+		name, spec string
+		want       bool
+	}{
+		{"typed", declarations, true},
+		{"conflicting fallback", strings.Replace(declarations, "s.add_dependency(%q<lib>", "s.add_dependency(%q<dev>", 1), false},
+		{"unexpected branch", strings.Replace(declarations, "Gem::Version.new(Gem::VERSION)", "arbitrary", 1), false},
+		{"truncated", strings.TrimSuffix(declarations, "  end"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []ociTestEntry{
+				{name: home + "app-1.0.gemspec", data: ociTestRubySpecWithDependencies("app", "1.0", tc.spec)},
+				{name: home + "lib-1.2.gemspec", data: ociTestInstalledRubySpec("lib", "1.2", "ruby")},
+				{name: home + "lib-2.0.gemspec", data: ociTestInstalledRubySpec("lib", "2.0", "ruby")},
+				{name: home + "dev-1.2.gemspec", data: ociTestInstalledRubySpec("dev", "1.2", "ruby")},
+			}
+			doc := ociTestRubyDependencyScan(t, entries, nil)
+			edges := ociTestRubyDependencyEdges(doc)
+			if !tc.want {
+				if len(edges) != 0 || !ociTestRubyHasIssue(doc, "ruby_installed_dependency_unparsed") {
+					t.Fatalf("unverified compatibility branches: %v", edges)
+				}
+				return
+			}
+			if len(edges) != 1 || !edges["app@1.0 -> lib@1.2"] || ociTestRubyHasIssue(doc, "ruby_installed_dependency_unparsed") {
+				t.Fatalf("typed declarations: %v, issues: %v", edges, doc.Coverage.Issues)
+			}
+			for _, edge := range doc.Edges {
+				if edge.Kind == "depends_on" && edge.Evidence.Line != 9 {
+					t.Fatalf("wrong typed declaration line: %d", edge.Evidence.Line)
+				}
+			}
+		})
+	}
+}
+
+func TestOCIInstalledRubyReleaseAgainstPrereleaseBound(t *testing.T) {
+	const home = "usr/local/bundle/specifications/"
+	doc := ociTestRubyDependencyScan(t, []ociTestEntry{
+		{name: home + "app-1.0.gemspec", data: ociTestRubySpecWithDependencies("app", "1.0", `  s.add_runtime_dependency(%q<lib>.freeze, [">= 4.0.0.dev.5".freeze, "< 5".freeze])`)},
+		{name: home + "lib-4.2.0.gemspec", data: ociTestInstalledRubySpec("lib", "4.2.0", "ruby")},
+		{name: home + "lib-3.10.0.gemspec", data: ociTestInstalledRubySpec("lib", "3.10.0", "ruby")},
+		{name: home + "lib-5.0.gemspec", data: ociTestInstalledRubySpec("lib", "5.0", "ruby")},
+	}, nil)
+	if edges := ociTestRubyDependencyEdges(doc); len(edges) != 1 || !edges["app@1.0 -> lib@4.2.0"] {
+		t.Fatalf("unexpected targets for prerelease requirement: %v", edges)
+	}
+}

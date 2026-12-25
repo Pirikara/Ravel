@@ -14,7 +14,7 @@ const (
 )
 
 var rubyRuntimeDependencyCall = regexp.MustCompile(`^s\.(?:add_runtime_dependency|add_dependency)\(%q<([A-Za-z0-9][A-Za-z0-9_.-]{0,127})>\.freeze, \[(.*)\]\)$`)
-var rubyRequirementLiteral = regexp.MustCompile(`^"((?:>=|<=|~>|!=|=|>|<) [0-9]+(?:\.[0-9]+)*)"\.freeze$`)
+var rubyRequirementLiteral = regexp.MustCompile(`^"((?:>=|<=|~>|!=|=|>|<) [0-9]+(?:\.[0-9A-Za-z]+)*)"(?:\.freeze)?$`)
 
 type rubyInstalledRecord struct {
 	component    model.Component
@@ -149,13 +149,102 @@ func rubyGemHome(filename string) string {
 	return home
 }
 
+var rubyGeneratedField = regexp.MustCompile(`^s\.[a-z_]+[ \t]*=[ \t]*[^=]`)
+
+// RubyGems used to emit two untyped fallback lists for clients without
+// separate runtime and development APIs. Recognize only exact repetitions
+// of the typed calls. Never interpret an arbitrary Ruby conditional.
+func rubyCompatibilityBlock(lines []string, guard int) (int, int, bool) {
+	// Only accept an outermost constructor with ordinary generated fields
+	// before the guard. A surrounding condition could suppress the entire spec.
+	constructor := false
+	for _, raw := range lines[:guard] {
+		line := strings.TrimSpace(raw)
+		switch {
+		case line == "", strings.HasPrefix(line, "#"):
+		case !constructor && line == "Gem::Specification.new do |s|":
+			constructor = true
+		case constructor && rubyGeneratedField.MatchString(line):
+		default:
+			return 0, 0, false
+		}
+	}
+	if !constructor {
+		return 0, 0, false
+	}
+	i := guard + 1
+	take := func(want string) bool {
+		for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
+			i++
+		}
+		if i == len(lines) || strings.TrimSpace(lines[i]) != want {
+			return false
+		}
+		i++
+		return true
+	}
+	if !take("s.specification_version = 4") || !take("if Gem::Version.new(Gem::VERSION) >= Gem::Version.new('1.2.0') then") {
+		return 0, 0, false
+	}
+	var fallback []string
+	for i < len(lines) {
+		line := strings.TrimSpace(lines[i])
+		method, args, found := strings.Cut(line, "(")
+		if !found || (method != "s.add_runtime_dependency" && method != "s.add_development_dependency") {
+			break
+		}
+		if len(fallback) >= maxRubyDependenciesPerSpec {
+			return 0, 0, false
+		}
+		fallback = append(fallback, "s.add_dependency("+args)
+		i++
+	}
+	first := i
+	for range 2 {
+		if !take("else") {
+			return 0, 0, false
+		}
+		for _, call := range fallback {
+			if !take(call) {
+				return 0, 0, false
+			}
+		}
+		if !take("end") {
+			return 0, 0, false
+		}
+	}
+	last := i
+	// The constructor also needs a closing end.
+	if !take("end") {
+		return 0, 0, false
+	}
+	for _, raw := range lines[i:] {
+		if line := strings.TrimSpace(raw); line != "" && !strings.HasPrefix(line, "#") {
+			return 0, 0, false
+		}
+	}
+	return first, last, true
+}
+
 func parseRubyRuntimeDependencies(record rubyInstalledRecord) ([]rubyInstalledDependency, []model.Issue, int) {
 	var dependencies []rubyInstalledDependency
 	var issues []model.Issue
 	calls := 0
-	for i, line := range strings.Split(string(record.metadata), "\n") {
+	lines := strings.Split(string(record.metadata), "\n")
+	var fallbackStart, fallbackEnd int
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if trimmed == "if s.respond_to? :specification_version then" {
+			start, end, ok := rubyCompatibilityBlock(lines, i)
+			if !ok {
+				return nil, []model.Issue{{Code: "ruby_installed_dependency_unparsed", Name: record.component.Name, Line: i + 1}}, calls
+			}
+			fallbackStart, fallbackEnd = start, end
+		}
 		if !strings.HasPrefix(trimmed, "s.add_runtime_dependency") && !strings.HasPrefix(trimmed, "s.add_dependency") {
+			continue
+		}
+		if i >= fallbackStart && i < fallbackEnd {
 			continue
 		}
 		calls++
@@ -173,7 +262,8 @@ func parseRubyRuntimeDependencies(record rubyInstalledRecord) ([]rubyInstalledDe
 			valid := true
 			for _, raw := range strings.Split(match[2], ", ") {
 				constraint := rubyRequirementLiteral.FindStringSubmatch(raw)
-				if constraint == nil {
+				// Unfrozen strings are supported in the verified typed branch.
+				if constraint == nil || (i >= fallbackStart && !strings.HasSuffix(raw, ".freeze")) {
 					valid = false
 					break
 				}

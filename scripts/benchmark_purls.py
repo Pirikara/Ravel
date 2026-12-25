@@ -184,7 +184,17 @@ def expected(case, pop, package, record, read_input):
     elif family == 'gem':
         if cid.startswith('bundler-interactions-') and not q:
             return ''  # PATH section
-        if cid == 'gem-archive-embedded-jars-contract':
+        if pop['lifecycle'] in {'installed', 'installed-metadata'}:
+            prefix = case['descriptor']['target']['directory'] + '/'
+            stubs = [line.split() for path in pop['evidence'] if path.endswith('.gemspec')
+                     for line in read_input(path.removeprefix(prefix)).splitlines()
+                     if line.startswith('# stub: ')]
+            platforms = [s[4] for s in stubs if len(s) >= 5 and s[2:4] == [name, version]]
+            if len(platforms) != 1:
+                return None
+            if platforms[0] != 'ruby':
+                q['platform'] = platforms[0]
+        elif cid == 'gem-archive-embedded-jars-contract':
             q['platform'] = 'java'
         elif pop['lifecycle'] != 'artifact':
             # Use the source line for platform variants when the contract

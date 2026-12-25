@@ -19,3 +19,29 @@ func TestNumericRubyGemsRequirementBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseAgainstPrereleaseRequirement(t *testing.T) {
+	for _, tc := range []struct {
+		version, requirement string
+		want                 bool
+	}{
+		{"4.2.0", ">= 4.0.0.dev.5", true},
+		{"4", "> 4.0.0.rc1", true},
+		{"4.0", "= 4.0.beta.1", false},
+		{"4.0", "!= 4.0.beta.1", true},
+		{"4.0.1", "< 4.0.2.rc1", true},
+		{"4.0", "<= 4.0.beta.1", false},
+		{"4.0.1", "~> 4.0.0.dev.5", true},
+		{"4.1", "~> 4.0.0.dev.5", false},
+		{"3.10", ">= 4.0.0.dev.5", false},
+	} {
+		if got, known := Match(tc.version, []string{tc.requirement}); !known || got != tc.want {
+			t.Errorf("%s %s got %v, known %v", tc.version, tc.requirement, got, known)
+		}
+	}
+	for _, req := range []string{"4.0..pre", "4.pre.", "4.beta+1", "4.0-pre1", "4.0.0.1dev"} {
+		if _, known := Match("4.2.0", []string{">= " + req}); known {
+			t.Errorf("unexpectedly accepted %q", req)
+		}
+	}
+}
