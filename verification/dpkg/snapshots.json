@@ -1,0 +1,86 @@
+{
+  "oracle": "docker.io/library/debian@sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7",
+  "dpkgQuery": "1.22.22",
+  "snapshots": [
+    {
+      "id": "debian-trixie-slim-arm64",
+      "platform": "linux/arm64",
+      "reference": "docker.io/library/debian@sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7",
+      "statusSha256": "ac7907fa55879e94ab8cc75b260e5bf26cc2f87ea7d6afeed6de4750e4bc9dff",
+      "installed": 78,
+      "inventorySha256": "2a14874adf3cf6692c6a8d1152cfec92cf70e979812c841640a889b767c5ef55"
+    },
+    {
+      "id": "debian-trixie-slim-amd64",
+      "platform": "linux/amd64",
+      "reference": "docker.io/library/debian@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea",
+      "statusSha256": "6390ca83b0fc668284a4a42fda22ef80d251510cc49dde9c90c06de70e4b8b39",
+      "installed": 78,
+      "inventorySha256": "9d154939c06a20067d0feb0684ec42223658af33d77fd725fcd5a52d3ec5fc54"
+    },
+    {
+      "id": "debian-bookworm-slim-arm64",
+      "platform": "linux/arm64",
+      "reference": "docker.io/library/debian@sha256:898b9f95fe67a02cfcc6bf94ad4876c4294e434edc9052e858cb430c2af40ec5",
+      "statusSha256": "8d60046fb83c8a9ad05b57c5bb59623d4db0d0fdb5ee4d9c641ecb4145c8945e",
+      "installed": 88,
+      "inventorySha256": "96a60f04eee18c0a00a6b1042bc85b77610db275a99996ae12bead1bbaf42fc3"
+    },
+    {
+      "id": "debian-bookworm-slim-amd64",
+      "platform": "linux/amd64",
+      "reference": "docker.io/library/debian@sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b",
+      "statusSha256": "f03582868a9134f26e377c3813b0b78dad58411ad69602fd06cefe932302a723",
+      "installed": 88,
+      "inventorySha256": "a9d507f93169acdff604ad065c0d9041e28bc488b6331895b9d2e91056192afc"
+    },
+    {
+      "id": "debian-bullseye-slim-arm64",
+      "platform": "linux/arm64",
+      "reference": "docker.io/library/debian@sha256:29e60bc6b8355ce47307cecadb843f25c9a1ee332ed8458039cc435262677bdc",
+      "statusSha256": "fa0de6991b413fc376595960b3ff4c55273880225289f5b91e474051f9392128",
+      "installed": 96,
+      "inventorySha256": "6ca83f0c7f2995b624906492dfb45c6ab02b919a213e0c7339b5cd53592456e7"
+    },
+    {
+      "id": "debian-bullseye-slim-amd64",
+      "platform": "linux/amd64",
+      "reference": "docker.io/library/debian@sha256:70509c95d1857a3704c0a5d92ee2e0adac95f612a9386889d70760bfd7c1ebba",
+      "statusSha256": "4f029b96479cf3829cda6cea74d23eb837fde90d1394a81b825e12c14322c04d",
+      "installed": 96,
+      "inventorySha256": "97dc436ccc2bf06531d13f41def977de1992f7c884fd9b8ae358e065bbe148b7"
+    },
+    {
+      "id": "ubuntu-24.04-arm64",
+      "platform": "linux/arm64",
+      "reference": "docker.io/library/ubuntu@sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563",
+      "statusSha256": "99dc9fbb0e47c0a1e5047d10555d09709585abaa5a6e442d39803bd55d8b4cce",
+      "installed": 92,
+      "inventorySha256": "29d80ff4c06667d42f3cb82c04953e01f5522ce2b5ce2bcfc06f88fda8abb7ab"
+    },
+    {
+      "id": "ubuntu-24.04-amd64",
+      "platform": "linux/amd64",
+      "reference": "docker.io/library/ubuntu@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a",
+      "statusSha256": "1a56451f0438b69c2709ac4f0849a579168cde99e1c971005aac239d21c37dd9",
+      "installed": 92,
+      "inventorySha256": "47aa13c25f6e3361f42e930209772e3d8e52156838d294d35a2661db5be11b82"
+    },
+    {
+      "id": "ubuntu-22.04-arm64",
+      "platform": "linux/arm64",
+      "reference": "docker.io/library/ubuntu@sha256:477286735e8d748f06cd3ed2891148bf5cdd1cd1651f1ec6931b79b5d308c056",
+      "statusSha256": "f780e12418c1d08fde0a2a185f86de35bfe917aa3936560691f3699f553a0163",
+      "installed": 101,
+      "inventorySha256": "ba1da223c980371ae5edc6aff23f59a68ae5ac3205acf0e6cf4a6e192bf6fd85"
+    },
+    {
+      "id": "ubuntu-22.04-amd64",
+      "platform": "linux/amd64",
+      "reference": "docker.io/library/ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591",
+      "statusSha256": "08bb9d13dec877974e764ce047e99e46ad87a1a67c0231924d7fc0dbb7737756",
+      "installed": 101,
+      "inventorySha256": "b6f3a2e742b74ba0d56b1de209f0ee9cdd9481310a600a030344bc596c91af65"
+    }
+  ]
+}
