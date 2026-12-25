@@ -48,7 +48,7 @@ type imageProjectFile struct {
 // unrelated project trees must not exhaust the slots for installed evidence.
 // Use the same bounds when reading each layer and merging the final image.
 type imageProjectBudgets struct {
-	project, npmHidden, pythonURL imageFileBudget
+	project, nodeHidden, pythonURL imageFileBudget
 }
 
 type imageFileBudget struct {
@@ -58,9 +58,9 @@ type imageFileBudget struct {
 func newImageProjectBudgets() imageProjectBudgets {
 	locks := imageFileBudget{maxImageProjectFiles, maxImageProjectTotal, maxImageProjectFileBytes}
 	return imageProjectBudgets{
-		project:   locks,
-		npmHidden: locks,
-		pythonURL: imageFileBudget{maxPythonMetadataFiles, 16 << 20, common.MaxPythonDirectURLBytes},
+		project:    locks,
+		nodeHidden: locks,
+		pythonURL:  imageFileBudget{maxPythonMetadataFiles, 16 << 20, common.MaxPythonDirectURLBytes},
 	}
 }
 
@@ -68,12 +68,16 @@ func isInstalledNPMLock(name string) bool {
 	return path.Base(name) == ".package-lock.json" && path.Base(path.Dir(name)) == "node_modules"
 }
 
+func isInstalledPNPMLock(name string) bool {
+	return name == "node_modules/.pnpm/lock.yaml" || strings.HasSuffix(name, "/node_modules/.pnpm/lock.yaml")
+}
+
 func (b *imageProjectBudgets) forPath(name string) *imageFileBudget {
 	switch {
 	case path.Base(name) == "direct_url.json":
 		return &b.pythonURL
-	case isInstalledNPMLock(name):
-		return &b.npmHidden
+	case isInstalledNPMLock(name), isInstalledPNPMLock(name):
+		return &b.nodeHidden
 	default:
 		return &b.project
 	}
@@ -123,6 +127,7 @@ func (o omittedGradleLocks) suppressUncertainFallbacks(files map[string]imagePro
 }
 
 type imageLockDocument struct {
+	storePaths           map[string]string
 	name, scope, manager string
 	doc                  model.Document
 	origins              map[string][]model.Origin
@@ -136,6 +141,10 @@ func imageLockManager(name string) string {
 	switch base {
 	case "package-lock.json", "npm-shrinkwrap.json", ".package-lock.json":
 		return "npm"
+	case "lock.yaml":
+		if isInstalledPNPMLock(name) {
+			return "pnpm"
+		}
 	case "pnpm-lock.yaml":
 		return "pnpm"
 	case "yarn.lock":
@@ -204,7 +213,7 @@ func isImageProjectFile(name string) bool {
 	if path.Base(name) == "direct_url.json" && python.IsInstalledMetadataPath(path.Join(path.Dir(name), "METADATA")) {
 		return true
 	}
-	if isInstalledNPMLock(name) {
+	if isInstalledNPMLock(name) || isInstalledPNPMLock(name) {
 		return true
 	}
 	for _, part := range strings.Split(name, "/") {
@@ -364,7 +373,13 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 				scope = filepath.ToSlash(filepath.Dir(unified))
 			}
 		}
-		parsed, err := collectImageLock(manager, filepath.Join(root, relative), project, root)
+		var parsed model.Document
+		var storePaths map[string]string
+		if isInstalledPNPMLock(name) {
+			parsed, storePaths, err = pnpm.CollectVirtualStore(filepath.Join(root, relative), project)
+		} else {
+			parsed, err = collectImageLock(manager, filepath.Join(root, relative), project, root)
+		}
 		if err != nil {
 			issues = append(issues, model.Issue{Code: "image_lockfile_invalid", Name: name})
 			continue
@@ -437,7 +452,10 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 		if isInstalledNPMLock(name) {
 			scope = path.Dir(scope)
 		}
-		lock := imageLockDocument{name: name, scope: scope, manager: manager, doc: parsed, origins: map[string][]model.Origin{}, development: map[string][]model.Development{}}
+		lock := imageLockDocument{
+			name: name, scope: scope, manager: manager, doc: parsed, storePaths: storePaths,
+			origins: map[string][]model.Origin{}, development: map[string][]model.Development{},
+		}
 		for _, origin := range parsed.Origins {
 			lock.origins[origin.Occurrence] = append(lock.origins[origin.Occurrence], origin)
 		}

@@ -143,6 +143,10 @@ func sameImporterSpecifiers(locked map[string]imported, declared map[string]stri
 }
 
 func Collect(file, project string) (model.Document, error) {
+	return collect(file, project, nil)
+}
+
+func collect(file, project string, storePaths map[string]string) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return model.Document{}, err
@@ -234,7 +238,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				base := strings.SplitN(normalized, "(", 2)[0]
 				snap := snapshot{Dependencies: pkg.Dependencies, OptionalDependencies: pkg.OptionalDependencies}
-				byKey[normalized] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, base, pkg, snap)
+				byKey[normalized] = addPackage(&doc, file, storePaths, lockEvidence, documentIndex, "packages", key, base, pkg, snap)
 			}
 		} else {
 			hasSnapshot := make(map[string]bool, len(lock.Snapshots))
@@ -250,7 +254,7 @@ func Collect(file, project string) (model.Document, error) {
 					runtimeRecords[key] = false
 					continue
 				}
-				occ := addPackage(&doc, file, lockEvidence, documentIndex, "snapshots", key, base, pkg, snap)
+				occ := addPackage(&doc, file, storePaths, lockEvidence, documentIndex, "snapshots", key, base, pkg, snap)
 				byKey[key] = occ
 			}
 			for key, pkg := range lock.Packages {
@@ -258,7 +262,7 @@ func Collect(file, project string) (model.Document, error) {
 					if _, _, ok := runtimeKey(key); ok {
 						runtimeRecords[key] = false
 					} else {
-						byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
+						byKey[key] = addPackage(&doc, file, storePaths, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
 					}
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unreachable_graph", Name: "package without snapshot"})
 				}
@@ -380,8 +384,11 @@ func Collect(file, project string) (model.Document, error) {
 	return doc, nil
 }
 
-func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSource, documentIndex int, field, key, base string, pkg packageEntry, snap snapshot) occurrence {
+func addPackage(doc *model.Document, file string, storePaths map[string]string, lockEvidence common.EvidenceSource, documentIndex int, field, key, base string, pkg packageEntry, snap snapshot) occurrence {
 	identity, ok := identifyPackage(base, pkg)
+	if !ok && storePaths != nil {
+		identity, ok = storeDirectory(base, pkg)
+	}
 	if !ok {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "invalid package key"})
 		return occurrence{}
@@ -397,7 +404,19 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 	metadataEvidence := lockEvidence.At(metadataPointer)
 	platform := strings.Join(append(append(append([]string{}, pkg.OS...), pkg.CPU...), pkg.Libc...), "/")
 	component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Platform: platform, Hashes: common.Integrity(pkg.Resolution.Integrity), Evidence: []model.Evidence{ev}}
-	if identity.directory {
+	// An absent version is usable only for a local snapshot whose exact
+	// locator can be paired with an independently observed manifest.
+	if storePaths != nil && (version != "" || identity.localPath != "") &&
+		(pkg.Name == "" || pkg.Name == name) && (pkg.Version == "" || pkg.Version == version) {
+		storePaths[ref] = storeManifest(key, name)
+	}
+	if storePaths != nil && identity.localPath != "" {
+		// File locators can embed build-machine paths. Retain the lock digest
+		// and section, never import the path as a location in the image.
+		component.Evidence[0].Pointer = fmt.Sprintf("/documents/%d/%s", documentIndex, field)
+		metadataEvidence.Pointer = fmt.Sprintf("/documents/%d/packages", documentIndex)
+		doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", Status: "declared", Evidence: metadataEvidence})
+	} else if identity.directory {
 		component.Kind = "application"
 		if component.Version == "" && !collectLocalIdentity(doc, file, identity.localPath, &component) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "local_package_identity_unresolved", Name: name})
