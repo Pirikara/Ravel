@@ -100,11 +100,15 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 			nestedCounts[entry.Name]++
 		}
 	}
+	var bundled Embedded
 	reportedDuplicates := map[string]bool{}
 	for _, entry := range archive.File {
 		name := entry.Name
 		condition, ok := nestedJARCondition(name)
 		if !ok {
+			// A library elsewhere in the archive is still bundled, but
+			// its location does not establish a runtime dependency.
+			bundled.ReadZIP(entry)
 			continue
 		}
 		if nestedCounts[name] > 1 {
@@ -151,6 +155,7 @@ func collectArchive(archive *zip.Reader, wholeHash, file, project string) (model
 		}
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_source", Name: component.Name})
 	}
+	bundled.Append(&doc)
 	common.Finalize(&doc)
 	return doc, nil
 }

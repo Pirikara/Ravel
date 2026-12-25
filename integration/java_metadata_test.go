@@ -173,3 +173,60 @@ func TestJavaEmbeddedPOM(t *testing.T) {
 	}
 	t.Fatal(doc)
 }
+
+func TestJavaBundledOutsideClasspath(t *testing.T) {
+	jar := embeddedZIP(t, gemTestEntry{"META-INF/maven/org.example/leaf/pom.properties", []byte("groupId=org.example\nartifactId=leaf\nversion=2.4\n")})
+	unknown := embeddedZIP(t, gemTestEntry{"org/example/Unknown.class", []byte("fixture")})
+	payload := embeddedZIP(t,
+		gemTestEntry{"WEB-INF/lib/leaf.jar", jar},
+		gemTestEntry{"custom/bootstrap.JAR", jar},
+		gemTestEntry{"other/unknown.jar", unknown},
+		gemTestEntry{"invalid.jar", []byte("not a JAR")},
+		gemTestEntry{"resources/plain.jar", embeddedZIP(t, gemTestEntry{"data.json", []byte("{}")})},
+		gemTestEntry{"duplicate.jar", jar}, gemTestEntry{"duplicate.jar", unknown},
+	)
+	dir := t.TempDir()
+	war := filepath.Join(dir, "app.war")
+	qualityWrite(t, war, payload)
+	layout := ociTestLayout(t)
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "arm64", []ociTestLayer{{entries: []ociTestEntry{{name: "opt/app.war", data: payload}}}}))
+	digest := sha256.Sum256(jar)
+	for _, target := range []string{war, layout} {
+		doc, out, code := ociTestScan(t, target)
+		if code != 0 || len(doc.Components) != 4 || !hasArchiveIssue(doc, "archive_inventory_partial") {
+			t.Fatalf("scan %s: %d %s components=%d issues=%v", target, code, out, len(doc.Components), doc.Coverage.Issues)
+		}
+		ids := map[string]string{}
+		for _, c := range doc.Components {
+			pointer := c.Evidence[0].Pointer
+			ids[pointer] = c.ID
+			switch pointer {
+			case "/WEB-INF/lib/leaf.jar", "/custom/bootstrap.JAR":
+				if c.PURL != "pkg:maven/org.example/leaf@2.4" || len(c.Hashes) != 1 || c.Hashes[0].Content != hex.EncodeToString(digest[:]) {
+					t.Fatal(c)
+				}
+			case "/other/unknown.jar":
+				if c.Name != "unknown.jar" || c.Version != "" || c.PURL != "" || c.Kind != "file" {
+					t.Fatal(c)
+				}
+			case "/":
+			default:
+				t.Fatalf("unexpected archive member %s", pointer)
+			}
+		}
+		edges := map[string]int{}
+		for _, e := range doc.Edges {
+			if e.From == ids["/"] {
+				edges[e.Kind+":"+e.To]++
+			}
+		}
+		if len(edges) != 4 || edges["depends_on:"+ids["/WEB-INF/lib/leaf.jar"]] != 1 {
+			t.Fatalf("wrong classpath: %v %v", edges, ids)
+		}
+		for _, p := range []string{"/WEB-INF/lib/leaf.jar", "/custom/bootstrap.JAR", "/other/unknown.jar"} {
+			if edges["contains:"+ids[p]] != 1 {
+				t.Fatalf("missing containment for %s: %v", p, edges)
+			}
+		}
+	}
+}
