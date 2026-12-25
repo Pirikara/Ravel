@@ -16,3 +16,12 @@ func TestInstalledPackageKeepsRecordedTokenNamedArtifact(t *testing.T) {
 		t.Fatal("recorded source missing from PURL", doc.Components)
 	}
 }
+
+func TestInstalledPackageRejectsAmbiguousFields(t *testing.T) {
+	for _, key := range []string{"name", "version", "_resolved", "dependencies", "optionalDependencies", "peerDependencies", "repository", "license", "licenses"} {
+		data := []byte(`{"name":"pkg","version":"1.0.0","` + key + `":"first","` + key + `":"second"}`)
+		if _, err := CollectInstalledPackage(data, "package.json", "test", "node_modules/pkg/package.json"); err == nil {
+			t.Errorf("accepted duplicate %q", key)
+		}
+	}
+}
