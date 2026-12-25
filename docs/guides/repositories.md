@@ -68,7 +68,7 @@ WAR, but its runtime relationship is conditional.
 | Python source distribution, wheel or zipped egg | Matching `.dist-info/METADATA` under `vendor/` or `_vendor/` plus a sibling `RECORD` listing an actual Python module or extension. This checks presence, without authenticating the file. |
 | npm tarball | A package manifest and payload in `package/node_modules/`. Nested packages retain their immediate parent. |
 | NuGet or RubyGems | A nested `.nupkg` in NuGet, a nested `.gem` in RubyGems, or a JAR in either payload. Inspection stops at one embedded archive level. |
-| JAR or WAR | JAR files under `BOOT-INF/lib/`, `WEB-INF/lib/` and `WEB-INF/lib-provided/`. |
+| JAR or WAR | Directly bundled JARs. Only `BOOT-INF/lib/`, `WEB-INF/lib/` and `WEB-INF/lib-provided/` imply a dependency. Other locations contribute containment only, with a separate limit of 64 files and 64 MiB in total. |
 
 For a JAR inside a gem or NuGet package, Ravel records the member path and
 SHA-256. A single Maven identity in `pom.properties` can identify the library.

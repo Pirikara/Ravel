@@ -16,7 +16,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-// Embedded retains one level of Java payloads inside other package formats.
+// Embedded retains one level of Java payloads outside known classpath layouts.
 // A single library may consume the entire 64 MiB retention budget.
 type Embedded struct {
 	files common.ArchiveFiles
@@ -96,7 +96,7 @@ func (a *Embedded) Append(doc *model.Document) {
 		return
 	}
 	parent := doc.Components[0]
-	if parent.Kind != "package" {
+	if parent.Kind != "package" && parent.Kind != "application" {
 		return
 	}
 	budget := metadataBudget(8 << 20)
