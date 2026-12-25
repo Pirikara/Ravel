@@ -1223,3 +1223,27 @@ func TestOCILanguageMetadataUnderSameLayerSymlinkRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestOCINodeDuplicateUnusedFields(t *testing.T) {
+	const base = "app/node_modules/"
+	layout := ociTestLayout(t)
+	image := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
+		{name: base + "client/package.json", data: []byte(`{"name":"client","version":"1.0.0","main":"a.js","dependencies":{"main":"2.0.0"},"main":"b.js"}`)},
+		{name: base + "main/package.json", data: []byte(`{"name":"main","version":"2.0.0","scripts":{},"scripts":{"test":"example"}}`)},
+	}}})
+	ociTestIndex(t, layout, image)
+	doc, output, code := ociTestScan(t, layout)
+	if code != 0 || doc.Coverage.Packages != 2 {
+		t.Fatalf("unexpected inventory: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
+	}
+	purls := map[string]string{}
+	for _, c := range doc.Components {
+		purls[c.ID] = c.PURL
+	}
+	for _, edge := range doc.Edges {
+		if edge.Kind == "depends_on" && purls[edge.From] == "pkg:npm/client@1.0.0" && purls[edge.To] == "pkg:npm/main@2.0.0" {
+			return
+		}
+	}
+	t.Fatalf("missing dependency between installed packages: %#v", doc.Edges)
+}

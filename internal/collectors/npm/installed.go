@@ -85,7 +85,7 @@ func CollectInstalledPackage(data []byte, source, project, metadataPath string) 
 	if len(data) > MaxInstalledPackageJSONBytes || !IsInstalledPackagePath(metadataPath) {
 		return model.Document{}, errors.New("invalid installed Node package path or size")
 	}
-	manifest, err := decodeUniqueObject(data)
+	manifest, err := decodeInstalledManifest(data)
 	if err != nil {
 		return model.Document{}, errors.New("invalid installed Node package manifest")
 	}
@@ -172,7 +172,24 @@ func IsSystemNodePackagePath(name string) bool {
 	return ok
 }
 
+// Only fields used to build the inventory must be unambiguous. An unrelated
+// repeated entry point or script must not erase a package and its edges.
+func decodeInstalledManifest(data []byte) (map[string]json.RawMessage, error) {
+	return decodeUniqueFields(data, func(key string) bool {
+		switch key {
+		case "name", "version", "_resolved", "dependencies", "optionalDependencies", "peerDependencies", "repository", "license", "licenses":
+			return true
+		}
+		return false
+	})
+}
+
 func decodeUniqueObject(data []byte) (map[string]json.RawMessage, error) {
+	// Every key in a dependency map is a package name.
+	return decodeUniqueFields(data, nil)
+}
+
+func decodeUniqueFields(data []byte, keep func(string) bool) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	opening, err := decoder.Token()
 	if err != nil || opening != json.Delim('{') {
@@ -195,7 +212,9 @@ func decodeUniqueObject(data []byte) (map[string]json.RawMessage, error) {
 		if err := decoder.Decode(&value); err != nil {
 			return nil, err
 		}
-		object[key] = value
+		if keep == nil || keep(key) {
+			object[key] = value
+		}
 	}
 	closing, err := decoder.Token()
 	if err != nil || closing != json.Delim('}') {

@@ -40,7 +40,7 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 	}
 	seen := map[string]bool{}
 	for _, record := range records {
-		fields, err := decodeUniqueObject(record.Metadata)
+		fields, err := decodeInstalledManifest(record.Metadata)
 		if err != nil {
 			continue // CollectInstalledPackage already validated the JSON.
 		}
