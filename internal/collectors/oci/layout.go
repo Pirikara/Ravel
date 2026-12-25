@@ -267,6 +267,11 @@ func CollectWithCache(layout, project, requestedPlatform string, cache *Analysis
 	return doc, err
 }
 
+type databaseState struct {
+	data  []byte
+	layer string
+}
+
 func collectImageChoice(layout, project string, sources []string, choice imageChoice) (model.Document, error) {
 	var err error
 	var rLibraryRoots []rLibraryRoot
@@ -278,10 +283,6 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		startupPaths, startupIssues = rStartupPaths(choice.config.Config.Env)
 		rLibraryIssues = append(rLibraryIssues, startupIssues...)
 	}
-	type databaseState struct {
-		data  []byte
-		layer string
-	}
 	databases := map[string]databaseState{}
 	osReleases := map[string]osReleaseState{}
 	dpkgLists := map[string]dpkgFileListState{}
@@ -289,6 +290,8 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	dpkgELFLimited := false
 	pythonMetadata := map[string]databaseState{}
 	setuptoolsVendor := map[string]databaseState{}
+	pythonBundles := map[string]databaseState{}
+	var bundleLimited bool
 	pythonEggRequirements := map[string]pythonEggRequirementsState{}
 	pythonEggRequirementsBytes := 0
 	pythonEggRequirementsLines := 0
@@ -381,7 +384,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				}
 			}
 		}
-		for _, metadata := range []map[string]databaseState{pythonMetadata, setuptoolsVendor, pipVendor, nodeMetadata, rubySpecs, rDescriptions, wordpressHeaders} {
+		for _, metadata := range []map[string]databaseState{pythonMetadata, setuptoolsVendor, pythonBundles, pipVendor, nodeMetadata, rubySpecs, rDescriptions, wordpressHeaders} {
 			for name := range metadata {
 				for current := name; ; current = path.Dir(current) {
 					relevantPaths[current] = true
@@ -524,9 +527,13 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				osReleases[name] = osReleaseState{data: update.data, link: update.link, layer: layer.Digest}
 			}
 		}
-		// Replacing a file with a directory removes that exact binary.
+		// Replacing a file with a directory removes that exact file.
 		// A directory metadata update leaves the children intact.
 		for _, name := range change.directoryEntries {
+			delete(pythonBundles, name)
+			delete(pythonMetadata, name)
+			delete(setuptoolsVendor, name)
+			delete(pipVendor, name)
 			delete(dpkgLists, name)
 			delete(elfBinaries, name)
 			delete(rustBinaries, name)
@@ -605,7 +612,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			if removed == "." || removed == redisBinaryPath || strings.HasPrefix(redisBinaryPath, removed+"/") {
 				redisBinary = nil
 			}
-			for _, metadata := range []map[string]databaseState{pythonMetadata, setuptoolsVendor, pipVendor, nodeMetadata, rubySpecs, rDescriptions, wordpressHeaders} {
+			for _, metadata := range []map[string]databaseState{pythonMetadata, setuptoolsVendor, pythonBundles, pipVendor, nodeMetadata, rubySpecs, rDescriptions, wordpressHeaders} {
 				for name := range metadata {
 					if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
 						delete(metadata, name)
@@ -748,6 +755,15 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		}
 		dpkgNodeListLimited = dpkgNodeListLimited || change.dpkgNodeListLimited
 		dpkgELFLimited = dpkgELFLimited || change.dpkgELFLimited
+		if !bundleLimited {
+			for name, data := range change.pythonBundles.files {
+				pythonBundles[name] = databaseState{data: data, layer: layer.Digest}
+			}
+			if change.pythonBundles.limited || pythonBundleLimitExceeded(pythonBundles) {
+				bundleLimited = true
+				clear(pythonBundles)
+			}
+		}
 		for name, data := range change.setuptoolsVendor {
 			setuptoolsVendor[name] = databaseState{data: data, layer: layer.Digest}
 		}
@@ -1260,6 +1276,11 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		installedRecords = append(installedRecords, record)
 	}
 	python.LinkInstalledRequirements(&doc, installedRecords)
+	if bundleLimited {
+		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "python_vendor_scan_limited"})
+	} else {
+		linkPythonBundles(&doc, project, installedRecords, pythonBundles)
+	}
 	setuptoolsVendorNames := make([]string, 0, len(setuptoolsVendor))
 	for name := range setuptoolsVendor {
 		setuptoolsVendorNames = append(setuptoolsVendorNames, name)
@@ -2003,6 +2024,7 @@ type layerChange struct {
 	dpkgNodeListLimited      bool
 	dpkgELFLimited           bool
 	python                   map[string][]byte
+	pythonBundles            pythonBundleLayer
 	setuptoolsVendor         map[string][]byte
 	pythonEggRequirements    map[string]pythonEggRequirementsState
 	pipVendor                map[string][]byte
@@ -2523,6 +2545,12 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			pythonBytes += len(data)
 			if len(change.python)+len(change.setuptoolsVendor) > maxPythonMetadataFiles || pythonBytes > maxPythonMetadataTotal {
 				return layerChange{}, "", errors.New("OCI layer has too much Python metadata")
+			}
+			continue
+		}
+		if header.Typeflag != tar.TypeDir && isPythonBundlePath(name) {
+			if err := change.pythonBundles.read(reader, header, name); err != nil {
+				return layerChange{}, "", err
 			}
 			continue
 		}
@@ -3160,6 +3188,14 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
 			if nonDirectoryPaths[ancestor] {
 				return layerChange{}, "", fmt.Errorf("OCI system metadata beneath a non-directory entry: %s", ancestor)
+			}
+		}
+	}
+	for name := range change.pythonBundles.files {
+		for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
+			if nonDirectoryPaths[ancestor] {
+				change.pythonBundles.limited = true
+				break
 			}
 		}
 	}
