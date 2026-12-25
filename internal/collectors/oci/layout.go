@@ -527,9 +527,13 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 				osReleases[name] = osReleaseState{data: update.data, link: update.link, layer: layer.Digest}
 			}
 		}
-		// Replacing a file with a directory removes that exact binary.
+		// Replacing a file with a directory removes that exact file.
 		// A directory metadata update leaves the children intact.
 		for _, name := range change.directoryEntries {
+			delete(pythonBundles, name)
+			delete(pythonMetadata, name)
+			delete(setuptoolsVendor, name)
+			delete(pipVendor, name)
 			delete(dpkgLists, name)
 			delete(elfBinaries, name)
 			delete(rustBinaries, name)

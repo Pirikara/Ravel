@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"archive/tar"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -33,6 +34,10 @@ func TestOCIPythonRecordedBundles(t *testing.T) {
 			{name: site + "second-2.0.dist-info/RECORD", data: []byte(row)},
 		}, false},
 		{"metadata_replaced", []ociTestEntry{{name: site + child, data: []byte(contents + "\n")}}, false},
+		{"record_to_directory", []ociTestEntry{{name: parent + "RECORD/", typeflag: tar.TypeDir}}, false},
+		{"metadata_to_directory", []ociTestEntry{{name: site + child + "/", typeflag: tar.TypeDir}}, false},
+		{"owner_to_directory", []ociTestEntry{{name: parent + "METADATA/", typeflag: tar.TypeDir}}, false},
+		{"parent_directory_update", []ociTestEntry{{name: parent, typeflag: tar.TypeDir}}, true},
 		{"record_removed", []ociTestEntry{{name: parent + ".wh.RECORD"}}, false},
 		{"parent_removed", []ociTestEntry{{name: parent + ".wh.METADATA"}}, false},
 		{"child_removed", []ociTestEntry{{name: site + "outer/.wh.private,libs"}}, false},
@@ -80,7 +85,7 @@ func TestOCIPythonRecordedBundles(t *testing.T) {
 				return
 			}
 			line := 2
-			if tc.upper != nil {
+			if tc.name == "new_record" {
 				line = 1
 			}
 			links := 0
