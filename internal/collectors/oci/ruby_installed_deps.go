@@ -149,11 +149,30 @@ func rubyGemHome(filename string) string {
 	return home
 }
 
+var rubyGeneratedField = regexp.MustCompile(`^s\.[a-z_]+[ \t]*=[ \t]*[^=]`)
+
 // RubyGems used to emit two untyped fallback lists for clients without
 // separate runtime and development APIs. Recognize only exact repetitions
 // of the typed calls. Never interpret an arbitrary Ruby conditional.
-func rubyCompatibilityBlock(lines []string) (int, int, bool) {
-	i := 1 // skip the specification_version guard
+func rubyCompatibilityBlock(lines []string, guard int) (int, int, bool) {
+	// Only accept an outermost constructor with ordinary generated fields
+	// before the guard. A surrounding condition could suppress the entire spec.
+	constructor := false
+	for _, raw := range lines[:guard] {
+		line := strings.TrimSpace(raw)
+		switch {
+		case line == "", strings.HasPrefix(line, "#"):
+		case !constructor && line == "Gem::Specification.new do |s|":
+			constructor = true
+		case constructor && rubyGeneratedField.MatchString(line):
+		default:
+			return 0, 0, false
+		}
+	}
+	if !constructor {
+		return 0, 0, false
+	}
+	i := guard + 1
 	take := func(want string) bool {
 		for i < len(lines) && strings.TrimSpace(lines[i]) == "" {
 			i++
@@ -196,7 +215,15 @@ func rubyCompatibilityBlock(lines []string) (int, int, bool) {
 	}
 	last := i
 	// The constructor also needs a closing end.
-	return first, last, take("end")
+	if !take("end") {
+		return 0, 0, false
+	}
+	for _, raw := range lines[i:] {
+		if line := strings.TrimSpace(raw); line != "" && !strings.HasPrefix(line, "#") {
+			return 0, 0, false
+		}
+	}
+	return first, last, true
 }
 
 func parseRubyRuntimeDependencies(record rubyInstalledRecord) ([]rubyInstalledDependency, []model.Issue, int) {
@@ -208,22 +235,22 @@ func parseRubyRuntimeDependencies(record rubyInstalledRecord) ([]rubyInstalledDe
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "if s.respond_to? :specification_version then" {
-			start, end, ok := rubyCompatibilityBlock(lines[i:])
+			start, end, ok := rubyCompatibilityBlock(lines, i)
 			if !ok {
 				return nil, []model.Issue{{Code: "ruby_installed_dependency_unparsed", Name: record.component.Name, Line: i + 1}}, calls
 			}
-			fallbackStart, fallbackEnd = i+start, i+end
+			fallbackStart, fallbackEnd = start, end
 		}
 		if !strings.HasPrefix(trimmed, "s.add_runtime_dependency") && !strings.HasPrefix(trimmed, "s.add_dependency") {
+			continue
+		}
+		if i >= fallbackStart && i < fallbackEnd {
 			continue
 		}
 		calls++
 		if calls > maxRubyDependenciesPerSpec {
 			issues = append(issues, model.Issue{Code: "ruby_installed_dependency_scan_limited", Name: record.component.Name})
 			break
-		}
-		if i >= fallbackStart && i < fallbackEnd {
-			continue
 		}
 		match := rubyRuntimeDependencyCall.FindStringSubmatch(trimmed)
 		if match == nil {
