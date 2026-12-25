@@ -132,7 +132,8 @@ func TestOCIDotnetManagedAssemblySizeBoundary(t *testing.T) {
 		wantEvidence bool
 	}{
 		{name: "official_runtime_sized", size: 17080104, wantEvidence: true},
-		{name: "above_limit", size: (20 << 20) + 1},
+		{name: "large_compiler", size: (20 << 20) + 1, wantEvidence: true},
+		{name: "above_limit", size: (64 << 20) + 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assembly := make([]byte, test.size)

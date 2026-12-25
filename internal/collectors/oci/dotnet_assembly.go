@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	maxDotnetAssemblyBytes      = 20 << 20
-	maxDotnetAssemblyLayerBytes = 128 << 20
+	maxDotnetAssemblyBytes      = 64 << 20
+	maxDotnetSDKReserveBytes    = 20 << 20
+	maxDotnetAssemblyLayerBytes = 512 << 20
 	maxDotnetAssemblyFiles      = 20000
 )
 

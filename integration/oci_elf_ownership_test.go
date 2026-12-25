@@ -74,6 +74,8 @@ func TestOCIELFDPKGOwnership(t *testing.T) {
 	status := ociTestEntry{name: "var/lib/dpkg/status", data: []byte(elfOwnerStatus)}
 	list := ociTestEntry{name: elfOwnerInfo + ".list", data: []byte("/usr\n/" + elfOwnerTool + "\n")}
 	sum := ociTestEntry{name: elfOwnerInfo + ".md5sums", data: fmt.Appendf(nil, "%x  %s\n", md5.Sum(data), elfOwnerTool)}
+	largeList := ociTestEntry{name: list.name, data: append(bytes.Repeat([]byte("/usr/share/data/entry\n"), 55000), list.data...)}
+	largeSums := ociTestEntry{name: sum.name, data: append(bytes.Repeat([]byte("00000000000000000000000000000000  usr/share/data/entry\n"), 22000), sum.data...)}
 	base := []ociTestEntry{status, list, sum, tool}
 	other := ociTestEntry{name: status.name, data: []byte(elfOwnerStatus + strings.Replace(elfOwnerStatus, "quartz-tools", "other", 1))}
 	alias := ociTestEntry{name: "bin", typeflag: tar.TypeSymlink, linkname: "usr/bin"}
@@ -87,6 +89,7 @@ func TestOCIELFDPKGOwnership(t *testing.T) {
 		issue        string
 	}{
 		{"exact", base, nil, true, ""},
+		{"large ownership records", []ociTestEntry{status, largeList, largeSums, tool}, nil, true, ""},
 		{"later metadata", []ociTestEntry{tool}, base[:3], true, ""},
 		{"checksum alone", []ociTestEntry{status, tool, sum}, nil, true, ""},
 		{"status fragment", []ociTestEntry{{name: "var/lib/dpkg/status.d/quartz-tools", data: status.data}, {name: "var/lib/dpkg/status.d/quartz-tools.md5sums", data: sum.data}, tool}, nil, true, ""},

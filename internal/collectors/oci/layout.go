@@ -2091,7 +2091,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	condaMetadataBytes := 0
 	composerPackageBytes := 0
 	dotnetDepsBytes := 0
-	dotnetBudget := dotnetLayerBudget{assembly: maxDotnetAssemblyLayerBytes, sdk: maxDotnetAssemblyBytes}
+	dotnetBudget := dotnetLayerBudget{assembly: maxDotnetAssemblyLayerBytes, sdk: maxDotnetSDKReserveBytes}
 	nodeBytes := 0
 	rubyBytes := 0
 	rBytes := 0
@@ -2280,18 +2280,27 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 				kind = 1
 			}
 			dpkgListFiles[kind]++
-			if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA || header.Size < 0 || header.Size > maxDPKGInfoListBytes || dpkgListFiles[kind] > maxDPKGInfoListFiles || int64(dpkgListBytes[kind])+header.Size > maxDPKGInfoListLayerBytes {
+			limited := header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA ||
+				header.Size < 0 || header.Size > maxDPKGInfoListBytes ||
+				dpkgListFiles[kind] > maxDPKGInfoListFiles ||
+				int64(dpkgListBytes[kind])+header.Size > maxDPKGInfoListLayerBytes
+			var state dpkgFileListState
+			if !limited {
+				// Count bytes read even if a record exceeds the line limit.
+				dpkgListBytes[kind] += int(header.Size)
+				state, err = readDPKGFileList(reader, header.Size, kind == 1)
+				limited = errors.Is(err, errDPKGInfoLineLimit)
+				if err != nil && !limited {
+					return layerChange{}, "", fmt.Errorf("invalid OCI dpkg file list entry: %w", err)
+				}
+			}
+			if limited {
 				if kind == 0 {
 					change.dpkgNodeListLimited = true
 				}
 				change.dpkgELFLimited = true
 				continue
 			}
-			state, err := readDPKGFileList(reader, header.Size, kind == 1)
-			if err != nil {
-				return layerChange{}, "", fmt.Errorf("invalid OCI dpkg file list entry: %w", err)
-			}
-			dpkgListBytes[kind] += len(state.data)
 			change.dpkgLists[name] = state
 			continue
 		}
@@ -2470,8 +2479,10 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					state.status = "scan_limited"
 					change.dotnetAssemblyLimited = true
 				default:
-					data, err := io.ReadAll(io.LimitReader(reader, maxDotnetAssemblyBytes+1))
-					if err != nil || len(data) != int(header.Size) {
+					// The layer budget is cumulative. Retain only the parsed identity
+					// and digest, and avoid growing a second copy of a large DLL.
+					data := make([]byte, int(header.Size))
+					if _, err := io.ReadFull(reader, data); err != nil {
 						return layerChange{}, "", errors.New("invalid OCI .NET assembly entry")
 					}
 					state = inspectDotnetAssembly(data)
