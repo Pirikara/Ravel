@@ -34,7 +34,7 @@ func recordDPKGOwners(doc *model.Document, owners common.FileOwners, files map[s
 			continue
 		}
 		matches := index.matches(name)
-		if len(matches) == 0 || len(matches) == 1 && matches[0].Context == "metadata=dpkg-control-record" {
+		if len(matches) == 0 {
 			continue
 		}
 		recordDPKGPackage(owners, files, base, matches)

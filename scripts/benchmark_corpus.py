@@ -418,6 +418,12 @@ def in_population(component, pop, evidence):
         return artifact
     if artifact:
         return False
+    # Control records can document a package without recording installation.
+    if any(e.get('collector') == 'dpkg-control-record' or
+           (e.get('collector') == 'dpkg-status-fragment' and
+            'status=installed' not in component.get('context', '').split(';'))
+           for e in component.get('evidence', [])):
+        return pop['lifecycle'] == 'installed-metadata'
     installed = any(e.get('collector') in INSTALLED for e in component.get('evidence', []))
     if pop['lifecycle'] not in {'installed', 'installed-metadata'}:
         return not installed

@@ -93,6 +93,7 @@ func TestOCIELFDPKGOwnership(t *testing.T) {
 		{"later metadata", []ociTestEntry{tool}, base[:3], true, ""},
 		{"checksum alone", []ociTestEntry{status, tool, sum}, nil, true, ""},
 		{"status fragment", []ociTestEntry{{name: "var/lib/dpkg/status.d/quartz-tools", data: status.data}, {name: "var/lib/dpkg/status.d/quartz-tools.md5sums", data: sum.data}, tool}, nil, true, ""},
+		{"statusless fragment", []ociTestEntry{{name: "var/lib/dpkg/status.d/quartz-tools", data: []byte(strings.Replace(elfOwnerStatus, "Status: install ok installed\n", "", 1))}, {name: "var/lib/dpkg/status.d/quartz-tools.md5sums", data: sum.data}, tool}, nil, false, ""},
 		{"merged usr", []ociTestEntry{status, shortList, shortSum, alias, tool}, nil, true, ""},
 		{"no alias", []ociTestEntry{status, shortList, shortSum, tool}, nil, false, ""},
 		{"no metadata", []ociTestEntry{status, tool}, nil, false, ""},

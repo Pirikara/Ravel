@@ -178,7 +178,7 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 			context = "metadata=" + p.collector
 		}
 		doc.Components = append(doc.Components, model.Component{SourcePackage: p.sourcePackage(), ID: p.ref, Kind: "package", Name: p.name, Version: p.version, Platform: p.arch, Context: context, Evidence: []model.Evidence{p.evidence(p.line)}})
-		if p.collector == "dpkg-control-record" {
+		if p.status == "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dpkg_installation_status_unverified", Name: p.name, Line: p.line})
 		} else {
 			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: p.ref, Kind: "installed", Evidence: p.evidence(p.line)})
@@ -286,6 +286,27 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 	return doc, nil
 }
 
+// Validate selection, error flag and current state separately. In particular,
+// an unknown state must not look like a successful scan of an empty database.
+func validStatus(words []string) bool {
+	if len(words) != 3 {
+		return false
+	}
+	switch words[0] {
+	case "unknown", "install", "hold", "deinstall", "purge":
+	default:
+		return false
+	}
+	if words[1] != "ok" && words[1] != "reinstreq" {
+		return false
+	}
+	switch words[2] {
+	case "not-installed", "config-files", "half-installed", "unpacked", "half-configured", "triggers-awaited", "triggers-pending", "installed":
+		return true
+	}
+	return false
+}
+
 func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, error) {
 	var packages []statusPackage
 	var current statusPackage
@@ -303,7 +324,7 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 		}
 		state := strings.Fields(current.status)
 		missingState := allowMissingStatus && !seen["status"]
-		if len(state) != 3 && !missingState {
+		if !missingState && !validStatus(state) {
 			return fmt.Errorf("invalid dpkg Status field near line %d", current.line)
 		}
 		if missingState || state[2] == "installed" {
@@ -329,7 +350,9 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 			continue
 		}
 		if text[0] == ' ' || text[0] == '\t' {
-			if field == "depends" {
+			if field == "status" {
+				return nil, fmt.Errorf("invalid dpkg Status continuation near line %d", line)
+			} else if field == "depends" {
 				current.depends += " " + strings.TrimSpace(text)
 			} else if field == "pre-depends" {
 				current.preDepends += " " + strings.TrimSpace(text)

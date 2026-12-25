@@ -32,6 +32,19 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_dpkg_control_records_do_not_establish_installation(self):
+        gold = [{'id': 'one', 'name': 'sample', 'version': '1.0'}]
+        metadata = case_for(gold, family='deb', lifecycle='installed-metadata')
+        installed = case_for(gold, family='deb', lifecycle='installed')
+        for source in ('dpkg-status-fragment', 'dpkg-control-record'):
+            record = package('one', 'sample', family='deb', collector=source)
+            record['context'] = 'metadata='+source+';image=linux/arm64'
+            self.assertEqual(score([record], metadata)['status'], 'passed')
+            self.assertEqual(score([record], installed)['status'], 'mismatch')
+            if source == 'dpkg-status-fragment':
+                record['context'] = 'status=installed;image=linux/arm64'
+                self.assertEqual(score([record], installed)['status'], 'passed')
+
     def test_archive_parent_and_reference_owner_are_not_interchangeable(self):
         gold = [{'id': key, 'name': key, 'version':'1.0'} for key in ['host','leaf']]
         case = case_for(gold, metrics=['containment_edges', 'archive_references'], lifecycle='artifact')

@@ -468,7 +468,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		if filepath.Base(path) == "modules.txt" && project == "vendor" {
 			project = filepath.Base(filepath.Dir(filepath.Dir(path)))
 		}
-		if filepath.Base(path) == "status" && project == "dpkg" {
+		if isDpkgStatusPath(path) {
 			project = filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
 		}
 		if root, ok := apk.DatabaseRoot(path); ok {
@@ -814,6 +814,10 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
+func isDpkgStatusPath(input string) bool {
+	return strings.HasSuffix("/"+filepath.ToSlash(filepath.Clean(input)), "/var/lib/dpkg/status")
+}
+
 func selectLock(input string, directory bool, requested string) (string, string, error) {
 	managerForFile := func(name string) string {
 		if nuget.IsProject(name) {
@@ -833,7 +837,7 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		}
 		switch name {
 		case "status":
-			if filepath.Base(filepath.Dir(input)) == "dpkg" && filepath.Base(filepath.Dir(filepath.Dir(input))) == "lib" && filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(input)))) == "var" {
+			if requested == "dpkg" || isDpkgStatusPath(input) {
 				return "dpkg"
 			}
 		case "package-lock.json", "npm-shrinkwrap.json":
