@@ -43,9 +43,9 @@ func PythonDirectURL(data []byte, occurrence string, evidence model.Evidence) (m
 		return invalid("python_direct_url_invalid")
 	}
 	origin := model.Origin{Occurrence: occurrence, Status: "recorded_in_install_metadata", Evidence: evidence}
-	if record.Directory != nil {
+	if record.Directory != nil || (record.Archive != nil && strings.HasPrefix(strings.ToLower(record.URL), "file:")) {
 		u, err := url.Parse(record.URL)
-		if err != nil || u.Scheme != "file" || !strings.HasPrefix(u.Path, "/") || u.Host != "" && u.Host != "localhost" {
+		if err != nil || u.Scheme != "file" || !strings.HasPrefix(u.Path, "/") || u.User != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) {
 			return invalid("python_direct_url_invalid")
 		}
 		origin.Kind = "local" // The original build-machine path is not a current package location.

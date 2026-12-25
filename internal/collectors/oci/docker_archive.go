@@ -139,11 +139,17 @@ func collectLegacyDockerArchive(archive, project, platform string) (model.Docume
 			if err != nil {
 				return model.Document{}, err
 			}
-			var prefix [2]byte
-			_, readErr := io.ReadFull(probe, prefix[:])
+			var prefix [4]byte
+			n, readErr := io.ReadFull(probe, prefix[:])
 			_ = probe.Close()
-			if readErr == nil && prefix == [2]byte{0x1f, 0x8b} {
+			if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+				return model.Document{}, readErr
+			}
+			switch {
+			case n >= 2 && prefix[0] == 0x1f && prefix[1] == 0x8b:
 				mediaType = gzipLayerType
+			case prefix == [4]byte{0x28, 0xb5, 0x2f, 0xfd}:
+				mediaType = zstdLayerType
 			}
 		}
 		descriptors[name] = descriptor{MediaType: mediaType, Digest: "sha256:" + digest, Size: header.Size}

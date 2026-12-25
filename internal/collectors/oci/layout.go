@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/klauspost/compress/zstd"
 	packageurl "github.com/package-url/packageurl-go"
 
 	"github.com/Pirikara/Ravel/internal/collectors/apk"
@@ -68,8 +69,10 @@ const (
 	dockerForeignLayerType             = "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip"
 	plainLayerType                     = "application/vnd.oci.image.layer.v1.tar"
 	gzipLayerType                      = "application/vnd.oci.image.layer.v1.tar+gzip"
+	zstdLayerType                      = "application/vnd.oci.image.layer.v1.tar+zstd"
 	plainNonDistType                   = "application/vnd.oci.image.layer.nondistributable.v1.tar"
 	gzipNonDistType                    = "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip"
+	zstdNonDistType                    = "application/vnd.oci.image.layer.nondistributable.v1.tar+zstd"
 	statusPath                         = "var/lib/dpkg/status"
 	etcOSReleasePath                   = "etc/os-release"
 	usrOSReleasePath                   = "usr/lib/os-release"
@@ -2045,9 +2048,6 @@ type layerChange struct {
 }
 
 func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePaths map[string]bool, existingNodeLinks map[string]string, project, architecture string, rLibraryRoots []rLibraryRoot, startupPaths map[string]string) (layerChange, string, error) {
-	if item.MediaType != plainLayerType && item.MediaType != gzipLayerType && item.MediaType != plainNonDistType && item.MediaType != gzipNonDistType && item.MediaType != dockerPlainLayerType && item.MediaType != dockerGzipLayerType && item.MediaType != dockerForeignLayerType {
-		return layerChange{}, "", fmt.Errorf("unsupported OCI layer media type %s", item.MediaType)
-	}
 	if !sha256Digest.MatchString(diffID) || item.Size > maxLayerBytes {
 		return layerChange{}, "", errors.New("invalid OCI layer size or diff ID")
 	}
@@ -2063,13 +2063,26 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	compressedHash := sha256.New()
 	compressed := io.TeeReader(f, compressedHash)
 	var uncompressed io.Reader = compressed
-	if item.MediaType == gzipLayerType || item.MediaType == gzipNonDistType || item.MediaType == dockerGzipLayerType || item.MediaType == dockerForeignLayerType {
+	switch item.MediaType {
+	case plainLayerType, plainNonDistType, dockerPlainLayerType:
+		// Already a tar stream.
+	case gzipLayerType, gzipNonDistType, dockerGzipLayerType, dockerForeignLayerType:
 		gz, err := gzip.NewReader(compressed)
 		if err != nil {
 			return layerChange{}, "", err
 		}
 		defer gz.Close()
 		uncompressed = gz
+	case zstdLayerType, zstdNonDistType:
+		// Bound the decoder window separately from the expanded layer size.
+		zr, err := zstd.NewReader(compressed, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
+		if err != nil {
+			return layerChange{}, "", err
+		}
+		defer zr.Close()
+		uncompressed = zr
+	default:
+		return layerChange{}, "", fmt.Errorf("unsupported OCI layer media type %s", item.MediaType)
 	}
 	diffHash := sha256.New()
 	limited := &io.LimitedReader{R: uncompressed, N: maxExpandedLayer + 1}
