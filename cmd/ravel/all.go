@@ -77,12 +77,6 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 	var nugetRepo nuget.Repository
 	var skipped []model.Issue
 	var observed []string
-	rememberRequirements := func(err error) {
-		var failed *python.RequirementsError
-		if errors.As(err, &failed) {
-			observed = append(observed, failed.Inputs...)
-		}
-	}
 	var wordpressFiles []string
 	runtimeDeclarations := runtimeversion.Result{}
 	project := filepath.Base(filepath.Clean(path))
@@ -203,17 +197,16 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				}
 				var doc model.Document
 				var err error
-				if manager == "requirements" && len(requirements) > 1 {
+				if manager == "requirements" {
 					project := filepath.Base(filepath.Clean(directory))
-					doc, err = python.CollectRequirementsFiles(requirements, project)
-					if err != nil && recursive && inTestVendorTree(path, lock, includeTestVendor) {
-						rememberRequirements(err)
-						valid := validTestRequirements(requirements, project, &skipped, rememberRequirements)
-						if len(valid) == 0 {
+					if recursive && inTestVendorTree(path, lock, includeTestVendor) {
+						var ok bool
+						doc, ok = collectTestRequirements(requirements, project, &skipped, &observed)
+						if !ok {
 							continue
 						}
-						lock = valid[0]
-						doc, err = python.CollectRequirementsFiles(valid, project)
+					} else {
+						doc, err = python.CollectRequirementsFiles(requirements, project)
 					}
 				} else if manager == "nuget" {
 					doc, err = nugetRepo.Collect(lock, filepath.Base(directory), path)
@@ -222,7 +215,6 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 				}
 				if err != nil {
 					if recursive && inTestVendorTree(path, lock, includeTestVendor) {
-						rememberRequirements(err)
 						skipped = append(skipped, invalidTestInput(manager, lock, err))
 						continue
 					}
@@ -673,27 +665,55 @@ func repositoryArchiveCandidates(root string, includeTestVendor bool) ([]archive
 }
 
 func invalidTestInput(manager, input string, err error) model.Issue {
-	var fileErr *os.PathError
-	if manager == "requirements" && errors.As(err, &fileErr) {
-		input = fileErr.Path
-	}
 	fmt.Fprintf(os.Stderr, "ravel: skipped %s: %v\n", input, err)
 	return model.Issue{Code: "collector_skipped_invalid_input", Name: manager, Scope: input}
 }
 
-// Only retry individually after a failed batch in a test or vendor tree.
-// Recollect valid entrypoints together so shared includes stay deduplicated.
-func validTestRequirements(files []string, project string, skipped *[]model.Issue, remember func(error)) []string {
+// Only requirements errors carry included filesystem inputs. Keep their
+// collision checks local to the collector that opened those files.
+func collectTestRequirements(files []string, project string, skipped *[]model.Issue, observed *[]string) (model.Document, bool) {
+	doc, err := python.CollectRequirementsFiles(files, project)
+	if err == nil {
+		return doc, true
+	}
+	remember := func(err error) {
+		var failed *python.RequirementsError
+		if errors.As(err, &failed) {
+			*observed = append(*observed, failed.Inputs...)
+		}
+	}
+	skip := func(file string, err error) {
+		remember(err)
+		var fileErr *os.PathError
+		if errors.As(err, &fileErr) {
+			file = fileErr.Path
+		}
+		*skipped = append(*skipped, invalidTestInput("requirements", file, err))
+	}
+	if len(files) == 1 {
+		skip(files[0], err)
+		return model.Document{}, false
+	}
+	// Retry failed batches individually, then recollect valid entrypoints
+	// together so shared includes stay deduplicated.
+	remember(err)
 	var valid []string
 	for _, file := range files {
 		if _, err := python.CollectRequirements(file, project); err != nil {
-			remember(err)
-			*skipped = append(*skipped, invalidTestInput("requirements", file, err))
+			skip(file, err)
 			continue
 		}
 		valid = append(valid, file)
 	}
-	return valid
+	if len(valid) == 0 {
+		return model.Document{}, false
+	}
+	doc, err = python.CollectRequirementsFiles(valid, project)
+	if err != nil {
+		skip(valid[0], err)
+		return model.Document{}, false
+	}
+	return doc, true
 }
 
 func inTestVendorTree(root, path string, includeTestVendor bool) bool {

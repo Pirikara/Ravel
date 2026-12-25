@@ -3,7 +3,6 @@ package oci
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +18,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/klauspost/compress/zstd"
 	packageurl "github.com/package-url/packageurl-go"
 
 	"github.com/Pirikara/Ravel/internal/collectors/apk"
@@ -2060,34 +2058,12 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		return layerChange{}, "", err
 	}
 	defer f.Close()
-	compressedHash := sha256.New()
-	compressed := io.TeeReader(f, compressedHash)
-	var uncompressed io.Reader = compressed
-	switch item.MediaType {
-	case plainLayerType, plainNonDistType, dockerPlainLayerType:
-		// Already a tar stream.
-	case gzipLayerType, gzipNonDistType, dockerGzipLayerType, dockerForeignLayerType:
-		gz, err := gzip.NewReader(compressed)
-		if err != nil {
-			return layerChange{}, "", err
-		}
-		defer gz.Close()
-		uncompressed = gz
-	case zstdLayerType, zstdNonDistType:
-		// Bound the decoder window separately from the expanded layer size.
-		zr, err := zstd.NewReader(compressed, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))
-		if err != nil {
-			return layerChange{}, "", err
-		}
-		defer zr.Close()
-		uncompressed = zr
-	default:
-		return layerChange{}, "", fmt.Errorf("unsupported OCI layer media type %s", item.MediaType)
+	layer, err := openLayerStream(f, item, diffID)
+	if err != nil {
+		return layerChange{}, "", err
 	}
-	diffHash := sha256.New()
-	limited := &io.LimitedReader{R: uncompressed, N: maxExpandedLayer + 1}
-	stream := io.TeeReader(limited, diffHash)
-	reader := tar.NewReader(stream)
+	defer layer.close()
+	reader := layer.reader
 	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgLists: map[string]dpkgFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, elfBinaries: map[string]elfBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
 	change.denoBinaries = map[string]denoBinaryState{}
 	change.projectFiles = map[string]imageProjectFile{}
@@ -2111,6 +2087,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	var assemblyBuffer []byte
 	dotnetBudget := dotnetLayerBudget{assembly: maxDotnetAssemblyLayerBytes, sdk: maxDotnetSDKReserveBytes}
 	nodeBytes := 0
+	pendingNodeLinks := map[string]string{}
 	rubyBytes := 0
 	rBytes := 0
 	javaBytes := 0
@@ -2550,15 +2527,30 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			continue
 		}
 		if npm.IsInstalledPackagePath(name) {
-			if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA || header.Size > npm.MaxInstalledPackageJSONBytes {
-				return layerChange{}, "", fmt.Errorf("unsupported OCI installed Node package manifest entry: %s", name)
-			}
 			if _, duplicate := change.node[name]; duplicate {
 				return layerChange{}, "", fmt.Errorf("duplicate OCI installed Node package manifest entry: %s", name)
 			}
-			data, err := io.ReadAll(io.LimitReader(reader, npm.MaxInstalledPackageJSONBytes+1))
-			if err != nil || len(data) > npm.MaxInstalledPackageJSONBytes {
-				return layerChange{}, "", errors.New("OCI installed Node package manifest exceeded size limit")
+			var data []byte
+			if header.Typeflag == tar.TypeLink {
+				target, err := cleanLayerTarPath(header.Linkname)
+				if err != nil || target == name || !nonDirectoryPaths[target] {
+					return layerChange{}, "", fmt.Errorf("invalid OCI Node manifest hardlink: %s", name)
+				}
+				// An installed target may already have been captured, or be another
+				// pending link. Collapse the latter to its original archive member.
+				if original, ok := pendingNodeLinks[target]; ok {
+					target = original
+				}
+				if content, ok := change.node[target]; ok {
+					data = content
+				} else {
+					pendingNodeLinks[name] = target
+				}
+			} else {
+				data, err = readNodeManifest(reader, header)
+				if err != nil {
+					return layerChange{}, "", err
+				}
 			}
 			change.node[name] = data
 			nodeBytes += len(data)
@@ -3337,20 +3329,13 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			}
 		}
 	}
-	if _, err := io.Copy(io.Discard, stream); err != nil {
+	if err := layer.verify(); err != nil {
 		return layerChange{}, "", err
 	}
-	if maxExpandedLayer+1-limited.N > maxExpandedLayer {
-		return layerChange{}, "", errors.New("OCI layer decompressed size exceeded limit")
-	}
-	if _, err := io.Copy(io.Discard, compressed); err != nil {
-		return layerChange{}, "", err
-	}
-	if "sha256:"+hex.EncodeToString(compressedHash.Sum(nil)) != item.Digest {
-		return layerChange{}, "", errors.New("OCI layer blob digest mismatch")
-	}
-	if "sha256:"+hex.EncodeToString(diffHash.Sum(nil)) != diffID {
-		return layerChange{}, "", errors.New("OCI layer diff ID mismatch")
+	if len(pendingNodeLinks) > 0 {
+		if err := readNodeHardlinkTargets(f, item, diffID, pendingNodeLinks, change.node, nodeBytes); err != nil {
+			return layerChange{}, "", err
+		}
 	}
 	return change, file, nil
 }
