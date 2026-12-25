@@ -496,3 +496,92 @@ func TestOCIGradleLimitedUnifiedLock(t *testing.T) {
 		})
 	}
 }
+
+func TestOCIInstalledSourcesWithUnrelatedProjects(t *testing.T) {
+	const metadata = "usr/lib/python3.13/site-packages/demo-1.0.dist-info/"
+	const hidden = "app/node_modules/.package-lock.json"
+	var projects []ociTestEntry
+	for i := range 256 {
+		projects = append(projects, ociTestEntry{name: fmt.Sprintf("aaa/%03d/package.json", i), data: []byte("{}")})
+	}
+	installed := append(imageNpmInstalledEntries(),
+		ociTestEntry{name: hidden, data: []byte(imageNpmLock)},
+		ociTestEntry{name: metadata + "METADATA", data: []byte("Metadata-Version: 2.3\nName: demo\nVersion: 1.0\n")},
+		ociTestEntry{name: metadata + "direct_url.json", data: []byte(`{"url":"https://example.test/demo.whl","archive_info":{}}`)},
+	)
+	for _, tc := range []struct {
+		name   string
+		layers []ociTestLayer
+	}{
+		{"same-layer", []ociTestLayer{{entries: append(projects, installed...)}}},
+		{"lower-projects", []ociTestLayer{{entries: projects}, {entries: installed}}},
+		{"upper-projects", []ociTestLayer{{entries: installed}, {entries: projects}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", tc.layers))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != 3 {
+				t.Fatalf("scan: %d %s", code, output)
+			}
+			if dotnetIssue(doc, "image_lockfile_scan_limited") {
+				t.Error("installed records consumed project file slots")
+			}
+			names := map[string]string{}
+			for _, c := range doc.Components {
+				names[c.ID] = c.Name
+			}
+			origins := map[string]string{}
+			for _, o := range doc.Origins {
+				origins[names[o.Occurrence]] = o.Status + " " + o.SafeURL
+			}
+			if len(doc.Origins) != 3 ||
+				origins["demo"] != "recorded_in_install_metadata https://example.test/demo.whl" ||
+				origins["alpha"] != "correlated_from_lockfile https://registry.example.test/alpha.tgz" ||
+				origins["beta"] != "correlated_from_lockfile https://registry.example.test/beta.tgz" {
+				t.Errorf("installed evidence changed: %v", origins)
+			}
+			links := 0
+			for _, edge := range doc.Edges {
+				if strings.HasSuffix(edge.Evidence.InputPath, "!/"+hidden) {
+					links++
+					if names[edge.From] != "alpha" || names[edge.To] != "beta" || edge.Condition != "lockfile_installation=unverified" {
+						t.Errorf("unexpected hidden lock dependency: %+v", edge)
+					}
+				}
+			}
+			if links != 1 {
+				t.Errorf("got %d hidden lock dependencies, want 1", links)
+			}
+		})
+	}
+}
+
+func TestOCIHiddenLockLimitAcrossLayers(t *testing.T) {
+	var full []ociTestEntry
+	for i := range 256 {
+		full = append(full, ociTestEntry{
+			name: fmt.Sprintf("test/%03d/node_modules/.package-lock.json", i),
+			data: []byte(`{"lockfileVersion":3,"packages":{}}`),
+		})
+	}
+	installed := append(imageNpmInstalledEntries(), ociTestEntry{name: "app/node_modules/.package-lock.json", data: []byte(imageNpmLock)})
+	for _, tc := range []struct {
+		name        string
+		upper       []ociTestEntry
+		limited     bool
+		wantOrigins int
+	}{
+		{"overflow", installed, true, 0},
+		{"freed-by-whiteout", append(installed, ociTestEntry{name: "test/.wh.000"}), false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: full}, {entries: tc.upper}}))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != 2 || len(doc.Origins) != tc.wantOrigins || dotnetIssue(doc, "image_lockfile_scan_limited") != tc.limited {
+				t.Fatalf("hidden lock limit: %d origins=%d %s", code, len(doc.Origins), output)
+			}
+		})
+	}
+}

@@ -155,7 +155,15 @@ Matched source records use `correlated_from_lockfile`; their evidence points to 
 
 Ravel JSON retains these records directly. CycloneDX component properties and SPDX package comments retain `ravel:lockfileEvidence`, `ravel:lockfileOrigin`, and `ravel:lockfileDependency` as JSON values. `ravel:occurrence` identifies the Ravel occurrence referenced by these annotations. Conditional lock links are annotations rather than unconditional standard-format dependencies. Installed source records from npm `_resolved`, Composer source/dist fields and Python `direct_url.json` are read before lock correlation. Their URLs are sanitized and marked `recorded_in_install_metadata`; `ravel:installedOrigin` annotations preserve these records in CycloneDX/SPDX. Archive hash claims in these records do not become hashes of installed files. Python direct URL records are limited to 64 KiB; local-directory records do not expose the build machine’s path.
 
-Each image retains at most 256 project/source-sidecar files, 8 MiB per file and 64 MiB total; parsed declarations are limited to 50,000 components and 200,000 edges. Deleted/opaque-layer entries are removed, unsupported symlinks are reported, and skipped, invalid or ambiguous inputs appear in coverage.
+Ravel applies independent limits to each layer and to the merged image. Unrelated project files cannot fill the slots reserved for installed source records.
+
+| File group | Files | Per file | Total |
+| --- | ---: | ---: | ---: |
+| Project locks and companion manifests | 256 | 8 MiB | 64 MiB |
+| npm hidden locks in `node_modules/.package-lock.json` | 256 | 8 MiB | 64 MiB |
+| Python `direct_url.json` installation records | 2,000 | 64 KiB | 16 MiB |
+
+Parsed lock declarations share a limit of 50,000 components and 200,000 edges. Deleted/opaque-layer entries are removed, unsupported symlinks are reported, and skipped, invalid or ambiguous inputs appear in coverage.
 
 ### Source identity in standard formats
 

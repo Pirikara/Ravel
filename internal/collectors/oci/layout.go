@@ -307,7 +307,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	projectFiles := map[string]imageProjectFile{}
 	systemFiles := map[string]imageSystemFile{}
 	systemBytes, systemLimited := 0, false
-	projectBytes := 0
+	projectBudgets := newImageProjectBudgets()
 	projectLimited := false
 	var omittedGradle omittedGradleLocks
 	rStartupFiles := map[string]databaseState{}
@@ -550,7 +550,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			}
 			for name, state := range projectFiles {
 				if name == removed || strings.HasPrefix(name, removed+"/") || removed == "." {
-					projectBytes -= len(state.data)
+					projectBudgets.forPath(name).release(state)
 					delete(projectFiles, name)
 				}
 			}
@@ -712,17 +712,21 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		sort.Strings(projectNames)
 		for _, name := range projectNames {
 			state := change.projectFiles[name]
-			projectBytes -= len(projectFiles[name].data)
-			if _, exists := projectFiles[name]; !exists && len(projectFiles) >= maxImageProjectFiles {
+			budget := projectBudgets.forPath(name)
+			if old, exists := projectFiles[name]; exists {
+				budget.release(old)
+			}
+			if budget.filesLeft == 0 {
 				omittedGradle.record(name)
 				projectLimited = true
 				continue
 			}
-			if projectBytes+len(state.data) > maxImageProjectTotal {
+			if len(state.data) > budget.bytesLeft {
 				projectLimited = true
 				state.data, state.status = nil, "limited"
 			}
-			projectBytes += len(state.data)
+			budget.filesLeft--
+			budget.bytesLeft -= len(state.data)
 			state.layer = layer.Digest
 			projectFiles[name] = state
 			delete(omittedGradle.names, name)
@@ -2076,7 +2080,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	change.projectFiles = map[string]imageProjectFile{}
 	change.systemFiles = map[string]imageSystemFile{}
 	systemBytes := 0
-	projectBytes := 0
+	projectBudgets := newImageProjectBudgets()
 	seenDatabase := map[string]bool{}
 	seenDPKGLists := map[string]bool{}
 	parentReplaced := map[string]bool{}
@@ -2237,17 +2241,14 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			continue
 		}
 		if isImageProjectFile(name) {
-			fileLimit := maxImageProjectFileBytes
-			if path.Base(name) == "direct_url.json" {
-				fileLimit = 64 << 10
-			}
+			budget := projectBudgets.forPath(name)
 			if relevantLanguagePaths[name] {
 				change.whiteouts = append(change.whiteouts, name)
 			}
 			if _, duplicate := change.projectFiles[name]; duplicate {
 				return layerChange{}, "", fmt.Errorf("duplicate OCI project file: %s", name)
 			}
-			if len(change.projectFiles) >= maxImageProjectFiles {
+			if budget.filesLeft == 0 {
 				change.omittedGradle.record(name)
 				change.projectLimited = true
 				continue
@@ -2256,15 +2257,16 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			switch {
 			case header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA:
 				state.status = "unsupported"
-			case header.Size < 0 || header.Size > int64(fileLimit) || int64(projectBytes)+header.Size > maxImageProjectTotal:
+			case header.Size < 0 || header.Size > int64(budget.fileLimit) || header.Size > int64(budget.bytesLeft):
 				state.status = "limited"
 			default:
-				state.data, err = io.ReadAll(io.LimitReader(reader, int64(fileLimit)+1))
+				state.data, err = io.ReadAll(io.LimitReader(reader, int64(budget.fileLimit)+1))
 				if err != nil || len(state.data) != int(header.Size) {
 					return layerChange{}, "", fmt.Errorf("invalid OCI project file: %s", name)
 				}
-				projectBytes += len(state.data)
 			}
+			budget.filesLeft--
+			budget.bytesLeft -= len(state.data)
 			change.projectFiles[name] = state
 			continue
 		}

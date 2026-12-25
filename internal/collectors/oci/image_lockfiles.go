@@ -13,6 +13,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/bun"
 	"github.com/Pirikara/Ravel/internal/collectors/bundler"
 	"github.com/Pirikara/Ravel/internal/collectors/cargo"
+	"github.com/Pirikara/Ravel/internal/collectors/common"
 	"github.com/Pirikara/Ravel/internal/collectors/composer"
 	"github.com/Pirikara/Ravel/internal/collectors/condalock"
 	"github.com/Pirikara/Ravel/internal/collectors/deno"
@@ -41,6 +42,46 @@ const (
 type imageProjectFile struct {
 	data          []byte
 	layer, status string
+}
+
+// Project files and installed source records share overlay handling, but
+// unrelated project trees must not exhaust the slots for installed evidence.
+// Use the same bounds when reading each layer and merging the final image.
+type imageProjectBudgets struct {
+	project, npmHidden, pythonURL imageFileBudget
+}
+
+type imageFileBudget struct {
+	filesLeft, bytesLeft, fileLimit int
+}
+
+func newImageProjectBudgets() imageProjectBudgets {
+	locks := imageFileBudget{maxImageProjectFiles, maxImageProjectTotal, maxImageProjectFileBytes}
+	return imageProjectBudgets{
+		project:   locks,
+		npmHidden: locks,
+		pythonURL: imageFileBudget{maxPythonMetadataFiles, 16 << 20, common.MaxPythonDirectURLBytes},
+	}
+}
+
+func isInstalledNPMLock(name string) bool {
+	return path.Base(name) == ".package-lock.json" && path.Base(path.Dir(name)) == "node_modules"
+}
+
+func (b *imageProjectBudgets) forPath(name string) *imageFileBudget {
+	switch {
+	case path.Base(name) == "direct_url.json":
+		return &b.pythonURL
+	case isInstalledNPMLock(name):
+		return &b.npmHidden
+	default:
+		return &b.project
+	}
+}
+
+func (b *imageFileBudget) release(state imageProjectFile) {
+	b.filesLeft++
+	b.bytesLeft += len(state.data)
 }
 
 // A unified lock omitted at either file-count limit is different from a
@@ -163,7 +204,7 @@ func isImageProjectFile(name string) bool {
 	if path.Base(name) == "direct_url.json" && python.IsInstalledMetadataPath(path.Join(path.Dir(name), "METADATA")) {
 		return true
 	}
-	if path.Base(name) == ".package-lock.json" && path.Base(path.Dir(name)) == "node_modules" {
+	if isInstalledNPMLock(name) {
 		return true
 	}
 	for _, part := range strings.Split(name, "/") {
@@ -271,6 +312,10 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 		state := files[name]
 		if state.status != "" {
 			issues = append(issues, model.Issue{Code: "image_project_file_" + state.status, Name: name})
+			continue
+		}
+		// Python installation records are read directly from the final image.
+		if path.Base(name) == "direct_url.json" {
 			continue
 		}
 		relative := filepath.FromSlash(name)
@@ -389,7 +434,7 @@ func parseImageLocks(files map[string]imageProjectFile, project string) ([]image
 				scope = prefix
 			}
 		}
-		if path.Base(name) == ".package-lock.json" && path.Base(scope) == "node_modules" {
+		if isInstalledNPMLock(name) {
 			scope = path.Dir(scope)
 		}
 		lock := imageLockDocument{name: name, scope: scope, manager: manager, doc: parsed, origins: map[string][]model.Origin{}, development: map[string][]model.Development{}}
