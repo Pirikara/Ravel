@@ -1093,18 +1093,19 @@ func TestOCINodeInstalledDependencies(t *testing.T) {
 	}
 	layout := ociTestLayout(t)
 	manifest := ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: []ociTestEntry{
-		{name: base + "consumer/package.json", data: manifestJSON("consumer", "1.0.0", `,"dependencies":{"direct":"1.2.3","@scope/util":"1.0.0","hoisted":"^2","alias":"npm:actual@3.0.0","unsafe":"git+https://user:secret@example.invalid/repo.git","wrong":"1.0.0"},"optionalDependencies":{"missing-optional":"^1"},"peerDependencies":{"peer":"1.0.0"}`)},
+		{name: base + "consumer/package.json", data: manifestJSON("consumer", "1.0.0", `,"dependencies":{"direct":"1.2.3","@scope/util":"1.0.0","hoisted":"^2","alias":"npm:actual@3.0.0","unsafe":"git+https://user:secret@example.invalid/repo.git","wrong":"1.0.0","absent":"1.0.0","unknown":"^broken"},"optionalDependencies":{"missing-optional":"^1"},"peerDependencies":{"peer":"1.0.0"}`)},
 		{name: base + "consumer/node_modules/direct/package.json", data: manifestJSON("direct", "1.2.3", "")},
 		{name: base + "consumer/node_modules/@scope/util/package.json", data: manifestJSON("@scope/util", "1.0.0", "")},
 		{name: base + "consumer/node_modules/alias/package.json", data: manifestJSON("actual", "3.0.0", "")},
 		{name: base + "consumer/node_modules/unsafe/package.json", data: manifestJSON("unsafe", "1.0.0", "")},
+		{name: base + "consumer/node_modules/unknown/package.json", data: manifestJSON("unknown", "1.0.0", "")},
 		{name: base + "consumer/node_modules/wrong/package.json", data: manifestJSON("wrong", "2.0.0", "")},
 		{name: base + "hoisted/package.json", data: manifestJSON("hoisted", "2.5.0", "")},
 		{name: base + "peer/package.json", data: manifestJSON("peer", "1.0.0", "")},
 	}}})
 	ociTestIndex(t, layout, manifest)
 	doc, output, code := ociTestScan(t, layout)
-	if code != 0 || doc.Coverage.Packages != 8 || doc.Coverage.Edges != 14 {
+	if code != 0 || doc.Coverage.Packages != 9 || doc.Coverage.Edges != 16 {
 		t.Fatalf("OCI Node dependency scan failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 	}
 	ids := map[string]string{}
@@ -1127,6 +1128,7 @@ func TestOCINodeInstalledDependencies(t *testing.T) {
 		"hoisted\x00resolution=ancestor_lookup && constraint=(^2)",
 		"actual\x00alias=unverified && specifier=unverified",
 		"unsafe\x00specifier=unverified",
+		"unknown\x00constraint=(^broken)",
 		"peer\x00peer && resolution=ancestor_lookup",
 	} {
 		if !conditions[key] {
@@ -1139,8 +1141,15 @@ func TestOCINodeInstalledDependencies(t *testing.T) {
 		}
 	}
 	issues := map[string]bool{}
+	diagnostics := map[string]string{}
 	for _, issue := range doc.Coverage.Issues {
 		issues[issue.Code] = true
+		if issue.Code == "unresolved_dependency" || issue.Code == "dependency_constraint_mismatch" {
+			diagnostics[issue.Name] = issue.Code
+		}
+	}
+	if diagnostics["wrong"] != "dependency_constraint_mismatch" || diagnostics["absent"] != "unresolved_dependency" {
+		t.Fatalf("installed version mismatch and missing package conflated: %v", diagnostics)
 	}
 	for _, issue := range []string{"node_resolution_unverified", "node_package_alias_unverified", "node_dependency_specifier_unverified", "dependency_constraint_unverified", "conditional_dependency_unresolved", "unresolved_dependency"} {
 		if !issues[issue] {
@@ -1188,7 +1197,7 @@ func TestOCINodeInstalledDependencies(t *testing.T) {
 				t.Fatal("CycloneDX omitted definite Node dependencies")
 			}
 		} else {
-			checkSPDXLinks(t, data, doc, 10)
+			checkSPDXLinks(t, data, doc, 11) // Nine installs and two unconditional dependencies.
 		}
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"deps.dev/util/semver"
+
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
@@ -124,13 +126,20 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 				switch {
 				case installedNodeExactVersion.MatchString(specifier):
 					if specifier != target.Component.Version {
-						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name, Scope: record.Component.Name})
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: record.Component.Name})
 						continue
 					}
 				case specifier == "*" || specifier == "":
 				case len(specifier) <= 128 && installedNodeSafeRange.MatchString(specifier):
+					matches, known := installedNodeRangeMatches(specifier, target.Component.Version)
+					if known && !matches {
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: record.Component.Name})
+						continue
+					}
 					conditions = append(conditions, "constraint=("+specifier+")")
-					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: record.Component.Name})
+					if !known {
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: record.Component.Name})
+					}
 				default:
 					conditions = append(conditions, "specifier=unverified")
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_dependency_specifier_unverified", Name: name, Scope: record.Component.Name})
@@ -147,6 +156,23 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 			}
 		}
 	}
+}
+
+// Keep unsupported ranges and non-semver package versions unverified.
+// A closer installed package shadows ancestors even if its version conflicts.
+func installedNodeRangeMatches(specifier, version string) (matches, known bool) {
+	if !installedNodeExactVersion.MatchString(version) {
+		return false, false
+	}
+	v, err := semver.NPM.Parse(version)
+	if err != nil {
+		return false, false
+	}
+	constraint, err := semver.NPM.ParseConstraint(specifier)
+	if err != nil {
+		return false, false
+	}
+	return constraint.MatchVersion(v), true
 }
 
 func resolveInstalledNode(byPath map[string]InstalledRecord, metadataPath, name string) (InstalledRecord, bool, bool) {

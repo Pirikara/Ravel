@@ -1,0 +1,175 @@
+package integration_test
+
+import (
+	"archive/tar"
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestOCINodeManifestHardlinks(t *testing.T) {
+	const source = "cache/files/opaque"
+	const base = "app/node_modules/"
+	data := []byte(`{"name":"leaf","version":"1.2.3"}`)
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
+	for _, encoding := range []string{"plain", "gzip", "zstd"} {
+		t.Run(encoding, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			layers := []ociTestLayer{
+				{gzip: encoding == "gzip", zstd: encoding == "zstd", entries: []ociTestEntry{
+					{name: source, data: data},
+					{name: base + "leaf/package.json", typeflag: tar.TypeLink, linkname: "./" + source},
+					{name: base + "nested/node_modules/leaf/package.json", typeflag: tar.TypeLink, linkname: base + "leaf/package.json"},
+					{name: base + "removed/package.json", typeflag: tar.TypeLink, linkname: source},
+				}},
+				{entries: []ociTestEntry{
+					{name: source, data: []byte(`{"name":"new","version":"9.0.0"}`)},
+					{name: base + ".wh.removed"},
+				}},
+			}
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != 2 {
+				t.Fatalf("hardlinked installs: code=%d output=%s components=%v", code, output, doc.Components)
+			}
+			paths := map[string]bool{}
+			for _, c := range doc.Components {
+				if c.Name != "leaf" || c.Version != "1.2.3" || len(c.Evidence) == 0 || c.Evidence[0].InputDigest != digest {
+					t.Fatalf("wrong hardlink metadata: %#v", c)
+				}
+				_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
+				paths[p] = true
+			}
+			if !paths[base+"leaf/package.json"] || !paths[base+"nested/node_modules/leaf/package.json"] {
+				t.Fatalf("wrong evidence paths: %v", paths)
+			}
+		})
+	}
+}
+
+func TestOCINodeRejectsInvalidManifestHardlinks(t *testing.T) {
+	for _, target := range []string{"missing", "../outside", "symlink", "later", "duplicate", "oversize"} {
+		t.Run(target, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			data := []byte(`{"name":"leaf","version":"1.0.0"}`)
+			entries := []ociTestEntry{{name: "node_modules/leaf/package.json", typeflag: tar.TypeLink, linkname: target}}
+			switch target {
+			case "duplicate":
+				entries = append([]ociTestEntry{{name: target, data: data}, {name: target, data: data}}, entries...)
+			case "symlink":
+				entries = append([]ociTestEntry{{name: "file", data: data}, {name: target, typeflag: tar.TypeSymlink, linkname: "file"}}, entries...)
+			case "later":
+				entries = append(entries, ociTestEntry{name: target, data: data})
+			case "oversize":
+				entries = append([]ociTestEntry{{name: target, data: make([]byte, (2<<20)+1)}}, entries...)
+			}
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+			_, output, code := ociTestScan(t, layout)
+			if code == 0 || !strings.Contains(output, "hardlink") {
+				t.Fatalf("invalid target: code=%d output=%s", code, output)
+			}
+		})
+	}
+}
+
+func TestOCINodeHardlinkBudget(t *testing.T) {
+	for _, source := range []string{"cache/object", "app/node_modules/first/package.json"} {
+		t.Run(source, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			entries := []ociTestEntry{{name: source, data: make([]byte, 2<<20)}}
+			for i := 0; i < 65; i++ {
+				entries = append(entries, ociTestEntry{name: fmt.Sprintf("app/node_modules/pkg%d/package.json", i), typeflag: tar.TypeLink, linkname: source})
+			}
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+			_, output, code := ociTestScan(t, layout)
+			if code == 0 || !strings.Contains(output, "too much installed Node package metadata") {
+				t.Fatalf("logical install size limit: code=%d output=%s", code, output)
+			}
+		})
+	}
+}
+
+func TestOCIPnpmHiddenHoist(t *testing.T) {
+	const base = "app/node_modules/"
+	const store = base + ".pnpm/"
+	entries := []ociTestEntry{
+		{name: store + "consumer@1.0.0/node_modules/consumer/package.json", data: []byte(`{"name":"consumer","version":"1.0.0","dependencies":{"@scope/leaf":"2.0.0","peer":"1.0.0"}}`)},
+		{name: base + "consumer", typeflag: tar.TypeSymlink, linkname: ".pnpm/consumer@1.0.0/node_modules/consumer"},
+		{name: store + "@scope+leaf@2.0.0/node_modules/@scope/leaf/package.json", data: []byte(`{"name":"@scope/leaf","version":"2.0.0"}`)},
+		{name: store + "node_modules/@scope/leaf", typeflag: tar.TypeSymlink, linkname: "../../@scope+leaf@2.0.0/node_modules/@scope/leaf"},
+		{name: store + "peer@1.0.0/node_modules/peer/package.json", data: []byte(`{"name":"peer","version":"1.0.0"}`)},
+		{name: store + "node_modules/peer", typeflag: tar.TypeSymlink, linkname: "../peer@1.0.0/node_modules/peer"},
+		{name: base + "peer/package.json", data: []byte(`{"name":"peer","version":"9.0.0"}`)},
+		{name: base + "outside/package.json", data: []byte(`{"name":"outside","version":"1.0.0","dependencies":{"peer":"9.0.0"}}`)},
+	}
+	layout := ociTestLayout(t)
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+	doc, output, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 5 {
+		t.Fatalf("hoisted packages: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
+	}
+	ids := map[string]string{}
+	for _, c := range doc.Components {
+		ids[c.ID] = c.Name + "@" + c.Version
+	}
+	edges := map[string]string{}
+	for _, e := range doc.Edges {
+		if e.Kind == "depends_on" && ids[e.From] != "" {
+			edges[ids[e.From]+" -> "+ids[e.To]] = e.Condition
+		}
+	}
+	if len(edges) != 3 || edges["consumer@1.0.0 -> @scope/leaf@2.0.0"] != "resolution=ancestor_lookup" || edges["consumer@1.0.0 -> peer@1.0.0"] != "resolution=ancestor_lookup" || edges["outside@1.0.0 -> peer@9.0.0"] != "resolution=ancestor_lookup" {
+		t.Fatalf("unexpected hoist resolution: %v", edges)
+	}
+}
+
+// The closest package shadows matching versions further up the tree.
+// A version conflict must not produce a manifest edge to either target.
+func TestOCINodeInstalledRangeConflict(t *testing.T) {
+	for _, tt := range []struct {
+		spec, version string
+		want          bool
+	}{
+		{"^1.2.0", "1.1.0", false},
+		{"^1.2.0", "1.3.0-rc.1", false},
+		{"^0.0.1", "0.0.2", false},
+		{"^2.0.0 || ~3.2.1", "3.2.5", true},
+		{"^1.2.0", "1.2.0+build.2", true},
+	} {
+		t.Run(tt.spec+"_"+tt.version, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			entries := []ociTestEntry{
+				{name: "app/node_modules/consumer/package.json", data: []byte(fmt.Sprintf(`{"name":"consumer","version":"1.0.0","dependencies":{"leaf":%q}}`, tt.spec))},
+				{name: "app/node_modules/consumer/node_modules/leaf/package.json", data: []byte(fmt.Sprintf(`{"name":"leaf","version":%q}`, tt.version))},
+				{name: "app/node_modules/leaf/package.json", data: []byte(`{"name":"leaf","version":"1.2.1"}`)},
+			}
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != 3 {
+				t.Fatalf("scan failed: code=%d output=%s", code, output)
+			}
+			var consumer, leaf string
+			for _, c := range doc.Components {
+				if c.Name == "consumer" {
+					consumer = c.ID
+				}
+				if c.Version == tt.version {
+					leaf = c.ID
+				}
+			}
+			linked := false
+			for _, edge := range doc.Edges {
+				if edge.From == consumer {
+					if edge.To != leaf || edge.Condition != "constraint=("+tt.spec+")" {
+						t.Fatalf("wrong version or constraint: %#v", edge)
+					}
+					linked = true
+				}
+			}
+			if linked != tt.want || ociPnpmHasIssue(doc, "dependency_constraint_mismatch") == tt.want || ociPnpmHasIssue(doc, "dependency_constraint_unverified") {
+				t.Fatalf("linked=%v issues=%v", linked, doc.Coverage.Issues)
+			}
+		})
+	}
+}

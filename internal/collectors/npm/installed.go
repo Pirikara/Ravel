@@ -59,6 +59,11 @@ func IsPnpmStorePackagePath(name string) bool {
 // IsInstalledPackageLinkPath reports a package directory symlink whose
 // package.json can be checked against the final image filesystem.
 func IsInstalledPackageLinkPath(name string) bool {
+	// pnpm hoists dependencies for store consumers into a shared directory.
+	// Only the symlink is evidence here, not arbitrary files under .pnpm.
+	if _, pkg, ok := strings.Cut("/"+name, "/node_modules/.pnpm/node_modules/"); ok && installedNodeName.MatchString(pkg) {
+		return true
+	}
 	return IsInstalledPackagePath(path.Join(name, "package.json"))
 }
 
