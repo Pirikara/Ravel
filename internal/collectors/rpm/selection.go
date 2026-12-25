@@ -2,9 +2,11 @@ package rpm
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // SelectDatabase keeps the only candidate left after excluding verified
@@ -53,7 +55,17 @@ func EmptySQLite(data []byte) bool {
 		return false
 	}
 	defer db.Close()
+	// Only an ordinary, stored table can establish that no rows exist.
+	// A view or virtual table could compute its contents on demand.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	const schema = `SELECT rootpage FROM main.sqlite_schema
+		WHERE type = 'table' AND name = 'Packages' COLLATE NOCASE AND rootpage > 0`
+	var root int
+	if err := db.QueryRowContext(ctx, schema).Scan(&root); err != nil {
+		return false
+	}
 	var n, size int
-	err = db.QueryRow("SELECT hnum, length(blob) FROM Packages LIMIT 1").Scan(&n, &size)
+	err = db.QueryRowContext(ctx, "SELECT hnum, length(blob) FROM main.Packages LIMIT 1").Scan(&n, &size)
 	return err == sql.ErrNoRows
 }
