@@ -1141,11 +1141,12 @@ func selectLock(input string, directory bool, requested string) (string, string,
 				}
 			}
 		}
-		if len(rpmFiles) > 1 {
-			return "", "", errors.New("multiple RPM databases found; select a specific database file")
-		}
 		if len(rpmFiles) > 0 {
-			candidates["rpm"] = rpmFiles[0]
+			selected, ok := rpm.SelectDatabase(rpmFiles, rpm.EmptySQLiteFile)
+			if !ok {
+				return "", "", errors.New("multiple RPM databases found; select a specific database file")
+			}
+			candidates["rpm"] = selected
 		}
 	}
 	if wants("uv") && candidates["uv"] == "" {

@@ -167,3 +167,26 @@ func TestGoBuildInfoLocalReplacementIsolation(t *testing.T) {
 		t.Fatal(doc.Components)
 	}
 }
+
+func TestLayerELFBudget(t *testing.T) {
+	var budget layerELFBudget
+	if budget.reserve(-1) || budget.reserve(0) || budget.reserve(maxOCIELFBytes+1) {
+		t.Fatal("accepted invalid ELF size")
+	}
+	for i := 0; i < maxELFSpoolLayerBytes/maxOCIELFBytes; i++ {
+		if !budget.reserve(maxOCIELFBytes) {
+			t.Fatal("rejected large executable within spool budget")
+		}
+	}
+	if budget.reserve(maxGoBinaryBytes + 1) {
+		t.Fatal("exceeded spool budget")
+	}
+	for i := 0; i < maxELFBufferedLayerBytes/maxGoBinaryBytes; i++ {
+		if !budget.reserve(maxGoBinaryBytes) {
+			t.Fatal("spooling consumed the buffered budget")
+		}
+	}
+	if budget.reserve(1) {
+		t.Fatal("exceeded buffered budget")
+	}
+}

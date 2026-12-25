@@ -1138,14 +1138,22 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	}
 
 	owners := elfOwnerRequests(elfBinaries, usrAliases)
-	rpmDatabases := 0
+	var rpmDatabases []string
 	for _, name := range rpm.DatabasePaths {
 		if _, found := databases[name]; found {
-			rpmDatabases++
+			rpmDatabases = append(rpmDatabases, name)
 		}
 	}
-	if rpmDatabases > 1 {
-		return model.Document{}, errors.New("OCI image has multiple RPM databases; active database is ambiguous")
+	if len(rpmDatabases) > 1 {
+		selected, ok := rpm.SelectDatabase(rpmDatabases, func(name string) bool { return rpm.EmptySQLite(databases[name].data) })
+		if !ok {
+			return model.Document{}, errors.New("OCI image has multiple RPM databases; active database is ambiguous")
+		}
+		for _, name := range rpmDatabases {
+			if name != selected {
+				delete(databases, name)
+			}
+		}
 	}
 	for _, name := range databasePaths {
 		state, found := databases[name]
@@ -2088,7 +2096,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	rubyBytes := 0
 	rBytes := 0
 	javaBytes := 0
-	goBytes := 0
+	var elfBudget layerELFBudget
 	goFiles := 0
 	pythonRuntimeBytes := 0
 	rubyRuntimeBytes := 0
@@ -3022,7 +3030,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					goFiles++
 				}
 				switch {
-				case header.Size > maxGoBinaryDiskBytes:
+				case header.Size > maxOCIELFBytes:
 					change.rustLimited = true
 					hasMagic, err := hasGoBuildInfoMagic(payload, header.Size-4)
 					if err != nil {
@@ -3031,7 +3039,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					if hasMagic {
 						change.elfBinaries[name] = elfBinaryState{status: "oversized"}
 					}
-				case !systemDeno && (goFiles > maxGoBinaryFiles || int64(goBytes)+header.Size > maxGoBinaryLayerBytes):
+				case !systemDeno && (goFiles > maxGoBinaryFiles || !elfBudget.reserve(header.Size)):
 					change.goLimited = true
 					change.rustLimited = true
 					if denoArch != "" {
@@ -3045,9 +3053,6 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					}
 					if denoArch != "" {
 						change.denoBinaries[name] = inspected.deno
-					}
-					if !systemDeno {
-						goBytes += int(header.Size)
 					}
 					if inspected.goError != nil {
 						status := "invalid"
@@ -3068,13 +3073,10 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 						change.rustBinaries[name] = rustAuditableState{document: inspected.rustDocument}
 					}
 				default:
-					remaining, err := io.ReadAll(io.LimitReader(payload, maxGoBinaryBytes+1))
-					if err != nil || len(remaining)+4 != int(header.Size) {
-						return layerChange{}, "", errors.New("invalid OCI executable entry")
-					}
-					data := append(magic[:], remaining...)
-					if !systemDeno {
-						goBytes += len(data)
+					data := make([]byte, int(header.Size))
+					copy(data, magic[:])
+					if _, err := io.ReadFull(payload, data[len(magic):]); err != nil {
+						return layerChange{}, "", err
 					}
 					input := "oci:" + item.Digest + "!/" + name
 					if denoArch != "" {

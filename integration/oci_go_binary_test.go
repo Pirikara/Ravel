@@ -109,7 +109,8 @@ func TestOCIGoBinaryEmbeddedModulesAndEvidence(t *testing.T) {
 
 func TestOCIGoBinaryLargerThanMemoryLimit(t *testing.T) {
 	binary, goVersion, moduleVersion := ociGoBinaryFixture(t)
-	const paddedSize = int64(64<<20) + 1
+	// Cross the old disk limit without allocating the payload in memory.
+	const paddedSize = int64(256<<20) + 1
 	layout := ociTestLayout(t)
 	layerPath := filepath.Join(layout, "large-layer.tar")
 	file, err := os.Create(layerPath)

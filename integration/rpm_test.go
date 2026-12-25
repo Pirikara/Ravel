@@ -2,12 +2,15 @@ package integration_test
 
 import (
 	"archive/tar"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/Pirikara/Ravel/internal/model"
 )
@@ -369,6 +372,85 @@ func TestOCIRPMWALOverlay(t *testing.T) {
 				}
 			} else if code != 1 || !strings.Contains(output, "uncheckpointed WAL") {
 				t.Fatalf("uncheckpointed RPM WAL was accepted: code=%d output=%s", code, output)
+			}
+		})
+	}
+}
+
+func TestRPMEmptySQLiteBesideInstalledDatabase(t *testing.T) {
+	const first = "usr/lib/sysimage/rpm/rpmdb.sqlite"
+	const second = "var/lib/rpm/rpmdb.sqlite"
+	active := rpmFixtureDatabase(t, "rpm-sqlite-basic")
+	path := filepath.Join(t.TempDir(), "empty.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("CREATE TABLE Packages (hnum INTEGER PRIMARY KEY, blob BLOB NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		a, b, wal []byte
+		want      string
+	}{
+		{"first empty", empty, active, nil, second},
+		{"second empty", active, empty, nil, first},
+		{"both populated", active, active, nil, ""},
+		{"both empty", empty, empty, nil, ""},
+		{"malformed", []byte("not a database"), active, nil, ""},
+		{"pending transactions", empty, active, []byte("pending"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []ociTestEntry{{name: first, data: tc.a}, {name: second, data: tc.b}}
+			if tc.wal != nil {
+				entries = append(entries, ociTestEntry{name: first + "-wal", data: tc.wal})
+			}
+			root := t.TempDir()
+			for _, entry := range entries {
+				f := filepath.Join(root, entry.name)
+				if err := os.MkdirAll(filepath.Dir(f), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(f, entry.data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			layout := ociTestLayout(t)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+			for _, a := range [][]string{{"scan", root, "--manager", "rpm"}, {"scan", layout, "--manager", "oci", "--no-cache"}} {
+				cmd := exec.Command(executable, append(a, "--format", "ravel-json")...)
+				out, err := cmd.Output()
+				if tc.want == "" {
+					exit, ok := err.(*exec.ExitError)
+					if !ok || (!strings.Contains(string(exit.Stderr), "multiple RPM databases") && !strings.Contains(string(exit.Stderr), "uncheckpointed WAL")) {
+						t.Errorf("%s should reject conflicting databases, got %v", a[3], err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Errorf("%s: %v", a[3], err)
+					continue
+				}
+				var doc model.Document
+				if err := json.Unmarshal(out, &doc); err != nil {
+					t.Fatal(err)
+				}
+				if doc.Coverage.Packages != 2 {
+					t.Errorf("%s: got %d packages, want 2", a[3], doc.Coverage.Packages)
+				}
+				for _, comp := range doc.Components {
+					if comp.Kind == "package" && (len(comp.Evidence) == 0 || comp.Evidence[0].Collector != "rpmdb" || !strings.HasSuffix(filepath.ToSlash(comp.Evidence[0].InputPath), tc.want)) {
+						t.Errorf("%s: wrong database for %s: %#v", a[3], comp.Name, comp.Evidence)
+					}
+				}
 			}
 		})
 	}
