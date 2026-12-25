@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"path"
 	"sort"
@@ -14,7 +15,8 @@ import (
 )
 
 const (
-	maxDPKGInfoListBytes      = 1 << 20
+	maxDPKGInfoListBytes      = 32 << 20
+	maxDPKGInfoLineBytes      = 1 << 20
 	maxDPKGInfoListLayerBytes = 64 << 20
 	maxDPKGInfoListFiles      = 10000
 	maxDPKGNodeOwnedPaths     = 100000
@@ -43,6 +45,8 @@ func isDPKGChecksumPath(name string) bool {
 	return (dir == "var/lib/dpkg/info" || dir == "var/lib/dpkg/status.d") && path.Clean(name) == name && strings.HasSuffix(name, ".md5sums") && path.Base(name) != ".md5sums"
 }
 
+var errDPKGInfoLineLimit = errors.New("dpkg file record exceeds the size limit")
+
 // File lists can precede the ELF in this layer or an earlier layer.
 func readDPKGFileList(input io.Reader, size int64, checksums bool) (dpkgFileListState, error) {
 	data := make([]byte, size)
@@ -51,11 +55,14 @@ func readDPKGFileList(input io.Reader, size int64, checksums bool) (dpkgFileList
 	}
 	sum := sha256.Sum256(data)
 	state := dpkgFileListState{data: data, digest: hex.EncodeToString(sum[:])}
-	if checksums {
-		return state, nil
-	}
 	lineNumber := 0
 	for line := range bytes.Lines(data) {
+		if len(line) > maxDPKGInfoLineBytes {
+			return dpkgFileListState{}, errDPKGInfoLineLimit
+		}
+		if checksums {
+			continue
+		}
 		lineNumber++
 		line = bytes.TrimRight(line, "\r\n")
 		if !bytes.HasPrefix(line, []byte("/usr/share/nodejs/")) {

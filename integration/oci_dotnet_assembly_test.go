@@ -47,7 +47,9 @@ func TestOCIDotnetManagedAssemblyEvidence(t *testing.T) {
 	appDLL := dotnetAssemblyFixture(t, "app.dll")
 	layers := []ociTestLayer{
 		{entries: []ociTestEntry{{name: "app/app.deps.json", data: deps}, {name: "app/Acme.Runtime.dll", data: []byte("stale native file")}}},
-		{gzip: true, entries: []ociTestEntry{{name: "app/Acme.Runtime.dll", data: packageDLL}, {name: "app/app.dll", data: appDLL}}},
+		// Put the larger file first. Each digest must cover exactly the current
+		// entry, even when the next DLL reuses the same backing buffer.
+		{gzip: true, entries: []ociTestEntry{{name: "app/app.dll", data: appDLL}, {name: "app/Acme.Runtime.dll", data: packageDLL}}},
 	}
 	layout := ociTestLayout(t)
 	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
@@ -132,7 +134,8 @@ func TestOCIDotnetManagedAssemblySizeBoundary(t *testing.T) {
 		wantEvidence bool
 	}{
 		{name: "official_runtime_sized", size: 17080104, wantEvidence: true},
-		{name: "above_limit", size: (20 << 20) + 1},
+		{name: "large_compiler", size: (20 << 20) + 1, wantEvidence: true},
+		{name: "above_limit", size: (64 << 20) + 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assembly := make([]byte, test.size)

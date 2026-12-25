@@ -37,3 +37,19 @@ func TestSDKExceptionPreservesOrdinaryAssemblyBudget(t *testing.T) {
 		t.Fatal("exceeded exhausted layer budgets")
 	}
 }
+
+func TestDotnetLayerBudgetAcrossLargeAssemblies(t *testing.T) {
+	budget := dotnetLayerBudget{assembly: maxDotnetAssemblyLayerBytes, sdk: maxDotnetSDKReserveBytes}
+	for i := 0; i < 8; i++ {
+		if !budget.reserve("app/part.dll", 64<<20) {
+			t.Fatalf("rejected DLL %d within 512 MiB layer allowance", i+1)
+		}
+	}
+	if budget.reserve("app/extra.dll", 1) {
+		t.Fatal("exceeded the shared assembly budget")
+	}
+	const cli = "usr/share/dotnet/sdk/8.0.428/dotnet.dll"
+	if budget.reserve(cli, (20<<20)+1) || !budget.reserve(cli, 20<<20) || budget.reserve(cli, 1) {
+		t.Fatal("SDK allowance must stay independently bounded at 20 MiB")
+	}
+}
