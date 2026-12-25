@@ -306,12 +306,12 @@ func Finalize(doc *model.Document) {
 			doc.Coverage.OriginState = "partial"
 		case "standalone_elf_origin_unavailable", "bun_runtime_origin_unavailable", "deno_runtime_origin_unavailable", "rustc_origin_unavailable":
 			doc.Coverage.OriginState = "partial"
-		case "setuptools_vendor_metadata_invalid", "setuptools_vendor_parent_unresolved":
+		case "python_vendor_scan_limited", "python_vendor_metadata_unverified", "setuptools_vendor_metadata_invalid", "setuptools_vendor_parent_unresolved":
 			doc.Coverage.GraphState = "partial"
 			doc.Coverage.OriginState = "partial"
-		case "setuptools_vendor_graph_unavailable":
+		case "python_vendor_graph_unavailable", "setuptools_vendor_graph_unavailable":
 			doc.Coverage.GraphState = "partial"
-		case "setuptools_vendor_origin_unavailable":
+		case "python_vendor_origin_unavailable", "setuptools_vendor_origin_unavailable":
 			doc.Coverage.OriginState = "partial"
 		case "rust_auditable_invalid", "rust_auditable_legacy_ambiguous", "rust_auditable_scan_limited":
 			doc.Coverage.GraphState = "partial"

@@ -34,16 +34,21 @@ func collectSetuptoolsVendor(data []byte, source, project, filename, setuptoolsI
 	if !isSetuptoolsVendorMetadataPath(filename) {
 		return model.Document{}, errors.New("invalid setuptools vendor metadata path")
 	}
+	return collectPythonVendor(data, source, project, filename, "setuptools", setuptoolsID, model.Evidence{})
+}
+
+func collectPythonVendor(data []byte, source, project, filename, owner, ownerID string, record model.Evidence) (model.Document, error) {
 	vendorDir := path.Dir(path.Dir(filename))
-	siteDir := path.Dir(path.Dir(vendorDir))
-	synthetic := path.Join(siteDir, path.Base(path.Dir(filename)), "METADATA")
+	// Reuse the normal dist-info identity checks without putting this
+	// distribution into the interpreter's dependency resolution scope.
+	synthetic := path.Join("site-packages", path.Base(path.Dir(filename)), "METADATA")
 	installed, err := python.CollectInstalledMetadata(data, source, project, synthetic)
 	if err != nil {
 		return model.Document{}, err
 	}
 	component := installed.Components[0]
 	component.ID = "python-vendor:" + common.ID(filename+"\x00"+component.Name+"\x00"+component.Version)
-	component.Context = "location=/" + vendorDir + ";vendor=setuptools"
+	component.Context = "location=/" + vendorDir + ";vendor=" + owner
 	component.Evidence[0].Collector = "python-vendor-dist-info"
 	component.Evidence[0].Method = "vendored-metadata"
 	for i := range component.Licenses {
@@ -52,7 +57,7 @@ func collectSetuptoolsVendor(data []byte, source, project, filename, setuptoolsI
 			component.Licenses[i].Evidence[j].Method = "vendored-metadata"
 		}
 	}
-	doc := common.NewDocument(source, project, "setuptools-vendor", nil)
+	doc := common.NewDocument(source, project, "python-vendor", nil)
 	doc.Components = append(doc.Components, component)
 	for _, repository := range installed.Development {
 		repository.Occurrence = component.ID
@@ -66,15 +71,21 @@ func collectSetuptoolsVendor(data []byte, source, project, filename, setuptoolsI
 			doc.Coverage.Issues = append(doc.Coverage.Issues, issue)
 		}
 	}
-	from, kind := setuptoolsID, "embedded"
+	from, kind := ownerID, "embedded"
 	if from == "" {
 		from, kind = "root", "installed"
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "setuptools_vendor_parent_unresolved", Name: filename})
 	}
-	doc.Edges = append(doc.Edges, model.Edge{From: from, To: component.ID, Kind: kind, Evidence: component.Evidence[0]})
+	evidence := component.Evidence[0]
+	prefix := "setuptools_vendor_"
+	if record.InputPath != "" {
+		evidence = record
+		prefix = "python_vendor_"
+	}
+	doc.Edges = append(doc.Edges, model.Edge{From: from, To: component.ID, Kind: kind, Evidence: evidence})
 	doc.Coverage.Issues = append(doc.Coverage.Issues,
-		model.Issue{Code: "setuptools_vendor_graph_unavailable", Name: filename},
-		model.Issue{Code: "setuptools_vendor_origin_unavailable", Name: filename},
+		model.Issue{Code: prefix + "graph_unavailable", Name: filename},
+		model.Issue{Code: prefix + "origin_unavailable", Name: filename},
 	)
 	common.Finalize(&doc)
 	return doc, nil
