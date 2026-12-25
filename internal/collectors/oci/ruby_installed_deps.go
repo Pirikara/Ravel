@@ -14,7 +14,7 @@ const (
 )
 
 var rubyRuntimeDependencyCall = regexp.MustCompile(`^s\.(?:add_runtime_dependency|add_dependency)\(%q<([A-Za-z0-9][A-Za-z0-9_.-]{0,127})>\.freeze, \[(.*)\]\)$`)
-var rubyRequirementLiteral = regexp.MustCompile(`^"((?:>=|<=|~>|!=|=|>|<) [0-9]+(?:\.[0-9]+)*)"(?:\.freeze)?$`)
+var rubyRequirementLiteral = regexp.MustCompile(`^"((?:>=|<=|~>|!=|=|>|<) [0-9]+(?:\.[0-9A-Za-z]+)*)"(?:\.freeze)?$`)
 
 type rubyInstalledRecord struct {
 	component    model.Component

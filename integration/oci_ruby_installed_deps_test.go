@@ -238,3 +238,16 @@ func TestOCIInstalledRubyCompatibilityBranches(t *testing.T) {
 		})
 	}
 }
+
+func TestOCIInstalledRubyReleaseAgainstPrereleaseBound(t *testing.T) {
+	const home = "usr/local/bundle/specifications/"
+	doc := ociTestRubyDependencyScan(t, []ociTestEntry{
+		{name: home + "app-1.0.gemspec", data: ociTestRubySpecWithDependencies("app", "1.0", `  s.add_runtime_dependency(%q<lib>.freeze, [">= 4.0.0.dev.5".freeze, "< 5".freeze])`)},
+		{name: home + "lib-4.2.0.gemspec", data: ociTestInstalledRubySpec("lib", "4.2.0", "ruby")},
+		{name: home + "lib-3.10.0.gemspec", data: ociTestInstalledRubySpec("lib", "3.10.0", "ruby")},
+		{name: home + "lib-5.0.gemspec", data: ociTestInstalledRubySpec("lib", "5.0", "ruby")},
+	}, nil)
+	if edges := ociTestRubyDependencyEdges(doc); len(edges) != 1 || !edges["app@1.0 -> lib@4.2.0"] {
+		t.Fatalf("unexpected targets for prerelease requirement: %v", edges)
+	}
+}
