@@ -2091,6 +2091,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	condaMetadataBytes := 0
 	composerPackageBytes := 0
 	dotnetDepsBytes := 0
+	var assemblyBuffer []byte
 	dotnetBudget := dotnetLayerBudget{assembly: maxDotnetAssemblyLayerBytes, sdk: maxDotnetSDKReserveBytes}
 	nodeBytes := 0
 	rubyBytes := 0
@@ -2479,9 +2480,12 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 					state.status = "scan_limited"
 					change.dotnetAssemblyLimited = true
 				default:
-					// The layer budget is cumulative. Retain only the parsed identity
-					// and digest, and avoid growing a second copy of a large DLL.
-					data := make([]byte, int(header.Size))
+					// Inspection returns only strings and a digest. Reuse the largest
+					// buffer in this layer instead of allocating one for every DLL.
+					if int64(cap(assemblyBuffer)) < header.Size {
+						assemblyBuffer = make([]byte, int(header.Size))
+					}
+					data := assemblyBuffer[:int(header.Size)]
 					if _, err := io.ReadFull(reader, data); err != nil {
 						return layerChange{}, "", errors.New("invalid OCI .NET assembly entry")
 					}
