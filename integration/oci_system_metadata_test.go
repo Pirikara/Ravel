@@ -39,7 +39,7 @@ func TestOCIDpkgStatusFragments(t *testing.T) {
 				t.Fatal(code, out, doc)
 			}
 			if tc.name == "kept" {
-				if len(doc.Edges) != 3 || hasOCICoverageIssue(doc, "os_package_database_not_found") {
+				if len(doc.Edges) != 1 || doc.Edges[0].Kind != "depends_on" || !hasOCICoverageIssue(doc, "dpkg_installation_status_unverified") || hasOCICoverageIssue(doc, "os_package_database_not_found") {
 					t.Fatal("fragment graph or OS coverage missing", doc)
 				}
 				for _, c := range doc.Components {
@@ -244,4 +244,33 @@ func TestOCIDpkgLargeStatusRecord(t *testing.T) {
 		}
 	}
 	t.Fatal("first -> last missing", doc.Edges)
+}
+
+func TestOCIDpkgMixedFragmentStatus(t *testing.T) {
+	layout := ociTestLayout(t)
+	files := []ociTestEntry{
+		{name: "var/lib/dpkg/status.d/node-acorn", data: []byte("Package: node-acorn\nArchitecture: all\nVersion: 8.8.1\n")},
+		{name: "var/lib/dpkg/status.d/tools", data: []byte("Package: tools\nStatus: hold ok installed\nVersion: 2\nArchitecture: amd64\n")},
+		{name: ociNodeOwnerPath, data: ociNodeOwnerList},
+		{name: ociNodePath, data: []byte(`{"name":"acorn","version":"8.8.1"}`)},
+	}
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: files}}))
+	doc, out, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != 3 || !hasOCICoverageIssue(doc, "dpkg_installation_status_unverified") || !hasOCICoverageIssue(doc, "node_system_owner_unresolved") {
+		t.Fatal(code, out, doc)
+	}
+	names := map[string]string{}
+	for _, c := range doc.Components {
+		names[c.ID] = c.Name
+	}
+	want := map[string]bool{"tools": true, "acorn": true}
+	for _, edge := range doc.Edges {
+		if edge.Kind != "installed" || edge.From != "root" || !want[names[edge.To]] {
+			t.Fatal(edge)
+		}
+		delete(want, names[edge.To])
+	}
+	if len(want) > 0 {
+		t.Fatal(want)
+	}
 }

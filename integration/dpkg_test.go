@@ -130,3 +130,28 @@ func TestDpkgNestedFilesystemIncludedInRecursiveScan(t *testing.T) {
 		t.Fatalf("nested dpkg rootfs omitted from --all --recursive: %#v", doc.Coverage)
 	}
 }
+
+func TestDpkgExplicitStatusFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "status")
+	qualityWrite(t, file, []byte("Package: liba\nStatus: hold ok installed\nVersion: 2\nArchitecture: arm64\n"))
+	doc, out, code := ociTestScan(t, file, "--manager", "dpkg")
+	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "liba" || len(doc.Edges) != 1 || doc.Edges[0].Kind != "installed" {
+		t.Fatal(code, out, doc)
+	}
+	if _, _, code := ociTestScan(t, file); code != 2 {
+		t.Fatalf("auto-detected an unrelated status file, exit %d", code)
+	}
+}
+
+func TestDpkgRejectsInvalidStatusWords(t *testing.T) {
+	for _, state := range []string{"other ok installed", "install unknown installed", "install ok missing", "purge wrong config-files", "install ok installed\n extra"} {
+		file := filepath.Join(t.TempDir(), "var", "lib", "dpkg", "status")
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		qualityWrite(t, file, []byte("Package: liba\nStatus: "+state+"\nVersion: 2\nArchitecture: arm64\n"))
+		if _, out, code := ociTestScan(t, file, "--manager", "dpkg"); code != 1 || !strings.Contains(out, "invalid dpkg Status") {
+			t.Errorf("%q: exit %d, %s", state, code, out)
+		}
+	}
+}

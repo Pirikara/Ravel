@@ -15,7 +15,7 @@ func TestStatusFragmentsKeepOriginalEvidenceAndCrossFileDependencies(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Components) != 2 || len(doc.Edges) != 3 {
+	if len(doc.Components) != 2 || len(doc.Edges) != 1 {
 		t.Fatal("fragment packages or cross-file dependency lost", doc)
 	}
 	ids := map[string]string{}
@@ -32,7 +32,7 @@ func TestStatusFragmentsKeepOriginalEvidenceAndCrossFileDependencies(t *testing.
 	}
 	found := false
 	for _, e := range doc.Edges {
-		if e.From == ids["alpha"] && e.To == ids["beta"] {
+		if e.From == ids["alpha"] && e.To == ids["beta"] && e.Kind == "depends_on" {
 			found = true
 			if e.Evidence.Line != 4 || e.Evidence.InputPath != "oci:layer!/var/lib/dpkg/status.d/alpha" {
 				t.Fatal(e)

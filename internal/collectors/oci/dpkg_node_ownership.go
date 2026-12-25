@@ -104,6 +104,11 @@ func (byPackage dpkgIndex) matches(name string) []model.Component {
 			matches = append(matches, component)
 		}
 	}
+	// A metadata-only record cannot establish an installed owner. Keep
+	// ambiguous multi-arch matches ambiguous even when just one has Status.
+	if len(matches) == 1 && matches[0].Context != "status=installed" {
+		return nil
+	}
 	return matches
 }
 
