@@ -39,7 +39,9 @@ ravel scan image.oci.tar --format cyclonedx-json
 Java archive scans run locally without a database. If an archive lacks Maven properties,
 Ravel checks a single embedded Maven POM against its directory and release
 filename. It can also match the filename to the main section of
-`META-INF/MANIFEST.MF`. Per-entry attributes do not describe the whole JAR.
+`META-INF/MANIFEST.MF`. Both `leaf-2.4.jar` and `org.example.leaf-2.4.jar`
+can match when the metadata identifies `org.example:leaf` at version `2.4`.
+Per-entry attributes do not describe the whole JAR.
 
 The identity methods `java-pom-filename` and `java-manifest-filename` mark
 these inferences in Ravel JSON evidence, CycloneDX properties and SPDX

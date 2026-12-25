@@ -50,6 +50,14 @@ func TestJavaLocalMetadata(t *testing.T) {
 		label, file, identity, version, method string
 		entries                                []gemTestEntry
 	}{
+		{"qualified-manifest", "org.example.leaf-2.4.jar", "org.example:leaf", "2.4", "java-manifest-filename", []gemTestEntry{manifest(base + vendor)}},
+		{"qualified-dotted-title", "org.example.leaf.api-2.4.jar", "org.example:leaf.api", "2.4", "java-manifest-filename", []gemTestEntry{manifest(strings.Replace(base, "leaf", "leaf.api", 1) + vendor)}},
+		{"qualified-conflict", "org.example.leaf-2.4.jar", "leaf", "2.4", "java-manifest-filename", []gemTestEntry{manifest(base + vendor), {"META-INF/native-image/other.group/leaf/native-image.properties", nil}}},
+		{"wrong-prefix", "other.example.leaf-2.4.jar", "other.example.leaf-2.4.jar", "", "", []gemTestEntry{manifest(base + vendor)}},
+		{"unverified-prefix", "org.example.leaf-2.4.jar", "org.example.leaf-2.4.jar", "", "", []gemTestEntry{manifest(base)}},
+		{"qualified-pom", "org.example.leaf-2.4.jar", "org.example:leaf", "2.4", "java-pom-filename", []gemTestEntry{{pomPath, []byte(pom)}}},
+		{"wrong-pom-prefix", "org.other.leaf-2.4.jar", "org.other.leaf-2.4.jar", "", "", []gemTestEntry{{pomPath, []byte(pom)}}},
+		{"wrong-pom-version", "org.example.leaf-2.5.jar", "org.example.leaf-2.5.jar", "", "", []gemTestEntry{{pomPath, []byte(pom)}}},
 		{"continued", leaf, "org.example:leaf", "2.4", "java-manifest-filename", []gemTestEntry{manifest(base + vendor)}},
 		{"no-group", leaf, "leaf", "2.4", "java-manifest-filename", []gemTestEntry{manifest(base + "Automatic-Module-Name: wrong.group\n")}},
 		{"conflicting-group", leaf, "leaf", "2.4", "java-manifest-filename", []gemTestEntry{manifest(base + vendor), {"META-INF/native-image/other.group/leaf/native-image.properties", nil}}},
