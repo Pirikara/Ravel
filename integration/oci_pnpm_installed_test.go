@@ -115,3 +115,97 @@ func ociPnpmHasIssue(doc model.Document, code string) bool {
 	}
 	return false
 }
+
+func TestOCIPnpmStoreLockCorrelation(t *testing.T) {
+	const root = "opt/app/node_modules/"
+	const store = root + ".pnpm/"
+	const lock = `lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      app-lib:
+        specifier: file:../app-lib
+        version: file:../app-lib
+packages:
+  app-lib@file:../app-lib:
+    resolution: {directory: ../app-lib, type: directory}
+  '@test/leaf@1.0.0':
+    resolution: {tarball: 'https://mirror.example.test/leaf.tgz'}
+  unused@2.0.0:
+    resolution: {tarball: 'https://mirror.example.test/unused.tgz'}
+snapshots:
+  app-lib@file:../app-lib:
+    dependencies:
+      '@test/leaf': 1.0.0(peer@1.0.0)
+  '@test/leaf@1.0.0(peer@1.0.0)': {}
+  '@test/leaf@1.0.0(peer@2.0.0)': {}
+  unused@2.0.0: {}
+`
+	const local = "app-lib@file+..+app-lib/node_modules/app-lib"
+	const leaf = "@test+leaf@1.0.0_peer@1.0.0/node_modules/@test/leaf"
+	const other = "@test+leaf@1.0.0_peer@2.0.0/node_modules/@test/leaf"
+	leafJSON := []byte(`{"name":"@test/leaf","version":"1.0.0"}`)
+	base := []ociTestEntry{
+		{name: store + "lock.yaml", data: []byte(lock)},
+		{name: store + local + "/package.json", data: []byte(`{"name":"app-lib","version":"3.1.0"}`)},
+		{name: store + leaf + "/package.json", data: leafJSON},
+		{name: store + other + "/package.json", data: leafJSON},
+		{name: root + "app-lib", typeflag: tar.TypeSymlink, linkname: ".pnpm/" + local},
+		{name: root + "one", typeflag: tar.TypeSymlink, linkname: ".pnpm/" + leaf},
+		{name: root + "two", typeflag: tar.TypeSymlink, linkname: ".pnpm/" + other},
+		{name: "outside/node_modules/@test/leaf/package.json", data: leafJSON},
+		{name: "outside/lock.yaml", data: []byte(lock)},
+	}
+	for _, tc := range []struct {
+		name  string
+		upper []ociTestEntry
+		want  int
+	}{
+		{"present", nil, 3},
+		{"removed", []ociTestEntry{{name: store + ".wh.lock.yaml"}}, 0},
+		{"wrong-directory", []ociTestEntry{{name: store + "lock.yaml", data: []byte(strings.ReplaceAll(lock, "../app-lib", "../different"))}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: base}, {entries: tc.upper}}))
+			doc, out, code := ociTestScan(t, layout)
+			if code != 0 || len(doc.Components) != 4 || len(doc.Origins) != tc.want {
+				t.Fatalf("code=%d components=%d origins=%d %s", code, len(doc.Components), len(doc.Origins), out)
+			}
+			paths := map[string]string{}
+			for _, c := range doc.Components {
+				paths[c.ID] = c.Evidence[0].InputPath
+			}
+			for _, o := range doc.Origins {
+				if o.Status != "correlated_from_lockfile" || !strings.HasSuffix(o.Evidence.InputPath, "!/"+store+"lock.yaml") || o.Evidence.InputDigest == "" {
+					t.Fatalf("bad source evidence: %+v", o)
+				}
+				switch {
+				case strings.HasSuffix(paths[o.Occurrence], store+local+"/package.json"):
+					if o.Kind != "local" || o.LocalPath != "" || o.SafeURL != "" {
+						t.Fatalf("local path escaped: %+v", o)
+					}
+				case strings.HasSuffix(paths[o.Occurrence], store+leaf+"/package.json"), strings.HasSuffix(paths[o.Occurrence], store+other+"/package.json"):
+					if o.SafeURL != "https://mirror.example.test/leaf.tgz" {
+						t.Fatalf("wrong tarball: %+v", o)
+					}
+				default:
+					t.Fatalf("crossed store boundary: %s", paths[o.Occurrence])
+				}
+			}
+			links := 0
+			for _, e := range doc.Edges {
+				if e.Evidence.Method != "image-lockfile-correlation" {
+					continue
+				}
+				links++
+				if !strings.HasSuffix(paths[e.From], store+local+"/package.json") || !strings.HasSuffix(paths[e.To], store+leaf+"/package.json") || e.Condition != "lockfile_installation=unverified" {
+					t.Fatalf("wrong peer: %+v", e)
+				}
+			}
+			if (tc.want == 3 && links != 1) || (tc.want != 3 && links != 0) {
+				t.Fatalf("got %d correlated dependencies", links)
+			}
+		})
+	}
+}

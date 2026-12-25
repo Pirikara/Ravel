@@ -258,6 +258,7 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 	}
 	doc.Coverage.Issues = append(doc.Coverage.Issues, issues...)
 	index := map[string][]imageLockCandidate{}
+	storeIndex := map[string][]imageLockCandidate{}
 	installedOrigins := map[string][]model.Origin{}
 	for _, origin := range doc.Origins {
 		installedOrigins[origin.Occurrence] = append(installedOrigins[origin.Occurrence], origin)
@@ -266,6 +267,15 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 	for li, lock := range locks {
 		for ci, c := range lock.doc.Components {
 			eco := lockedImageEcosystem(lock.manager, c)
+			if lock.storePaths != nil {
+				// Only reachable, installed manifests enter the matching loop.
+				// Local directory snapshots often have no locked version.
+				if rel, ok := lock.storePaths[c.ID]; ok {
+					full := lock.scope + "/" + rel
+					storeIndex[full] = append(storeIndex[full], imageLockCandidate{li, ci})
+				}
+				continue
+			}
 			if eco == "" || c.Version == "" {
 				continue
 			}
@@ -297,6 +307,14 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 			continue
 		}
 		candidates := append([]imageLockCandidate{}, index[imageCoordinateKey(eco, installed.Name, installed.Version)]...)
+		if eco == "npm" {
+			for _, candidate := range storeIndex[installedImagePath(*installed)] {
+				c := locks[candidate.lock].doc.Components[candidate.component]
+				if c.Name == installed.Name && (c.Version == "" || c.Version == installed.Version) {
+					candidates = append(candidates, candidate)
+				}
+			}
+		}
 		if eco == "gem" {
 			if platform := imageContextValue(installed.Context, "gem_platform"); platform != "" {
 				candidates = append([]imageLockCandidate{}, index[imageCoordinateKey(eco, installed.Name, installed.Version+"-"+platform)]...)

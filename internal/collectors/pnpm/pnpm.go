@@ -142,11 +142,9 @@ func sameImporterSpecifiers(locked map[string]imported, declared map[string]stri
 	return true
 }
 
-func Collect(file, project string) (model.Document, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return model.Document{}, err
-	}
+var inlineTarballQuery = regexp.MustCompile(`(?m)^([ \t]+resolution:[ \t]*\{[ \t]*(?:integrity:[ \t]*[a-zA-Z0-9+/=._-]+,[ \t]*)?tarball:[ \t]*)(https?://[^\s'"\[\]{},?#]+\?[^\s'"\[\]{},]*)([ \t]*\}[ \t]*\r?)$`)
+
+func decodeLocks(data []byte) ([]lockDocument, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var documents []lockDocument
 	for {
@@ -156,18 +154,40 @@ func Collect(file, project string) (model.Document, error) {
 			break
 		}
 		if err != nil {
-			return model.Document{}, fmt.Errorf("invalid pnpm-lock.yaml: %w", err)
+			return nil, fmt.Errorf("invalid pnpm-lock.yaml: %w", err)
 		}
 		if !strings.HasPrefix(lock.LockfileVersion, "9.") && !strings.HasPrefix(lock.LockfileVersion, "6.") {
-			return model.Document{}, fmt.Errorf("unsupported pnpm lockfile version %q", lock.LockfileVersion)
+			return nil, fmt.Errorf("unsupported pnpm lockfile version %q", lock.LockfileVersion)
 		}
 		if strings.HasPrefix(lock.LockfileVersion, "9.") && len(lock.Importers) == 0 {
-			return model.Document{}, fmt.Errorf("pnpm lockfile has no project importers")
+			return nil, fmt.Errorf("pnpm lockfile has no project importers")
 		}
 		documents = append(documents, lock)
 	}
 	if len(documents) == 0 {
-		return model.Document{}, fmt.Errorf("empty pnpm lockfile")
+		return nil, fmt.Errorf("empty pnpm lockfile")
+	}
+	return documents, nil
+}
+
+func Collect(file, project string) (model.Document, error) {
+	return collect(file, project, nil)
+}
+
+func collect(file, project string, storePaths map[string]string) (model.Document, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return model.Document{}, err
+	}
+	documents, err := decodeLocks(data)
+	if err != nil && bytes.Contains(data, []byte("?")) && inlineTarballQuery.Match(data) {
+		// pnpm can emit unquoted query strings in flow mappings. yaml.v3
+		// interprets '?' as syntax. Retry just this emitted form and keep
+		// the original bytes for all evidence and document digests.
+		documents, err = decodeLocks(inlineTarballQuery.ReplaceAll(data, []byte("${1}'${2}'${3}")))
+	}
+	if err != nil {
+		return model.Document{}, err
 	}
 	doc := common.NewDocument(file, project, "pnpm", data)
 	lockEvidence := common.NewEvidenceSource(file, "pnpm-lock", data)
@@ -234,7 +254,7 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				base := strings.SplitN(normalized, "(", 2)[0]
 				snap := snapshot{Dependencies: pkg.Dependencies, OptionalDependencies: pkg.OptionalDependencies}
-				byKey[normalized] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, base, pkg, snap)
+				byKey[normalized] = addPackage(&doc, file, storePaths, lockEvidence, documentIndex, "packages", key, base, pkg, snap)
 			}
 		} else {
 			hasSnapshot := make(map[string]bool, len(lock.Snapshots))
@@ -250,7 +270,7 @@ func Collect(file, project string) (model.Document, error) {
 					runtimeRecords[key] = false
 					continue
 				}
-				occ := addPackage(&doc, file, lockEvidence, documentIndex, "snapshots", key, base, pkg, snap)
+				occ := addPackage(&doc, file, storePaths, lockEvidence, documentIndex, "snapshots", key, base, pkg, snap)
 				byKey[key] = occ
 			}
 			for key, pkg := range lock.Packages {
@@ -258,7 +278,7 @@ func Collect(file, project string) (model.Document, error) {
 					if _, _, ok := runtimeKey(key); ok {
 						runtimeRecords[key] = false
 					} else {
-						byKey[key] = addPackage(&doc, file, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
+						byKey[key] = addPackage(&doc, file, storePaths, lockEvidence, documentIndex, "packages", key, key, pkg, snapshot{})
 					}
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unreachable_graph", Name: "package without snapshot"})
 				}
@@ -380,8 +400,11 @@ func Collect(file, project string) (model.Document, error) {
 	return doc, nil
 }
 
-func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSource, documentIndex int, field, key, base string, pkg packageEntry, snap snapshot) occurrence {
+func addPackage(doc *model.Document, file string, storePaths map[string]string, lockEvidence common.EvidenceSource, documentIndex int, field, key, base string, pkg packageEntry, snap snapshot) occurrence {
 	identity, ok := identifyPackage(base, pkg)
+	if !ok && storePaths != nil {
+		identity, ok = storeDirectory(base, pkg)
+	}
 	if !ok {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: "invalid package key"})
 		return occurrence{}
@@ -397,7 +420,22 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 	metadataEvidence := lockEvidence.At(metadataPointer)
 	platform := strings.Join(append(append(append([]string{}, pkg.OS...), pkg.CPU...), pkg.Libc...), "/")
 	component := model.Component{ID: ref, Kind: "package", Name: name, Version: version, Platform: platform, Hashes: common.Integrity(pkg.Resolution.Integrity), Evidence: []model.Evidence{ev}}
-	if identity.directory {
+	// An absent version is usable only for a local snapshot whose exact
+	// locator can be paired with an independently observed manifest.
+	if storePaths != nil && (version != "" || identity.localPath != "") &&
+		(pkg.Name == "" || pkg.Name == name) && (pkg.Version == "" || pkg.Version == version) {
+		storePaths[ref] = storeManifest(key, name)
+	}
+	// Locator keys can contain URL parameters or absolute build paths.
+	// Keep the original file digest and point to the containing section.
+	hideKey := (strings.Contains(key, "://") && strings.ContainsAny(key, "?#")) || (storePaths != nil && identity.localPath != "")
+	if hideKey {
+		component.Evidence[0].Pointer = fmt.Sprintf("/documents/%d/%s", documentIndex, field)
+		metadataEvidence.Pointer = fmt.Sprintf("/documents/%d/packages", documentIndex)
+	}
+	if storePaths != nil && identity.localPath != "" {
+		doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", Status: "declared", Evidence: metadataEvidence})
+	} else if identity.directory {
 		component.Kind = "application"
 		if component.Version == "" && !collectLocalIdentity(doc, file, identity.localPath, &component) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "local_package_identity_unresolved", Name: name})
@@ -439,7 +477,7 @@ func addPackage(doc *model.Document, file string, lockEvidence common.EvidenceSo
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsafe_or_invalid_source", Name: name})
 		} else {
 			sourceEvidence := metadataEvidence
-			if pkg.Resolution.Tarball != "" {
+			if pkg.Resolution.Tarball != "" && !hideKey {
 				sourceEvidence = lockEvidence.At(metadataPointer + "/resolution/tarball")
 			}
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "download_url", SafeURL: clean, Status: "declared", Evidence: sourceEvidence})
