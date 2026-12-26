@@ -7,13 +7,18 @@
   "properties": {
     "schemaVersion": {"const": "2"},
     "profile": {"type": "string"},
-    "stage": {"const": "formal"},
+    "stage": {"enum": ["draft", "formal"]},
     "status": {"enum": ["verified", "mismatch", "invalid_input", "unsupported", "inconclusive"]},
     "input": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "path", "sha256"],
       "properties": {
-        "kind": {"enum": ["dpkg-status-file", "npm-lock-file"]},
+        "kind": {"enum": ["dpkg-status-file", "npm-lock-file", "oci-image-layout"]},
+        "manifestDigest": {"type": "string"},
+        "platform": {"type": "string"},
+        "layoutSha256": {"$ref": "#/$defs/digest"},
+        "indexSha256": {"$ref": "#/$defs/digest"},
+        "configSha256": {"$ref": "#/$defs/digest"},
         "path": {"type": "string"},
         "sha256": {"$ref": "#/$defs/maybeDigest"}
       }
@@ -33,7 +38,8 @@
       "required": ["launcherSha256", "readerSha256"],
       "properties": {
         "launcherSha256": {"$ref": "#/$defs/digest"},
-        "readerSha256": {"$ref": "#/$defs/digest"}
+        "readerSha256": {"$ref": "#/$defs/digest"},
+        "ociSha256": {"$ref": "#/$defs/digest"}
       }
     },
     "counts": {
@@ -42,7 +48,8 @@
         "components": {"$ref": "#/$defs/count"},
         "edges": {"$ref": "#/$defs/count"},
         "installed": {"$ref": "#/$defs/count"},
-        "placements": {"$ref": "#/$defs/count"}
+        "placements": {"$ref": "#/$defs/count"},
+        "layers": {"$ref": "#/$defs/count"}
       }
     },
     "claims": {
@@ -75,14 +82,31 @@
     }
   },
   "allOf": [{
+    "if": {"properties": {"profile": {"const": "oci-layout-identity-v1"}}},
+    "then": {
+      "properties": {
+        "stage": {"const": "draft"},
+        "input": {"required": ["manifestDigest", "platform"], "properties": {"kind": {"const": "oci-image-layout"}}},
+        "limits": {"required": ["metadataBytes", "layers", "storedBytes", "expandedBytes"]},
+        "counts": {"propertyNames": {"const": "layers"}}
+      }
+    },
+    "else": {"properties": {
+      "stage": {"const": "formal"},
+      "input": {"maxProperties": 3},
+      "verifierBuild": {"maxProperties": 2}
+    }}
+  }, {
     "if": {"properties": {"profile": {"const": "npm-lock-v2v3-inventory-v1"}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "npm-lock-file"}}},
         "counts": {"propertyNames": {"const": "placements"}}
       }
-    },
-    "else": {
+    }
+  }, {
+    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1"]}}}},
+    "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
         "counts": {"propertyNames": {"enum": ["installed", "components", "edges"]}},
@@ -96,14 +120,30 @@
       "input": {"properties": {"sha256": {"$ref": "#/$defs/digest"}}},
       "subject": {"properties": {"sha256": {"$ref": "#/$defs/digest"}}},
       "verifierBuild": {"type": "object"},
-      "diagnostics": {"maxItems": 0},
-      "claims": {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}}
+      "diagnostics": {"maxItems": 0}
     },
     "oneOf": [
+      {"properties": {
+        "profile": {"const": "oci-layout-identity-v1"},
+        "input": {"required": ["layoutSha256", "indexSha256", "configSha256"],
+                  "properties": {"manifestDigest": {"pattern": "^sha256:[0-9a-f]{64}$"},
+                                 "platform": {"pattern": "^linux/[a-z0-9]+(/[a-z0-9._-]+)?$"}}},
+        "verifierBuild": {"required": ["ociSha256"]},
+        "counts": {"required": ["layers"]},
+        "claims": {
+          "allOf": [
+            {"contains": {"const": {"dimension": "selected-manifest", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "ordered-layer-identity", "status": "verified"}}}
+          ],
+          "items": {"if": {"properties": {"status": {"const": "verified"}}},
+                    "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity"]}}}}
+        }
+      }},
       {"properties": {
         "profile": {"const": "dpkg-status-inventory-v1"},
         "counts": {"required": ["installed", "components", "edges"]},
         "claims": {"allOf": [
+          {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}},
           {"contains": {"const": {"dimension": "recorded-installed-occurrences", "status": "verified"}}},
           {"contains": {"const": {"dimension": "installed-membership", "status": "verified"}}}
         ]}
@@ -112,7 +152,10 @@
         "profile": {"const": "npm-lock-v2v3-inventory-v1"},
         "counts": {"required": ["placements"]},
         "claims": {
-          "contains": {"const": {"dimension": "locked-package-placements", "status": "verified"}},
+          "allOf": [
+            {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "locked-package-placements", "status": "verified"}}}
+          ],
           "items": {"if": {"properties": {"status": {"const": "verified"}}},
                     "then": {"properties": {"dimension": {"enum": ["locked-package-placements", "occurrence-evidence"]}}}}
         }

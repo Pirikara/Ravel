@@ -40,6 +40,17 @@
       "inputTheorems": ["Native.parse_iff", "Npm.leaf_iff", "Npm.inventory_iff"],
       "candidateTheorems": ["Npm.component_iff", "Npm.sort_iff"],
       "formalChecks": ["Npm.verify_iff"]
+    },
+    {
+      "id": "oci-layout-identity-v1",
+      "stage": "draft",
+      "contract": "oci-layout-identity-v1.md",
+      "input": "oci-image-layout",
+      "subject": "ravel-json/0.1",
+      "claims": ["selected-manifest", "ordered-layer-identity"],
+      "inputTheorems": ["Native.parse_iff", "Oci.selected_iff", "Oci.manifest_iff", "Oci.config_iff"],
+      "candidateTheorems": ["Oci.subject_iff"],
+      "formalChecks": ["Oci.verify_iff"]
     }
   ]
 }

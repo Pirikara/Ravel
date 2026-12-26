@@ -89,6 +89,9 @@ func TestOCIDockerSaveHybridSparseIndexUsesSavedManifest(t *testing.T) {
 	if code != 0 || doc.Coverage.Packages != 4 || doc.Coverage.Manager != "oci" || doc.Source != archive {
 		t.Fatalf("hybrid Docker save failed: code=%d output=%s coverage=%#v", code, output, doc.Coverage)
 	}
+	if len(doc.InputSnapshots) != 0 {
+		t.Fatalf("synthetic manifest presented as archive evidence: %+v", doc.InputSnapshots)
+	}
 	blob := filepath.Join(layout, filepath.FromSlash(layerPath))
 	data, err = os.ReadFile(blob)
 	if err != nil {

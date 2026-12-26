@@ -275,6 +275,11 @@ func TestOCILayoutPlatformSelection(t *testing.T) {
 	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "arm64-only" {
 		t.Fatalf("OCI platform selection failed: code=%d output=%s doc=%#v", code, output, doc)
 	}
+	if len(doc.InputSnapshots) != 3 || doc.InputSnapshots[0].Kind != "oci-manifest" ||
+		doc.InputSnapshots[0].Digest != arm.Digest || doc.InputSnapshots[1].Kind != "oci-config" ||
+		doc.InputSnapshots[2].Kind != "oci-layer" || doc.InputSnapshots[2].Path != "oci:"+doc.InputSnapshots[2].Digest {
+		t.Fatalf("unexpected platform snapshots: %+v", doc.InputSnapshots)
+	}
 	if _, output, code := ociTestScan(t, layout, "--platform", "linux/s390x"); code != 1 || !strings.Contains(output, "no manifest for platform") {
 		t.Fatalf("missing OCI platform was accepted: code=%d output=%s", code, output)
 	}

@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
           python3 verification/dpkg/baseline.py "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/dpkg-baseline.txt"
-      - name: Check native Ravel documents with the packaged dpkg and npm verifier
+      - name: Check native Ravel documents with the packaged dpkg, npm and OCI verifier
         id: candidate
         shell: bash
         run: |
@@ -88,6 +88,12 @@ jobs:
         with:
           cli: ${{ runner.temp }}/ravel-dpkg
           mode: ${{ github.event_name == 'workflow_dispatch' && 'full' || 'quick' }}
+      - name: Compare pinned OCI images with the packaged verifier
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          go run ./verification/oci "$RUNNER_TEMP/ravel-dpkg" \
+            "$RUNNER_TEMP/unpacked/dpkg-verifier/ravel-verify" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: dpkg-verifier-linux-amd64
@@ -125,13 +131,13 @@ jobs:
           fi
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
-              echo '## 配布用検証器による dpkg と npm の照合'
+              echo '## 配布用検証器による dpkg、npm、OCI の照合'
               echo 'dpkg はインストール記録と証拠・所属関係、npm v2・v3 は通常の配置と証拠を照合しました。依存関係の解決は対象外です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo '## dpkg と npm の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
+            echo '## 配布用検証器の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
           fi
           if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
             python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
