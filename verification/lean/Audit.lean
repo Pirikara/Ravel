@@ -1,3 +1,4 @@
+import CorrelationProof
 import NpmProof
 import OciProof
 import ImageDpkgProof
@@ -45,3 +46,13 @@ import ImageDpkgProof
 #print axioms ImageDpkg.project_iff
 #print axioms ImageDpkg.verify_iff
 #print axioms ImageDpkg.chain_iff
+#print axioms Correlation.peers_iff
+#print axioms Correlation.selected_iff
+#print axioms Correlation.reorder
+#print axioms Correlation.nearer_blocks
+#print axioms Correlation.conflict_blocks
+#print axioms Correlation.verify_iff
+#print axioms Correlation.accepted_inventory
+#print axioms Correlation.accepted_correlation
+#print axioms Correlation.accepted_edge
+#print axioms Correlation.accepted_origin

@@ -39,6 +39,7 @@
       "properties": {
         "launcherSha256": {"$ref": "#/$defs/digest"},
         "readerSha256": {"$ref": "#/$defs/digest"},
+        "correlationSha256": {"$ref": "#/$defs/digest"},
         "ociSha256": {"$ref": "#/$defs/digest"}
       }
     },
@@ -75,6 +76,9 @@
         "edges": {"$ref": "#/$defs/count"},
         "installed": {"$ref": "#/$defs/count"},
         "placements": {"$ref": "#/$defs/count"},
+        "observations": {"$ref": "#/$defs/count"},
+        "declarations": {"$ref": "#/$defs/count"},
+        "correlations": {"$ref": "#/$defs/count"},
         "members": {"$ref": "#/$defs/count"},
         "paths": {"$ref": "#/$defs/count"},
         "layers": {"$ref": "#/$defs/count"}
@@ -110,6 +114,18 @@
     }
   },
   "allOf": [{
+    "if": {"properties": {"profile": {"const": "oci-lock-correlation-v1"}, "status": {"const": "verified"}}},
+    "then": {"properties": {
+      "verifierBuild": {"required": ["correlationSha256"]},
+      "counts": {"required": ["observations", "declarations", "correlations"]},
+      "limits": {"required": ["lockMetadataBytes", "lockRowsPerKind", "lockDocumentBytes"]},
+      "claims": {"contains": {"const": {"dimension": "lock-correlation", "status": "verified"}}}
+    }},
+    "else": {"properties": {
+      "counts": {"propertyNames": {"not": {"enum": ["observations", "declarations", "correlations"]}}},
+      "claims": {"not": {"contains": {"const": {"dimension": "lock-correlation", "status": "verified"}}}}
+    }}
+  }, {
     "if": {"properties": {"profile": {"const": "oci-dpkg-status-inventory-v1"}, "status": {"const": "verified"}}},
     "then": {
       "required": ["dpkgStatus"],
@@ -134,7 +150,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"enum": ["oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1"]}, "status": {"const": "verified"}}},
+    "if": {"properties": {"profile": {"enum": ["oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}, "status": {"const": "verified"}}},
     "then": {
       "required": ["finalFilesystem"],
       "properties": {
@@ -151,7 +167,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"enum": ["oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1"]}, "status": {"const": "verified"}}},
+    "if": {"properties": {"profile": {"enum": ["oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}, "status": {"const": "verified"}}},
     "then": {
       "required": ["tarInventory"],
       "properties": {
@@ -168,15 +184,15 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1"]}}},
+    "if": {"properties": {"profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}},
     "then": {
       "if": {"properties": {"profile": {"const": "oci-dpkg-status-inventory-v1"}, "status": {"const": "verified"}}},
-      "else": {"properties": {"counts": {"propertyNames": {"enum": ["layers", "members", "paths"]}}}},
+      "else": {"properties": {"counts": {"propertyNames": {"enum": ["layers", "members", "paths", "observations", "declarations", "correlations"]}}}},
       "properties": {
         "stage": {"const": "draft"},
         "input": {"required": ["manifestDigest", "platform"], "properties": {"kind": {"const": "oci-image-layout"}}},
         "limits": {"required": ["metadataBytes", "layers", "storedBytes", "expandedBytes"]},
-        "counts": {"propertyNames": {"enum": ["layers", "members", "paths", "installed", "components", "edges"]}}
+        "counts": {"propertyNames": {"enum": ["layers", "members", "paths", "observations", "declarations", "correlations", "installed", "components", "edges"]}}
       }
     },
     "else": {"properties": {
@@ -193,7 +209,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1"]}}}},
+    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
@@ -212,7 +228,7 @@
     },
     "oneOf": [
       {"properties": {
-        "profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1"]},
+        "profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]},
         "input": {"required": ["layoutSha256", "indexSha256", "configSha256"],
                   "properties": {"manifestDigest": {"pattern": "^sha256:[0-9a-f]{64}$"},
                                  "platform": {"pattern": "^linux/[a-z0-9]+(/[a-z0-9._-]+)?$"}}},
@@ -225,7 +241,7 @@
           ],
           "items": {"if": {"properties": {"status": {"const": "verified"}}},
                     "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity", "tar-inventory", "final-filesystem",
-                      "oci-dpkg-occurrences", "oci-dpkg-evidence", "oci-dpkg-membership"]}}}}
+                      "oci-dpkg-occurrences", "oci-dpkg-evidence", "oci-dpkg-membership", "lock-correlation"]}}}}
         }
       }},
       {"properties": {

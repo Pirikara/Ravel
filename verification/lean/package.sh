@@ -9,15 +9,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root="$work/dpkg-verifier"
 mkdir -p "$root/spec" "$root/verification/lean" "$root/licenses" "$work/extracted"
-cp "$tools"/{dpkg-reader,ravel-verify,oci_identity.py,axioms.txt} "$root/"
+cp "$tools"/{dpkg-reader,ravel-verify,oci_identity.py,oci_correlation.py,axioms.txt} "$root/"
 cp LICENSE "$root/"
 cp "$tools"/{Lean-LICENSE,Lean-LICENSES} "$root/licenses/"
-cp spec/profiles.json spec/*-inventory-v*.md spec/oci-layout-identity-v1.md spec/oci-final-filesystem-v1.md "$root/spec/"
-cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py,oci_identity.py} "$root/verification/lean/"
+cp spec/profiles.json spec/*-inventory-v*.md spec/oci-layout-identity-v1.md spec/oci-final-filesystem-v1.md spec/oci-lock-correlation-v1.md "$root/spec/"
+cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py,oci_identity.py,oci_correlation.py} "$root/verification/lean/"
 git rev-parse HEAD > "$root/COMMIT"
 (
   cd "$root"
-  shasum -a 256 COMMIT LICENSE licenses/* dpkg-reader ravel-verify oci_identity.py axioms.txt spec/* verification/lean/* > SHA256SUMS
+  shasum -a 256 COMMIT LICENSE licenses/* dpkg-reader ravel-verify oci_identity.py oci_correlation.py axioms.txt spec/* verification/lean/* > SHA256SUMS
 )
 tar -czf "$archive" -C "$work" dpkg-verifier
 tar -xzf "$archive" -C "$work/extracted"

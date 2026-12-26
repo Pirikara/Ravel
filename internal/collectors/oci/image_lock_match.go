@@ -148,6 +148,27 @@ func imagePathWithin(scope, name string) bool {
 
 type imageLockCandidate struct{ lock, component int }
 
+// Rank only ancestors of one observed path. The root is strictly below
+// even a one-character subdirectory. Zero is reserved for global fallback.
+func imageScopeRank(scope string) int {
+	if scope == "." {
+		return 1
+	}
+	return 1 + len(scope)
+}
+
+var imagePointerDecoder = strings.NewReplacer("~1", "/", "~0", "~")
+
+func imagePlacement(scope, pointer string) (string, bool) {
+	location, ok := strings.CutPrefix(pointer, "/packages/")
+	if !ok {
+		return "", false
+	}
+	return path.Join(scope, imagePointerDecoder.Replace(location), "package.json"), true
+}
+
+type imageScopedName struct{ scope, key string }
+
 func imageLockSignature(lock imageLockDocument, c model.Component) string {
 	// Distribution hashes distinguish alternative artifacts, but are never
 	// copied to installed bytes merely because names and versions match.
@@ -156,15 +177,19 @@ func imageLockSignature(lock imageLockDocument, c model.Component) string {
 	if lock.manager == "gradle" {
 		c.Context = "gradle"
 	}
-	parts := []string{c.PURL, c.Platform, c.Context}
+	parts := []string{"purl=" + c.PURL, "platform=" + c.Platform, "context=" + c.Context}
 	licenses, _ := json.Marshal(licensing.Semantic(c.Licenses))
 	parts = append(parts, "licenses="+string(licenses))
 	for _, h := range c.Hashes {
-		parts = append(parts, h.Alg+"="+h.Content)
+		parts = append(parts, "hash="+h.Alg+"="+h.Content)
 	}
 	for _, o := range lock.origins[c.ID] {
 		encoded, _ := json.Marshal([]string{o.Kind, o.SafeURL, o.LocalPath, o.Target, o.Revision, o.VCSType})
-		parts = append(parts, string(encoded))
+		parts = append(parts, "origin="+string(encoded))
+	}
+	for _, d := range lock.development[c.ID] {
+		encoded, _ := json.Marshal([]string{d.SafeURL, d.Directory})
+		parts = append(parts, "development="+string(encoded))
 	}
 	sort.Strings(parts)
 	encoded, _ := json.Marshal(parts)
@@ -199,11 +224,8 @@ func imageLockCompatible(lock imageLockDocument, candidate, installed model.Comp
 	}
 	if lock.manager == "npm" {
 		for _, e := range candidate.Evidence {
-			if location, ok := strings.CutPrefix(e.Pointer, "/packages/"); ok {
-				location = strings.NewReplacer("~1", "/", "~0", "~").Replace(location)
-				if path.Join(lock.scope, location) != path.Dir(installedImagePath(installed)) {
-					return false
-				}
+			if target, ok := imagePlacement(lock.scope, e.Pointer); ok && target != installedImagePath(installed) {
+				return false
 			}
 		}
 	}
@@ -259,6 +281,10 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, issues...)
 	index := map[string][]imageLockCandidate{}
 	storeIndex := map[string][]imageLockCandidate{}
+	// Locate the applicable project before looking up an exact version.
+	// A contradictory local pin must not expose an unrelated ancestor.
+	namedScopes := map[imageScopedName]bool{}
+	placements := map[string]int{}
 	installedOrigins := map[string][]model.Origin{}
 	for _, origin := range doc.Origins {
 		installedOrigins[origin.Occurrence] = append(installedOrigins[origin.Occurrence], origin)
@@ -271,13 +297,26 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 				// Only reachable, installed manifests enter the matching loop.
 				// Local directory snapshots often have no locked version.
 				if rel, ok := lock.storePaths[c.ID]; ok {
-					full := lock.scope + "/" + rel
+					full := path.Join(lock.scope, rel)
+					placements[full] = max(placements[full], imageScopeRank(lock.scope))
 					storeIndex[full] = append(storeIndex[full], imageLockCandidate{li, ci})
 				}
 				continue
 			}
 			if eco == "" || c.Version == "" {
 				continue
+			}
+			placed := false
+			if lock.manager == "npm" {
+				for _, e := range c.Evidence {
+					if target, ok := imagePlacement(lock.scope, e.Pointer); ok {
+						placements[target] = max(placements[target], imageScopeRank(lock.scope))
+						placed = true
+					}
+				}
+			}
+			if !placed {
+				namedScopes[imageScopedName{lock.scope, imageCoordinateKey(eco, c.Name, "")}] = true
 			}
 			key := imageCoordinateKey(eco, c.Name, c.Version)
 			index[key] = append(index[key], imageLockCandidate{li, ci})
@@ -320,6 +359,26 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 				candidates = append([]imageLockCandidate{}, index[imageCoordinateKey(eco, installed.Name, installed.Version+"-"+platform)]...)
 			}
 		}
+		if len(candidates) == 0 {
+			continue
+		}
+		location := installedImagePath(*installed)
+		minimum := 0
+		if eco == "npm" {
+			minimum = placements[location]
+		}
+		if len(namedScopes) != 0 {
+			key := imageCoordinateKey(eco, installed.Name, "")
+			for scope := path.Dir(location); ; scope = path.Dir(scope) {
+				if namedScopes[imageScopedName{scope, key}] {
+					minimum = max(minimum, imageScopeRank(scope))
+					break
+				}
+				if scope == "." || scope == "/" {
+					break
+				}
+			}
+		}
 		var matches []imageLockCandidate
 		sourceConflict := false
 		nearest := -1
@@ -328,10 +387,13 @@ func correlateImageLocks(doc *model.Document, files map[string]imageProjectFile)
 			if !imageLockCompatible(lock, lock.doc.Components[candidate.component], *installed, eco) {
 				continue
 			}
-			local := imagePathWithin(lock.scope, installedImagePath(*installed))
+			local := imagePathWithin(lock.scope, location)
 			distance := 0
 			if local {
-				distance = len(lock.scope) + 1
+				distance = imageScopeRank(lock.scope)
+			}
+			if distance < minimum {
+				continue
 			}
 			distance *= 2
 			if eco == "nuget" && strings.Contains(lock.doc.Components[candidate.component].Platform, "/") {

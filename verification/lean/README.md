@@ -16,6 +16,11 @@ checks plus the member names, links and byte ranges of each layer.
 reconstructs the image tree before runtime mounts.
 [oci-dpkg-status-inventory-v1](../../spec/oci-dpkg-status-inventory-v1.md)
 also checks the installed packages recorded in the final main dpkg database.
+[oci-lock-correlation-v1](../../spec/oci-lock-correlation-v1.md) checks
+the final tree and compares observed package records with lock evidence in
+dedicated npm, Python and Ruby fixtures. It reports observed packages, pin
+records and matched occurrences separately. Its metadata readers and candidate
+projection are trusted. General image inventory remains outside this claim.
 Select any of these
 profiles with the same OCI arguments. The archive and
 reader retain their existing names for compatibility.
@@ -67,7 +72,7 @@ separate occurrences of the same name and version. It requires a matching
 input snapshot in every case. It leaves dependency edges, the root project
 and installation status unchecked.
 
-Keep `ravel-verify`, `oci_identity.py` and `dpkg-reader` together.
+Keep `ravel-verify`, `oci_identity.py`, `oci_correlation.py` and `dpkg-reader` together.
 For an OCI layout, supply the manifest digest and exact platform separately.
 
 ```sh
@@ -101,7 +106,9 @@ extends that hash input with TarSpec.lean and the tar profile Markdown.
 The filesystem revision appends FsSpec.lean, Fs.lean and the filesystem
 profile Markdown to the tar hash input. The OCI dpkg revision further appends
 the binary dpkg revision and the binary SHA-256 digests of ImageDpkgSpec.lean
-and the OCI dpkg profile Markdown.
+and the OCI dpkg profile Markdown. The correlation revision extends the
+filesystem hash input with CorrelationSpec.lean, Correlation.lean and the
+correlation profile Markdown. Its report also identifies the adapter by digest.
 Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.

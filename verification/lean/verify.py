@@ -23,7 +23,9 @@ FS_REVISION = '@FS_SHA256@'
 IMAGE_DPKG = 'oci-dpkg-status-inventory-v1'
 IMAGE_DPKG_REVISION = '@IMAGE_DPKG_SHA256@'
 IMAGE_CLAIMS = ['oci-dpkg-occurrences', 'oci-dpkg-evidence', 'oci-dpkg-membership']
-OCI_PROFILES = (OCI, TAR, FS, IMAGE_DPKG)
+LOCK = 'oci-lock-correlation-v1'
+LOCK_REVISION = '@LOCK_SHA256@'
+OCI_PROFILES = (OCI, TAR, FS, IMAGE_DPKG, LOCK)
 PLACEMENTS = 'locked-package-placements'
 READER = Path(__file__).resolve().with_name('dpkg-reader')
 LIMIT = 128 * 1024 * 1024
@@ -173,8 +175,9 @@ def read_archive(mode, files, field):
 def verify_oci(args):
     import oci_identity as oci
     dpkg = args.profile == IMAGE_DPKG
-    tar = args.profile in (TAR, FS, IMAGE_DPKG)
-    fs = oci.Filesystem() if args.profile in (FS, IMAGE_DPKG) else None
+    lock = args.profile == LOCK
+    tar = args.profile != OCI
+    fs = oci.Filesystem() if args.profile in (FS, IMAGE_DPKG, LOCK) else None
     inventory = oci.Inventory()
 
     def inspect(path, diff, size, blob):
@@ -188,7 +191,7 @@ def verify_oci(args):
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
     report = dict(schemaVersion='2', profile=args.profile, stage='draft', input=source, subject=subject,
                   specRevision={OCI: OCI_REVISION, TAR: TAR_REVISION, FS: FS_REVISION,
-                                IMAGE_DPKG: IMAGE_DPKG_REVISION}[args.profile],
+                                IMAGE_DPKG: IMAGE_DPKG_REVISION, LOCK: LOCK_REVISION}[args.profile],
                   verifierBuild=None, counts={}, diagnostics=[],
                   limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT, metadataBytes=oci.METADATA,
                               layers=oci.LAYERS, storedBytes=oci.BUDGET, expandedBytes=oci.BUDGET),
@@ -201,6 +204,12 @@ def verify_oci(args):
         report['limits'].update(filesystemBytes=oci.FS_BYTES, filesystemPaths=oci.FS_PATHS,
                                 plannedPaths=65536, filesystemRowBytes=8 << 20)
         report['assumptions'].append('Private layer storage and per-file byte hashing are trusted.')
+    if lock:
+        import oci_correlation as correlation
+        report['limits'].update(lockMetadataBytes=correlation.METADATA_BYTES,
+                                lockRowsPerKind=correlation.LIMIT, lockDocumentBytes=correlation.DOCUMENT_BYTES)
+        report['assumptions'].append('Lock and install readers, SBOM projection and the normalized JSON bridge '
+                                     'are trusted. Correlation does not prove installation from the lock.')
     if dpkg:
         report['limits'].update(stanzas=200000, exclusiveLineBytes=2097152)
         report['assumptions'].append('Only the main dpkg status file is in scope. Fragment exclusion is trusted.')
@@ -208,6 +217,8 @@ def verify_oci(args):
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER),
                                        ociSha256=file_hash(oci.__file__))
+        if lock:
+            report['verifierBuild']['correlationSha256'] = file_hash(correlation.__file__)
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             original = copy_snapshot(args.sbom, subject, work/'subject')
@@ -235,6 +246,24 @@ def verify_oci(args):
             if fs:
                 entries = fs.project(read_archive('--filesystem', fs.files, 'entries'))
                 check_snapshot()
+            if lock:
+                seen, pins = correlation.prepare(fs, entries, work, decode)
+                result = subprocess.run([READER, '--check-correlation', work/'facts'],
+                                        capture_output=True, timeout=TIMEOUT)
+                check_snapshot()
+                try:
+                    reply = decode(result.stdout)
+                except Failure as error:
+                    raise Failure('inconclusive', 'reader_failure') from error
+                if result.returncode == 1 and reply == dict(status='mismatch', code='lock_correlation', line=0):
+                    raise Failure('mismatch', 'lock_correlation')
+                if (result.returncode or not isinstance(reply, dict) or reply.get('status') != 'accepted'
+                        or set(reply) != {'status', 'observations', 'declarations', 'correlations'}
+                        or any(type(reply[k]) is not int for k in reply if k != 'status')
+                        or reply['observations'] != seen or reply['declarations'] != pins
+                        or not 0 <= reply['correlations'] <= seen):
+                    raise Failure('inconclusive', 'reader_failure')
+                counts = dict(observations=seen, declarations=pins, correlations=reply['correlations'])
             if dpkg:
                 db = fs.database(entries, inventory.layers)
                 result = subprocess.run(
@@ -261,6 +290,7 @@ def verify_oci(args):
             report['finalFilesystem'] = entries
         if dpkg:
             report['dpkgStatus'] = db
+        if dpkg or lock:
             report['counts'].update(counts)
     if code:
         report['diagnostics'].append(dict(code=code, line=line))
@@ -271,6 +301,9 @@ def verify_oci(args):
                                  status='verified' if tar and status == 'verified' else 'not_checked'))
     report['claims'].append(dict(dimension='final-filesystem',
                                  status='verified' if fs and status == 'verified' else 'not_checked'))
+    if lock:
+        report['claims'].append(dict(dimension='lock-correlation',
+                                     status='verified' if status == 'verified' else 'not_checked'))
     if dpkg:
         report['claims'].extend(dict(dimension=k, status='verified' if status == 'verified' else 'not_checked')
                                 for k in IMAGE_CLAIMS)
@@ -346,7 +379,8 @@ def main():
             dest = Path(args.report)
             if args.profile in OCI_PROFILES and dest.resolve().is_relative_to(Path(args.input).resolve()):
                 parser.error('report must be outside the input layout')
-            for path in [args.input, args.sbom, __file__, READER, READER.with_name('oci_identity.py')]:
+            for path in [args.input, args.sbom, __file__, READER, READER.with_name('oci_identity.py'),
+                         READER.with_name('oci_correlation.py')]:
                 if dest.resolve() == Path(path).resolve() or (dest.exists() and Path(path).exists()
                                                              and dest.samefile(path)):
                     parser.error('report must be separate from the inputs and verifier')

@@ -88,6 +88,20 @@
       "inputTheorems": ["ImageDpkg.contains_iff"],
       "candidateTheorems": ["ImageDpkg.package_iff", "ImageDpkg.project_iff"],
       "formalChecks": ["Dpkg.check_iff", "ImageDpkg.verify_iff", "ImageDpkg.chain_iff"]
+    },
+    {
+      "id": "oci-lock-correlation-v1",
+      "stage": "draft",
+      "contract": "oci-lock-correlation-v1.md",
+      "input": "oci-image-layout",
+      "subject": "ravel-json/0.1",
+      "claims": ["selected-manifest", "ordered-layer-identity", "tar-inventory", "final-filesystem",
+                 "lock-correlation"],
+      "inputTheorems": ["Correlation.peers_iff", "Correlation.selected_iff", "Correlation.reorder",
+                        "Correlation.nearer_blocks", "Correlation.conflict_blocks"],
+      "candidateTheorems": ["Correlation.verify_iff"],
+      "formalChecks": ["Correlation.accepted_inventory", "Correlation.accepted_correlation",
+                       "Correlation.accepted_edge", "Correlation.accepted_origin"]
     }
   ]
 }
