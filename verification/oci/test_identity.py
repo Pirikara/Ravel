@@ -173,6 +173,17 @@ class Identity(unittest.TestCase):
             dict(start=2560, header=3584, data=4096, size=0, next=4096, name=link.name,
                  kind='symlink', link=link.linkname)])
 
+    def test_tar_distinct_unicode_paths(self):
+        # Canonically equivalent names can still be distinct Linux directory entries.
+        names = ['docs/caf\u00e9', 'docs/cafe\u0301']
+        records = [tarfile.TarInfo(name).tobuf(tarfile.PAX_FORMAT) for name in names]
+        for name, raw in zip(names, records, strict=True):
+            self.assertIn(b'path=' + name.encode() + b'\n', raw)
+        self.install_layers(b''.join(records)+bytes(1024))
+        self.scan()
+        members = self.verify('verified', tar=True)[0]['members']
+        self.assertEqual([m['name'].encode() for m in members], [name.encode() for name in names])
+
     def test_tar_boundaries(self):
         header = self.data[:512]
         body = self.data[512:1024]

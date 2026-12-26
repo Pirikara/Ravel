@@ -27,6 +27,6 @@ import TarProof
 #print axioms Tar.record_iff
 #print axioms Tar.step_iff
 #print axioms Tar.extent
-#print axioms Tar.inventory_iff
-#print axioms Tar.unique
 #print axioms Tar.ordered
+#print axioms Tar.unique
+#print axioms Tar.inventory_iff
