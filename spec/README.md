@@ -16,6 +16,11 @@ semantic change.
 | [oci-final-filesystem-v1](oci-final-filesystem-v1.md) | Final paths, links, payload locations and digests after applying layers | Draft, [offline verifier](../verification/lean/README.md) |
 | [oci-dpkg-status-inventory-v1](oci-dpkg-status-inventory-v1.md) | Installed dpkg records, evidence and membership from the final image database | Draft, [offline verifier](../verification/lean/README.md) |
 | [oci-lock-correlation-v1](oci-lock-correlation-v1.md) | Conditional lock evidence, origins and dependency labels for bounded npm, Python and Ruby layouts | Draft, [offline verifier](../verification/lean/README.md) |
+| [git-tree-discovery-v1](git-tree-discovery-v1.md) | Static input routing against a pinned Git commit, with npm placement checks | Draft, [offline verifier](../verification/lean/README.md) and [Git tests](../verification/git/test_discovery.py) |
+
+The Git discovery draft uses independent enumeration and the existing npm
+child checker. Its empty theorem lists reflect that discovery itself has no
+Lean proof.
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.

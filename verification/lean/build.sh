@@ -41,6 +41,9 @@ npm = hashlib.sha256()
 for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.lean', 'NpmSpec.lean',
              '../../spec/npm-lock-v2v3-inventory-v1.md', '../../spec/profiles.json'):
     npm.update(hashlib.sha256(Path(name).read_bytes()).digest())
+discovery = npm.copy()
+for name in ('git_discovery.py', '../../spec/git-tree-discovery-v1.md'):
+    discovery.update(hashlib.sha256(Path(name).read_bytes()).digest())
 oci = hashlib.sha256()
 for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'OciSpec.lean',
              '../../spec/oci-layout-identity-v1.md', '../../spec/profiles.json'):
@@ -63,7 +66,9 @@ launcher.write_text(Path('verify.py').read_text().replace(
     '@SPEC_SHA256@', spec.hexdigest()).replace('@NPM_SHA256@', npm.hexdigest()).replace(
     '@OCI_SHA256@', oci.hexdigest()).replace('@TAR_SHA256@', tar.hexdigest()).replace(
     '@FS_SHA256@', fs.hexdigest()).replace('@IMAGE_DPKG_SHA256@', image_dpkg.hexdigest()).replace(
-    '@LOCK_SHA256@', lock.hexdigest()))
+    '@LOCK_SHA256@', lock.hexdigest()).replace(
+    '@GIT_SHA256@', discovery.hexdigest()))
+(launcher.parent/'git_discovery.py').write_bytes(Path('git_discovery.py').read_bytes())
 (launcher.parent/'oci_correlation.py').write_bytes(Path('oci_correlation.py').read_bytes())
 (launcher.parent/'oci_identity.py').write_bytes(Path('oci_identity.py').read_bytes())
 launcher.chmod(0o755)

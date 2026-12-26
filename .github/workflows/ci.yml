@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
           python3 verification/dpkg/baseline.py "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/dpkg-baseline.txt"
-      - name: Check native Ravel documents with the packaged dpkg, npm and OCI verifier
+      - name: Check native Ravel documents with the packaged dpkg, npm, Git and OCI verifier
         id: candidate
         shell: bash
         run: |
@@ -131,7 +131,7 @@ jobs:
           fi
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
-              echo '## 配布用検証器による dpkg、npm、OCI の照合'
+              echo '## 配布用検証器による dpkg、npm、Git、OCI の照合'
               echo 'dpkg はインストール記録と証拠・所属関係、npm v2・v3 は通常の配置と証拠を照合しました。依存関係の解決は対象外です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"

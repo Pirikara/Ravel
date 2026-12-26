@@ -72,7 +72,23 @@ separate occurrences of the same name and version. It requires a matching
 input snapshot in every case. It leaves dependency edges, the root project
 and installation status unchecked.
 
-Keep `ravel-verify`, `oci_identity.py`, `oci_correlation.py` and `dpkg-reader` together.
+Keep `ravel-verify`, `git_discovery.py`, `oci_identity.py`, `oci_correlation.py` and
+`dpkg-reader` together. The [draft Git discovery profile](../../spec/git-tree-discovery-v1.md)
+requires Git on PATH. From a clean repository root, put the output outside
+the checkout and pin the commit before scanning.
+
+```sh
+commit=$(git rev-parse --verify HEAD)
+ravel scan . --all --recursive --format ravel-json --output ../repository.json
+"$out/ravel-verify" --profile git-tree-discovery-v1 --commit "$commit" \
+  --input . --sbom ../repository.json
+```
+
+Check `tracked-input-routing` for coverage of the listed entrypoints. Only
+`tracked-npm-placements` checks package contents, and only for supported npm
+locks. Failed route checks identify the first missing or unexpected path and
+manager. Untracked files and submodule contents are outside the comparison.
+
 For an OCI layout, supply the manifest digest and exact platform separately.
 
 ```sh
@@ -100,7 +116,8 @@ binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
 JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
 in that order. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
-and the registry. For OCI the order is JsonLex.lean, JsonGrammar.lean,
+and the registry. Git discovery extends the npm hash input with git_discovery.py
+and the Git discovery profile Markdown. For OCI the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, OciSpec.lean, the OCI identity profile Markdown and the registry. The tar revision
 extends that hash input with TarSpec.lean and the tar profile Markdown.
 The filesystem revision appends FsSpec.lean, Fs.lean and the filesystem

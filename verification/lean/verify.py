@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a native Ravel document against a dpkg database, npm lockfile or pinned OCI layout."""
+"""Check a native Ravel document against a dpkg database, npm lockfile, pinned OCI layout or tracked Git tree."""
 import argparse
 import hashlib
 import json
@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 
+GIT = 'git-tree-discovery-v1'
+GIT_REVISION = '@GIT_SHA256@'
 PROFILE = 'dpkg-status-inventory-v1'
 REVISION = '@SPEC_SHA256@'
 NPM = 'npm-lock-v2v3-inventory-v1'
@@ -170,6 +172,52 @@ def read_archive(mode, files, field):
             or not isinstance(reply.get(field), list)):
         raise Failure('inconclusive', 'reader_failure')
     return reply[field]
+
+
+def verify_git(args):
+    import git_discovery as discovery
+    source = dict(kind='git-commit', path=args.input, commit=args.commit, sha256=None)
+    subject = dict(format='ravel-json', path=args.sbom, sha256=None)
+    report = dict(schemaVersion='2', profile=GIT, stage='draft', input=source, subject=subject,
+                  specRevision=GIT_REVISION, verifierBuild=None, counts={}, diagnostics=[],
+                  limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT, **discovery.LIMITS),
+                  assumptions=['The caller supplies the tracked commit. Untracked files and submodule contents are out of scope.',
+                               'Git access, object hashing, tree enumeration, routing and child projection are trusted.',
+                               'Only selected npm locks receive a package content check.'])
+
+    def check_child(raw, doc, path, sha):
+        try:
+            return execute(raw, doc, path, sha, True)
+        except Failure as exc:
+            exc.path, exc.manager = path, 'npm'
+            raise
+
+    try:
+        report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER),
+                                       discoverySha256=file_hash(discovery.__file__))
+        raw, original = snapshot(args.sbom, subject)
+        with tempfile.TemporaryDirectory() as tmp:
+            counts = discovery.check(args.input, source, decode(raw), Path(tmp), decode, check_child)
+        if original != stamp(os.stat(args.sbom)):
+            raise Failure('inconclusive', 'snapshot_changed')
+    except (Failure, discovery.Rejected) as exc:
+        report['status'] = exc.status
+        diagnosis = dict(code=exc.code, line=getattr(exc, 'line', 0))
+        if getattr(exc, 'path', None):
+            diagnosis.update(path=exc.path, manager=exc.manager)
+        report['diagnostics'].append(diagnosis)
+    except (OSError, RecursionError, MemoryError, subprocess.TimeoutExpired) as exc:
+        report['status'] = 'inconclusive'
+        report['diagnostics'].append(dict(code=type(exc).__name__, line=0))
+    else:
+        report.update(status='verified', counts=counts)
+    verified = report['status'] == 'verified'
+    report['claims'] = [
+        dict(dimension='tracked-input-routing', status='verified' if verified else 'not_checked'),
+        dict(dimension='tracked-npm-placements',
+             status='verified' if report['counts'].get('npmLocks') else 'not_checked'),
+        *(dict(dimension=k, status='not_checked') for k in (INVENTORY, EVIDENCE, MEMBERSHIP, *EXCLUDED))]
+    return report
 
 
 def verify_oci(args):
@@ -362,6 +410,7 @@ def main():
     parser.add_argument('--profile', required=True)
     parser.add_argument('--input', required=True)
     parser.add_argument('--source-path', help='Exact logical path used when scanning the snapshot')
+    parser.add_argument('--commit', help='Independent full Git commit ID for tracked discovery')
     parser.add_argument('--manifest-digest', help='Independent OCI manifest pin (sha256:...)')
     parser.add_argument('--platform', help='Exact Linux platform for the OCI profile')
     parser.add_argument('--sbom', required=True)
@@ -369,6 +418,11 @@ def main():
     args = parser.parse_args()
     if not args.input or args.source_path == '':
         parser.error('a source path is required')
+    if args.profile == GIT:
+        if not args.commit or args.source_path is not None:
+            parser.error('Git discovery requires --commit and excludes --source-path')
+    elif args.commit is not None:
+        parser.error('--commit requires the Git discovery profile')
     if args.profile in OCI_PROFILES:
         if not args.manifest_digest or not args.platform or args.source_path is not None:
             parser.error('OCI requires --manifest-digest and --platform and excludes --source-path')
@@ -377,14 +431,19 @@ def main():
     try:
         if args.report:
             dest = Path(args.report)
+            if args.profile == GIT and dest.resolve().is_relative_to(Path(args.input).resolve()):
+                parser.error('report must be outside the input repository')
             if args.profile in OCI_PROFILES and dest.resolve().is_relative_to(Path(args.input).resolve()):
                 parser.error('report must be outside the input layout')
             for path in [args.input, args.sbom, __file__, READER, READER.with_name('oci_identity.py'),
-                         READER.with_name('oci_correlation.py')]:
+                         READER.with_name('oci_correlation.py'), READER.with_name('git_discovery.py')]:
                 if dest.resolve() == Path(path).resolve() or (dest.exists() and Path(path).exists()
                                                              and dest.samefile(path)):
                     parser.error('report must be separate from the inputs and verifier')
-        report = verify_oci(args) if args.profile in OCI_PROFILES else verify(args)
+        if args.profile == GIT:
+            report = verify_git(args)
+        else:
+            report = verify_oci(args) if args.profile in OCI_PROFILES else verify(args)
         text = json.dumps(report, indent=2)+'\n'
         if args.report:
             with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
