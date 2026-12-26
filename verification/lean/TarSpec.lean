@@ -36,7 +36,7 @@ def zeros (b : ByteArray) (i j : Nat) : Bool :=
 
 def text (b : ByteArray) : Check String := do
   let some s := String.fromUTF8? b | throw .unsupported
-  if s.any (fun c => c.toNat < 32 || c.toNat == 127) then throw .unsupported
+  if s.any (fun c => c.toNat < 32 || (127 ≤ c.toNat && c.toNat ≤ 159)) then throw .unsupported
   return s
 
 def field (b : ByteArray) (i n : Nat) : Check String := do

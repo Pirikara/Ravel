@@ -184,6 +184,20 @@ class Identity(unittest.TestCase):
         members = self.verify('verified', tar=True)[0]['members']
         self.assertEqual([m['name'].encode() for m in members], [name.encode() for name in names])
 
+    def test_tar_control_character_boundaries(self):
+        for cp, status in ((0x7f, 'unsupported'), (0x80, 'unsupported'), (0x85, 'unsupported'),
+                           (0x9f, 'unsupported'), (0xa0, 'verified')):
+            for fmt in (tarfile.USTAR_FORMAT, tarfile.PAX_FORMAT):
+                with self.subTest(codepoint=cp, format=fmt):
+                    item = tarfile.TarInfo('dir/' + chr(cp) + 'file')
+                    self.install_layers(item.tobuf(fmt) + bytes(1024))
+                    self.verify(status, tar=True)
+        for fmt in (tarfile.USTAR_FORMAT, tarfile.PAX_FORMAT):
+            link = tarfile.TarInfo('link')
+            link.type, link.linkname = tarfile.SYMTYPE, 'a\u0085b'
+            self.install_layers(link.tobuf(fmt) + bytes(1024))
+            self.verify('unsupported', tar=True)
+
     def test_tar_boundaries(self):
         header = self.data[:512]
         body = self.data[512:1024]
