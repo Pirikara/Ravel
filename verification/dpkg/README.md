@@ -75,3 +75,56 @@ tuples of strings in code point order, retaining duplicates. Encode the rows
 as UTF-8, using tabs between columns and LF after each row. The SHA-256 of
 these bytes is `inventorySha256`. The separate `statusSha256` covers the exact
 original file. Review changes to either digest independently of scanner changes.
+
+## Collector fault experiment
+
+Build the [pilot verifier](../lean/README.md) in a temporary directory
+named by `out`. With Go, Git and Python 3.11 or later on PATH, run
+
+```sh
+python3 -B -m unittest discover -s verification/dpkg
+python3 -B verification/dpkg/experiment.py \
+  --verifier "$out/ravel-verify" --output "$out/dpkg-effects.json"
+```
+
+The experiment first checks an unmodified build. It uses Go build overlays
+to apply one edit from [seeds.py](seeds.py) at a time. No source file is
+rewritten. Each edit must still match exactly once and produce a demonstrably
+incorrect document for its designated input. A broken build, timeout, missing
+document on that input or inconclusive report fails the experiment.
+
+The report separates four measurements.
+
+- `go` lists failed tests in the dpkg collector package and the selected
+  integration tests (`TestDpkg*` and the dpkg schema fixtures). The integration
+  tests mark unexpected nonzero scans with `scan failed:`. These appear under
+  `goScanErrors` and earn no credit. Parent failures propagated from subtests
+  are excluded. Other Go tests run in normal CI only.
+- `fixed` lists failures on the 20 original positive examples. A scan error
+  is recorded separately and earns no credit for detecting an incorrect SBOM.
+- `documents` records the explicit row comparison, Go reference result and
+  pilot result for the **same bytes**. The control covers every input. Each
+  edit runs on its designated input and every requested external input.
+  An unaffected input must still pass. The mixed example adds an architecture
+  independent package and a name with plus signs. Compare all three columns
+  before attributing a gain to the verifier instead of the new input.
+- `altered` compares the existing document mutations and an equivalent
+  reordered document in full mode. Invalid JSON and unsupported documents
+  have separate expected pilot statuses. The reference and table results for
+  those cases are observations, outside their semantic comparison contract.
+
+The Go reference uses only the standard library. It assumes prevalidated
+status inputs and has no proof or general grammar check. The Go JSON decoder
+can replace unpaired surrogate escapes. The fixed table uses Python's default
+number handling. Neither is an oracle for arbitrary JSON.
+
+Use `--quick` for the six edits run on pull requests and main. A manual
+CI run checks all edits. Both CI modes use synthetic inputs. The report
+records the selected edits and whether the run completed. Check each row's
+`errors` and the process exit status for success.
+
+To include all ten local status snapshots, pass `--snapshots "$directory"`.
+To include the pinned status fixture from a local benchmark checkout, add
+`--corpus "$checkout"`. Missing files and digest changes fail the run.
+These checks cover the status file only. Dependency resolution, filesystem
+discovery, image layers and exported formats are outside the profile.

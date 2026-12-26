@@ -119,13 +119,25 @@ def file_hash(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def execute(source, path, sha, candidate):
-    with tempfile.TemporaryDirectory() as work:
-        raw, doc = Path(work)/'status', Path(work)/'projection.json'
-        raw.write_bytes(source)
-        doc.write_text(json.dumps(candidate, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-        result = subprocess.run([READER, '--check', raw, doc, path, 'sha256:'+sha],
-                                capture_output=True, timeout=TIMEOUT)
+def prepare(args, report, raw, doc):
+    # Only snapshots and small counters need to survive into the reader process.
+    data, before = snapshot(args.input, report['input'])
+    raw.write_bytes(data)
+    del data
+    data, original = snapshot(args.sbom, report['subject'])
+    decoded = decode(data)
+    del data
+    candidate = project(decoded)
+    del decoded
+    report['counts'] = dict(components=len(candidate['components']), edges=len(candidate['edges']))
+    with doc.open('w', encoding='utf-8') as stream:
+        json.dump(candidate, stream, ensure_ascii=False, separators=(',', ':'))
+    return before, original
+
+
+def execute(raw, doc, path, sha, expected):
+    result = subprocess.run([READER, '--check', raw, doc, path, 'sha256:'+sha],
+                            capture_output=True, timeout=TIMEOUT)
     try:
         reply = decode(result.stdout)
     except Failure as exc:
@@ -134,7 +146,7 @@ def execute(source, path, sha, candidate):
         status = reply.get('status')
         count, line = reply.get('count'), reply.get('line')
         if (result.returncode == 0 and status == 'accepted' and type(count) is int
-                and count == len(candidate['components']) and set(reply) == {'status', 'count'}):
+                and count == expected and set(reply) == {'status', 'count'}):
             return
         if result.returncode == 1 and type(line) is int and line >= 0:
             code = reply.get('code')
@@ -162,15 +174,13 @@ def verify(args):
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER))
         if args.profile != PROFILE:
             raise Failure('unsupported', 'profile')
-        raw, before = snapshot(args.input, source)
-        data, original = snapshot(args.sbom, subject)
-        candidate = project(decode(data))
-        del data
-        report['counts'] = dict(components=len(candidate['components']), edges=len(candidate['edges']))
-        execute(raw, path, source['sha256'], candidate)
+        with tempfile.TemporaryDirectory() as work:
+            raw, doc = Path(work)/'status', Path(work)/'projection.json'
+            before, original = prepare(args, report, raw, doc)
+            execute(raw, doc, path, source['sha256'], report['counts']['components'])
         if before != stamp(os.stat(args.input)) or original != stamp(os.stat(args.sbom)):
             raise Failure('inconclusive', 'snapshot_changed')
-        report['counts']['installed'] = len(candidate['components'])
+        report['counts']['installed'] = report['counts']['components']
     except Failure as exc:
         status, code, line = exc.status, exc.code, exc.line
     except (OSError, RecursionError, MemoryError, subprocess.TimeoutExpired) as exc:
