@@ -34,7 +34,9 @@ jobs:
           docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh
       - name: Verify Lean proofs and generated graph and image expectations
         id: oracle
+        shell: bash
         run: |
+          set -euo pipefail
           lean_dir=$(mktemp -d)
           trap 'rm -rf "$lean_dir"' EXIT
           archive="$lean_dir/lean.tar.zst"
@@ -46,6 +48,9 @@ jobs:
           export PATH="$lean_dir/bin:$PATH"
           bash scripts/graphmodel/oracle.sh
           bash scripts/imagemodel/oracle.sh
+          bash verification/lean/build.sh "$lean_dir/dpkg"
+          python3 -B verification/lean/test_reader.py "$lean_dir/dpkg/dpkg-reader" \
+            | tee "$RUNNER_TEMP/dpkg-reader.txt"
       - name: Run Go tests
         id: gotests
         run: |
@@ -77,6 +82,12 @@ jobs:
             echo '## Goテストは通過しましたが、go vet が完了していません。' >> "$GITHUB_STEP_SUMMARY"
           else
             python3 scripts/benchmark_summary.py "$RUNNER_TEMP/graphs" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "${{ steps.oracle.outcome }}" == success ]]; then
+            echo '## dpkg 入力の独立検証' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Lean で目録抽出の仕様との一致、キーの一意性、行番号の順序を証明し、公理を検査しました。SBOM 出力との対応は証明対象外です。' >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/dpkg-reader.txt" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [[ "${{ steps.dpkg.outcome }}" == success ]]; then
             echo '## dpkg 目録の回帰検証（固定入力）' >> "$GITHUB_STEP_SUMMARY"

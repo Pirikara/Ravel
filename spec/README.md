@@ -1,8 +1,8 @@
 # Verification contracts
 
 Each [registry entry](profiles.json) names a population, the input and document
-formats, and a finite set of claims. **No profile currently has a formal
-verification result.** A draft describes the intended semantics and the
+formats, and a finite set of claims. **No profile currently verifies a delivered SBOM.**
+A draft describes the intended semantics and the
 experiments used to test them. Changes to a draft require review of the examples,
 supported subset and exclusions. A published contract needs a new version for a
 semantic change.
@@ -10,6 +10,11 @@ semantic change.
 | Profile | What the experiment checks | Status |
 | --- | --- | --- |
 | [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Draft, [executable baseline](../verification/dpkg/README.md) |
+
+The [Lean reader](../verification/lean/README.md) proves input extraction
+against the draft grammar. The registry lists these input theorems separately
+from `formalChecks`, which remains empty until checks apply to the candidate
+document. Parsing a status database cannot verify an SBOM on its own.
 
 ## Trust boundary
 
@@ -22,8 +27,8 @@ cannot establish completeness.
 The current baseline trusts the fixture definitions, pinned package-manager
 observations, Python's readers, SHA-256 implementation, filesystem and process
 execution. The CLI is the subject under test. Future proof work must connect the
-executed checker to a specification of the raw grammar, prove extraction and
-candidate correspondence in both directions including multiplicity, and show that
+extracted rows to the complete document, prove correspondence in both
+directions including multiplicity, and show that
 correct candidates are accepted for every supported input. A pilot using a
 trusted JSON decoder must disclose it. Formal coverage of the delivered file
 also requires proofs of JSON decoding, key uniqueness and projection.
