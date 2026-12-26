@@ -13,10 +13,12 @@ import tempfile
 import unittest
 
 from filesystem_cases import FilesystemCases
+from image_dpkg_cases import ImageDpkgCases
 
 PROFILE = 'oci-layout-identity-v1'
 TAR = 'oci-tar-inventory-v1'
 FS = 'oci-final-filesystem-v1'
+DPKG = 'oci-dpkg-status-inventory-v1'
 IMAGE = 'application/vnd.oci.image.'
 AMD = dict(os='linux', architecture='amd64')
 ARM = dict(os='linux', architecture='arm64', variant='v8')
@@ -41,10 +43,11 @@ def tar():
     return stream.getvalue()
 
 
-class Identity(FilesystemCases, unittest.TestCase):
+class Identity(FilesystemCases, ImageDpkgCases, unittest.TestCase):
     counts = Counter()
     tar_counts = Counter()
     fs_counts = Counter()
+    dpkg_counts = Counter()
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -83,9 +86,10 @@ class Identity(FilesystemCases, unittest.TestCase):
                        cwd=self.root, timeout=30, capture_output=True, check=True)
         return json.loads(self.sbom.read_bytes())
 
-    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False, fs=False):
+    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False, fs=False, dpkg=False):
+        fs = fs or dpkg
         tar = tar or fs
-        profile = FS if fs else TAR if tar else PROFILE
+        profile = DPKG if dpkg else FS if fs else TAR if tar else PROFILE
         digest = pin if pin is not None else self.pin['digest']
         cmd = [VERIFY, '--profile', profile, '--input', self.layout, '--sbom', self.sbom,
                '--platform', platform, '--manifest-digest', digest]
@@ -95,7 +99,8 @@ class Identity(FilesystemCases, unittest.TestCase):
         if VALIDATOR:
             VALIDATOR.validate(doc)
         self.assertEqual((doc['status'], doc['profile'], doc['stage']), (expected, profile, 'draft'), doc)
-        self.assertEqual(doc['specRevision'], FS_REVISION if fs else TAR_REVISION if tar else REVISION)
+        revisions = {PROFILE: REVISION, TAR: TAR_REVISION, FS: FS_REVISION, DPKG: DPKG_REVISION}
+        self.assertEqual(doc['specRevision'], revisions[profile])
         self.assertEqual(doc['verifierBuild'], BUILD)
         self.assertEqual(doc['subject']['sha256'], sha(self.sbom.read_bytes()))
         self.assertEqual(doc['input']['manifestDigest'], digest)
@@ -114,6 +119,13 @@ class Identity(FilesystemCases, unittest.TestCase):
                 counts['paths'] = len(doc['finalFilesystem'])
                 paths = [row['path'] for row in doc['finalFilesystem']]
                 self.assertEqual(paths, sorted(set(paths)))
+            if dpkg:
+                claims.update(('oci-dpkg-occurrences', 'oci-dpkg-evidence', 'oci-dpkg-membership'))
+                n = doc['counts']['installed']
+                counts.update(installed=n, components=n, edges=n)
+                db = doc['dpkgStatus']
+                self.assertEqual(db['blob'], self.layers[db['layer']]['digest'])
+                self.assertIn({k: v for k, v in db.items() if k != 'blob'}, doc['finalFilesystem'])
             self.assertEqual(proven, claims)
             self.assertEqual(doc['counts'], counts)
             self.assertEqual(doc['input']['sha256'], digest[7:])
@@ -130,6 +142,11 @@ class Identity(FilesystemCases, unittest.TestCase):
             self.assertNotIn('tarInventory', doc)
         if expected != 'verified' or not fs:
             self.assertNotIn('finalFilesystem', doc)
+        if expected != 'verified' or not dpkg:
+            self.assertNotIn('dpkgStatus', doc)
+        if dpkg:
+            self.dpkg_counts[expected] += 1
+            return doc
         if fs:
             self.fs_counts[expected] += 1
             return doc.get('finalFilesystem')
@@ -148,6 +165,26 @@ class Identity(FilesystemCases, unittest.TestCase):
         snapshots.extend(dict(kind='oci-layer', path='oci:'+d, digest=d) for d in self.diffs)
         self.sbom.write_bytes(encode(dict(schemaVersion='0.1', components=[], edges=[], inputSnapshots=snapshots,
                                           coverage=dict(manager='oci', platforms=['linux/amd64']))))
+
+    def test_dpkg_reader_span(self):
+        # Bypass the launcher's selection. Even identical database bytes in
+        # two layers must be bound to the visible occurrence.
+        self.install_layers(self.data, self.data)
+        self.scan()
+        raw = self.root/'layer.tar'
+        raw.write_bytes(self.data)
+        data = self.data[512:1024].rstrip(b'\0')
+        for index, header, size in [(1, 0, len(data)), (0, 0, len(data)),
+                                    (1, 512, len(data)), (1, 0, len(data)-1)]:
+            cmd = [VERIFY.with_name('dpkg-reader'), '--filesystem-dpkg', self.sbom, 'linux/amd64',
+                   self.layers[1]['digest'], 'sha256:'+sha(data), str(index), str(header), str(size), raw, raw]
+            run = subprocess.run(cmd, timeout=30, capture_output=True)
+            if (index, header, size) == (1, 0, len(data)):
+                self.assertEqual(run.returncode, 0, run)
+                self.assertEqual(json.loads(run.stdout)['installed'], 1)
+            else:
+                self.assertEqual(run.returncode, 1, run)
+                self.assertEqual(json.loads(run.stdout)['code'], 'status_binding')
 
     def test_tar_binding(self):
         doc = self.scan()
@@ -478,6 +515,14 @@ if __name__ == '__main__':
     for name in ('FsSpec.lean', 'Fs.lean', '../../spec/oci-final-filesystem-v1.md'):
         spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
     FS_REVISION = spec.hexdigest()
+    database = hashlib.sha256()
+    for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
+                 '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
+        database.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
+    spec.update(database.digest())
+    for name in ('ImageDpkgSpec.lean', '../../spec/oci-dpkg-status-inventory-v1.md'):
+        spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
+    DPKG_REVISION = spec.hexdigest()
     VALIDATOR = None
     if args.validate_schema:
         from jsonschema import Draft202012Validator
@@ -495,3 +540,6 @@ if __name__ == '__main__':
     counts = Identity.fs_counts
     print(f"OCI の最終ファイル構成は {counts['verified']} 件一致、異常・対象外など "
           f"{sum(counts.values())-counts['verified']} 件を拒否。パッケージの収集結果は判定対象外です。")
+    counts = Identity.dpkg_counts
+    print(f"OCI の dpkg 目録・証拠・所属関係は {counts['verified']} 件一致、"
+          f"不一致 {counts['mismatch']} 件、入力不正 {counts['invalid_input']} 件、対象外 {counts['unsupported']} 件。")

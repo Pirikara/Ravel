@@ -37,3 +37,8 @@
 'ImageFS.hard_iff' depends on axioms: [propext, Quot.sound]
 'ImageFS.resolve_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
 'ImageFS.inventory_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ImageDpkg.contains_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ImageDpkg.package_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ImageDpkg.project_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ImageDpkg.verify_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ImageDpkg.chain_iff' depends on axioms: [propext, Classical.choice, Quot.sound]

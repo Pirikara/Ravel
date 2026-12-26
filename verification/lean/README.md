@@ -13,7 +13,10 @@ image identity independently of package inventory. Use
 [oci-tar-inventory-v1](../../spec/oci-tar-inventory-v1.md) for the same
 checks plus the member names, links and byte ranges of each layer.
 [oci-final-filesystem-v1](../../spec/oci-final-filesystem-v1.md) additionally
-reconstructs the image tree before runtime mounts. Select any of these
+reconstructs the image tree before runtime mounts.
+[oci-dpkg-status-inventory-v1](../../spec/oci-dpkg-status-inventory-v1.md)
+also checks the installed packages recorded in the final main dpkg database.
+Select any of these
 profiles with the same OCI arguments. The archive and
 reader retain their existing names for compatibility.
 
@@ -96,7 +99,9 @@ and the registry. For OCI the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, OciSpec.lean, the OCI identity profile Markdown and the registry. The tar revision
 extends that hash input with TarSpec.lean and the tar profile Markdown.
 The filesystem revision appends FsSpec.lean, Fs.lean and the filesystem
-profile Markdown to the tar hash input.
+profile Markdown to the tar hash input. The OCI dpkg revision further appends
+the binary dpkg revision and the binary SHA-256 digests of ImageDpkgSpec.lean
+and the OCI dpkg profile Markdown.
 Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.
@@ -159,6 +164,17 @@ binding and successful symlink walks. The plan builder and individual path
 steps are shared definitions. The launcher hashes the referenced byte spans.
 Manual replay compares the result against independently flattened images.
 The SBOM supplies image identity only. Package collection is outside this proof.
+
+## OCI dpkg inventory proof
+
+[ImageDpkgProof.lean](ImageDpkgProof.lean) connects the measured image and
+the final regular file at `/var/lib/dpkg/status` to the existing dpkg checker.
+A second tree walk binds the selected payload to a visible file. Lean checks
+its exact header and size against the tar inventory and reads that span.
+It parses the original SBOM, selecting dpkg IDs and evidence before checking
+the installed occurrences and their root edges. Other collectors remain
+outside the claim. The launcher supplies the payload digest and rejects
+split or mixed databases. Missing and removed databases are unsupported.
 
 ## npm placement proof
 
