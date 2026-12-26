@@ -1,3 +1,4 @@
+import Correlation
 import Npm
 import Oci
 import ImageDpkg
@@ -144,6 +145,14 @@ private def filesystem (files : List String)
     return 0
 
 def main (args : List String) : IO UInt32 := do
+  if let ["--check-correlation", path] := args then
+    let some raw := String.fromUTF8? (← readInput path) | return 2
+    let .ok json := Json.parse raw | return 2
+    let .ok i := fromJson? (α := Correlation.Input) json | return 2
+    unless Correlation.verify i do return ← diagnostic "mismatch" "lock_correlation"
+    IO.println (Json.mkObj [("status", toJson "accepted"), ("observations", toJson i.seen.length),
+      ("declarations", toJson i.pins.length), ("correlations", toJson (Correlation.assignments i).length)]).compress
+    return 0
   if let "--filesystem-dpkg" :: doc :: platform :: blob :: digest :: idx :: pos :: len :: files := args then
     let some layer := idx.toNat? | return 2
     let some header := pos.toNat? | return 2

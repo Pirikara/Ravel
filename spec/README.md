@@ -15,6 +15,7 @@ semantic change.
 | [oci-tar-inventory-v1](oci-tar-inventory-v1.md) | Complete ordered member spans in each supported image layer | Draft, [offline verifier](../verification/lean/README.md) |
 | [oci-final-filesystem-v1](oci-final-filesystem-v1.md) | Final paths, links, payload locations and digests after applying layers | Draft, [offline verifier](../verification/lean/README.md) |
 | [oci-dpkg-status-inventory-v1](oci-dpkg-status-inventory-v1.md) | Installed dpkg records, evidence and membership from the final image database | Draft, [offline verifier](../verification/lean/README.md) |
+| [oci-lock-correlation-v1](oci-lock-correlation-v1.md) | Conditional lock evidence, origins and dependency labels for bounded npm, Python and Ruby layouts | Draft, [offline verifier](../verification/lean/README.md) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.

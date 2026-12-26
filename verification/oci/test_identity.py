@@ -13,11 +13,13 @@ import tempfile
 import unittest
 
 from filesystem_cases import FilesystemCases
+from lock_cases import LockCases
 from image_dpkg_cases import ImageDpkgCases
 
 PROFILE = 'oci-layout-identity-v1'
 TAR = 'oci-tar-inventory-v1'
 FS = 'oci-final-filesystem-v1'
+LOCK = 'oci-lock-correlation-v1'
 DPKG = 'oci-dpkg-status-inventory-v1'
 IMAGE = 'application/vnd.oci.image.'
 AMD = dict(os='linux', architecture='amd64')
@@ -43,10 +45,11 @@ def tar():
     return stream.getvalue()
 
 
-class Identity(FilesystemCases, ImageDpkgCases, unittest.TestCase):
+class Identity(LockCases, FilesystemCases, ImageDpkgCases, unittest.TestCase):
     counts = Counter()
     tar_counts = Counter()
     fs_counts = Counter()
+    lock_counts = Counter()
     dpkg_counts = Counter()
 
     def setUp(self):
@@ -86,10 +89,10 @@ class Identity(FilesystemCases, ImageDpkgCases, unittest.TestCase):
                        cwd=self.root, timeout=30, capture_output=True, check=True)
         return json.loads(self.sbom.read_bytes())
 
-    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False, fs=False, dpkg=False):
-        fs = fs or dpkg
+    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False, fs=False, dpkg=False, lock=False):
+        fs = fs or dpkg or lock
         tar = tar or fs
-        profile = DPKG if dpkg else FS if fs else TAR if tar else PROFILE
+        profile = LOCK if lock else DPKG if dpkg else FS if fs else TAR if tar else PROFILE
         digest = pin if pin is not None else self.pin['digest']
         cmd = [VERIFY, '--profile', profile, '--input', self.layout, '--sbom', self.sbom,
                '--platform', platform, '--manifest-digest', digest]
@@ -99,9 +102,12 @@ class Identity(FilesystemCases, ImageDpkgCases, unittest.TestCase):
         if VALIDATOR:
             VALIDATOR.validate(doc)
         self.assertEqual((doc['status'], doc['profile'], doc['stage']), (expected, profile, 'draft'), doc)
-        revisions = {PROFILE: REVISION, TAR: TAR_REVISION, FS: FS_REVISION, DPKG: DPKG_REVISION}
+        revisions = {PROFILE: REVISION, TAR: TAR_REVISION, FS: FS_REVISION, DPKG: DPKG_REVISION, LOCK: LOCK_REVISION}
         self.assertEqual(doc['specRevision'], revisions[profile])
-        self.assertEqual(doc['verifierBuild'], BUILD)
+        build = BUILD.copy()
+        if lock:
+            build['correlationSha256'] = sha(VERIFY.with_name('oci_correlation.py').read_bytes())
+        self.assertEqual(doc['verifierBuild'], build)
         self.assertEqual(doc['subject']['sha256'], sha(self.sbom.read_bytes()))
         self.assertEqual(doc['input']['manifestDigest'], digest)
         self.assertEqual(doc['input']['platform'], platform)
@@ -119,6 +125,9 @@ class Identity(FilesystemCases, ImageDpkgCases, unittest.TestCase):
                 counts['paths'] = len(doc['finalFilesystem'])
                 paths = [row['path'] for row in doc['finalFilesystem']]
                 self.assertEqual(paths, sorted(set(paths)))
+            if lock:
+                claims.add('lock-correlation')
+                counts.update({k: doc['counts'][k] for k in ('declarations', 'observations', 'correlations')})
             if dpkg:
                 claims.update(('oci-dpkg-occurrences', 'oci-dpkg-evidence', 'oci-dpkg-membership'))
                 n = doc['counts']['installed']
@@ -144,6 +153,9 @@ class Identity(FilesystemCases, ImageDpkgCases, unittest.TestCase):
             self.assertNotIn('finalFilesystem', doc)
         if expected != 'verified' or not dpkg:
             self.assertNotIn('dpkgStatus', doc)
+        if lock:
+            self.lock_counts[expected] += 1
+            return doc
         if dpkg:
             self.dpkg_counts[expected] += 1
             return doc
@@ -515,6 +527,10 @@ if __name__ == '__main__':
     for name in ('FsSpec.lean', 'Fs.lean', '../../spec/oci-final-filesystem-v1.md'):
         spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
     FS_REVISION = spec.hexdigest()
+    lock = spec.copy()
+    for name in ('CorrelationSpec.lean', 'Correlation.lean', '../../spec/oci-lock-correlation-v1.md'):
+        lock.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
+    LOCK_REVISION = lock.hexdigest()
     database = hashlib.sha256()
     for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
                  '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
@@ -540,6 +556,9 @@ if __name__ == '__main__':
     counts = Identity.fs_counts
     print(f"OCI の最終ファイル構成は {counts['verified']} 件一致、異常・対象外など "
           f"{sum(counts.values())-counts['verified']} 件を拒否。パッケージの収集結果は判定対象外です。")
+    counts = Identity.lock_counts
+    print(f"OCI の lockfile 照合は {counts['verified']} 件一致、改変 {counts['mismatch']} 件を拒否、"
+          f"対象外 {counts['unsupported']} 件、入力不正 {counts['invalid_input']} 件、判定保留 {counts['inconclusive']} 件。")
     counts = Identity.dpkg_counts
     print(f"OCI の dpkg 目録・証拠・所属関係は {counts['verified']} 件一致、"
           f"不一致 {counts['mismatch']} 件、入力不正 {counts['invalid_input']} 件、対象外 {counts['unsupported']} 件。")

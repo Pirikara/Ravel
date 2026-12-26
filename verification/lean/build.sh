@@ -10,13 +10,13 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CLI)
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation CLI)
 for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
-for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof; do
+for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof; do
   lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
 done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
@@ -51,6 +51,9 @@ for name in ('TarSpec.lean', '../../spec/oci-tar-inventory-v1.md'):
 fs = tar.copy()
 for name in ('FsSpec.lean', 'Fs.lean', '../../spec/oci-final-filesystem-v1.md'):
     fs.update(hashlib.sha256(Path(name).read_bytes()).digest())
+lock = fs.copy()
+for name in ('CorrelationSpec.lean', 'Correlation.lean', '../../spec/oci-lock-correlation-v1.md'):
+    lock.update(hashlib.sha256(Path(name).read_bytes()).digest())
 image_dpkg = fs.copy()
 image_dpkg.update(spec.digest())
 image_dpkg.update(hashlib.sha256(Path('ImageDpkgSpec.lean').read_bytes()).digest())
@@ -59,7 +62,9 @@ launcher = Path(sys.argv[1])/'ravel-verify'
 launcher.write_text(Path('verify.py').read_text().replace(
     '@SPEC_SHA256@', spec.hexdigest()).replace('@NPM_SHA256@', npm.hexdigest()).replace(
     '@OCI_SHA256@', oci.hexdigest()).replace('@TAR_SHA256@', tar.hexdigest()).replace(
-    '@FS_SHA256@', fs.hexdigest()).replace('@IMAGE_DPKG_SHA256@', image_dpkg.hexdigest()))
+    '@FS_SHA256@', fs.hexdigest()).replace('@IMAGE_DPKG_SHA256@', image_dpkg.hexdigest()).replace(
+    '@LOCK_SHA256@', lock.hexdigest()))
+(launcher.parent/'oci_correlation.py').write_bytes(Path('oci_correlation.py').read_bytes())
 (launcher.parent/'oci_identity.py').write_bytes(Path('oci_identity.py').read_bytes())
 launcher.chmod(0o755)
 PYTHON
