@@ -1,7 +1,7 @@
 # Verification contracts
 
 Each [registry entry](profiles.json) names a population, the input and document
-formats, and a finite set of claims. **No profile has an end-to-end proof of SBOM decoding.**
+formats, and a finite set of claims.
 A draft describes the intended semantics and the
 experiments used to test them. Changes to a draft require review of the examples,
 supported subset and exclusions. A published contract needs a new version for a
@@ -11,10 +11,10 @@ semantic change.
 | --- | --- | --- |
 | [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Draft, [pilot verifier](../verification/lean/README.md) and [baseline](../verification/dpkg/README.md) |
 
-The registry separates the input theorems and typed candidate theorem
-from `formalChecks`. The latter remains empty until decoding and projection
-of the delivered bytes are also proven. A pilot report applies to the named
-profile under its stated assumptions.
+The registry lists the input and candidate theorems. Its `formalChecks`
+entry names the theorem connecting both byte sequences to the profile.
+Draft status reflects the review and distribution stage. A proof of
+equivalence to a draft cannot establish the correctness of the draft itself.
 
 ## Trust boundary
 
@@ -26,10 +26,11 @@ cannot establish completeness.
 
 The current baseline trusts the fixture definitions, pinned package-manager
 observations, Python's readers, SHA-256 implementation, filesystem and process
-execution. The CLI is the subject under test. The pilot proves that the checker accepts exactly the
-typed candidates corresponding to the input rows. It trusts a separate
-decoder and the transport to Lean. Formal coverage of the delivered file
-also requires proofs of JSON decoding, key uniqueness and projection.
+execution. The CLI is the subject under test. The independent verifier
+checks both original byte sequences in Lean.
+`Native.verify_iff` proves acceptance exactly when the document follows
+the specified grammar, projects to the required fields and corresponds
+to the inventory. The caller supplies the logical path and status digest.
 
 A proof of pure functions still relies on the kernel, compiler, runtime, I/O
 and the connection between the specified and executed programs. The external

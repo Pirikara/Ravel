@@ -5,6 +5,25 @@ installed edges of a single native Ravel JSON 0.1 document against one
 status database. The [profile](../../spec/dpkg-status-inventory-v1.md)
 remains a draft. The verifier is a separate development tool.
 
+## Use the workflow artifact
+
+For Linux amd64 the CI and release workflows retain a
+`dpkg-verifier-linux-amd64` artifact for 14 days. Use the artifact for
+the intended commit and Python 3.11 or later. After downloading and
+unzipping it, run
+
+```sh
+tar -xzf dpkg-verifier-linux-amd64.tar.gz
+(cd dpkg-verifier && cat COMMIT && shasum -a 256 -c SHA256SUMS)
+./dpkg-verifier/ravel-verify --profile dpkg-status-inventory-v1 \
+  --input status --sbom result.json --report verification.json
+```
+
+The archive contains the two executables, audited theorem list, profile,
+schema, proof sources and build instructions. Its manifest detects changes
+to the files inside the archive. Establish the origin of the archive
+separately. The pilot has no automatic installation or release tag.
+
 ## Build and run
 
 Use Lean 4.25.0 with `lean` and `leanc` on PATH and Python 3.11 or later.
@@ -34,8 +53,9 @@ Treat missing results as inconclusive.
 
 The [report schema](report.schema.json) includes SHA-256 digests of the
 two snapshots and executable files. The spec revision hashes the concatenated
-binary SHA-256 digests of Spec.lean, Candidate.lean, the profile Markdown
-and the registry in that order. Digests may be absent when a file cannot
+binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
+JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
+in that order. Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.
 On failure the implicated dimension can be marked `mismatch`. The others
@@ -45,10 +65,11 @@ remain `not_checked` without a claim of partial success.
 
 ```sh
 python3 -B verification/lean/test_reader.py "$out/dpkg-reader"
+python3 -B verification/lean/test_native.py "$(command -v ravel)" "$out/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$(command -v ravel)" "$out/ravel-verify"
 ```
 
-Both tests accept `--snapshots DIRECTORY` to replay
+The reader and verifier tests accept `--snapshots DIRECTORY` to replay
 [the pinned databases](../dpkg/README.md#replaying-snapshots). The verifier
 test builds real documents using the supplied Ravel binary. It checks
 equivalent reorderings, changed documents and error handling. Add
@@ -93,6 +114,24 @@ is equivalent to the existence of an inventory derived from those bytes
 that satisfies every correspondence rule. The key step uses strict line
 ordering to show that sorting a permutation gives the expected sequence.
 
+[JsonGrammar.lean](JsonGrammar.lean) defines a grammar over byte offsets
+and a stack of pending array items and object members. A derivation must end
+with one value, an empty stack and only whitespace left. Closing an object
+requires distinct decoded keys at every depth, including unscored metadata.
+The grammar preserves numeric spellings. It treats booleans and null as one
+literal class because neither is a valid value for a required field.
+
+[JsonProof.lean](JsonProof.lean) proves that the parser accepts exactly
+these derivations. This includes maximal lexical runs, escape processing
+against the shared escape definitions, key reuse, distinct keys and all
+structural transitions. [NativeSpec.lean](NativeSpec.lean) specifies the
+field mapping and element-by-element correspondence of both arrays.
+[ProjectionProof.lean](ProjectionProof.lean) proves `Native.project_iff`
+and the combined result `Native.verify_iff`. For any two byte sequences and
+a supplied path and digest, the pure verifier succeeds if and only if the
+document has a derivation and projection corresponding to the input
+inventory. Both directions cover arbitrary documents under this contract.
+
 The build treats warnings as errors and compares the full output of
 [Audit.lean](Audit.lean) with the expected axioms. The only permitted
 foundations are `propext`, `Classical.choice` and `Quot.sound`. Changes to
@@ -108,27 +147,24 @@ uses the draft's stricter subset even when a package tool accepts a value
 with a warning. In particular a package name must have at least two
 characters and the upstream version must start with a digit.
 
-The trust boundary for this pilot is
+[JsonLex.lean](JsonLex.lean) defines the lexical rules, including escape
+values, surrogate pairing, UTF-8 decoding, keywords and number syntax.
+These definitions are part of the specification. A proof relative to
+these rules cannot establish that the rules themselves interpret every
+external JSON requirement correctly.
 
 ```text
-status bytes -----------------------> Lean parser ---+
-                                                     +--> Lean comparison
-SBOM bytes --> trusted JSON decoder --> typed lists -+          |
-logical path and trusted SHA-256 --------------------+          v
-                                                        trusted report writer
+status bytes -----> Lean status parser ------------------+
+                                                         +--> comparison
+SBOM bytes -------> Lean JSON parser --> field projection |
+logical path and trusted SHA-256 ------------------------+
 ```
 
-[The launcher](verify.py) consumes the complete UTF-8 JSON file. It rejects
-duplicate keys after escape decoding, projects every component and edge
-and passes the result through the Lean JSON decoder. Each package requires
-exactly one five-field record of evidence. Installed edges require the same
-evidence. Other edges must have known endpoints. Only the profile fields
-are scored. This is not a validator of every Ravel metadata field.
-
-The Python decoder, its projection, Lean JSON decoding, file acquisition,
-identity of the supplied path, hashing, report serialization, error
-classification, runtime and compiler remain trusted. The launcher limits
-each input file to 128 MiB and the checker subprocess to 30 seconds.
-The proof assumes these inputs and checks the relation from raw status
-bytes to typed candidates. No claim covers dependency semantics, origin,
-actual files, image reconstruction or other export formats.
+[The launcher](verify.py) copies and hashes immutable snapshots. It sends
+the complete bytes to the reader. Python only decodes the small reply from
+the reader. The file acquisition, supplied path, hashing, invocation,
+error classification, report serialization, runtime and compiler remain
+trusted. Each file has a 128 MiB limit and the reader has a 30 second
+timeout. These operational bounds are separate from the pure theorem.
+A missing result establishes no claim. No guarantee covers dependency
+semantics, origin, actual files, image reconstruction or other formats.

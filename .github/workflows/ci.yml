@@ -31,7 +31,7 @@ jobs:
       - name: Lint workflows and release script
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
-          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/build.sh
+          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/*.sh
       - name: Verify Lean proofs and generated graph and image expectations
         id: oracle
         shell: bash
@@ -39,12 +39,7 @@ jobs:
           set -euo pipefail
           lean_dir=$(mktemp -d)
           trap 'rm -rf "$lean_dir"' EXIT
-          archive="$lean_dir/lean.tar.zst"
-          curl --fail --location --silent --show-error --retry 3 \
-            https://github.com/leanprover/lean4/releases/download/v4.25.0/lean-4.25.0-linux.tar.zst \
-            --output "$archive"
-          echo "97bee7bda676ca54f4b1cebe323242a08323d75134fecd1ba31cee4db66abb8a  $archive" | sha256sum --check
-          tar --zstd -xf "$archive" -C "$lean_dir" --strip-components=1
+          bash verification/lean/setup-linux.sh "$lean_dir"
           export PATH="$lean_dir/bin:$PATH"
           bash scripts/graphmodel/oracle.sh
           bash scripts/imagemodel/oracle.sh
@@ -74,8 +69,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B verification/lean/test_verify.py "$RUNNER_TEMP/ravel-dpkg" \
-            "$RUNNER_TEMP/dpkg-tools/ravel-verify" | tee "$RUNNER_TEMP/dpkg-verify.txt"
+          bash verification/lean/package.sh "$RUNNER_TEMP/ravel-dpkg" "$RUNNER_TEMP/dpkg-tools" \
+            "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz" | tee "$RUNNER_TEMP/dpkg-verify.txt"
       - name: Measure detection of seeded dpkg collector errors
         id: effectiveness
         shell: bash
@@ -93,6 +88,13 @@ jobs:
         with:
           name: dpkg-effectiveness
           path: ${{ runner.temp }}/dpkg-effects.json
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dpkg-verifier-linux-amd64
+          path: ${{ runner.temp }}/dpkg-verifier-linux-amd64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 14
       - name: Summarize SBOM checks
         if: always()
@@ -125,7 +127,7 @@ jobs:
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
               echo '## dpkg 目録と SBOM の照合（試作）'
-              echo 'Lean で型付き候補と入力目録の対応を証明しました。JSON の読み取りと変換はテストで確認しています。'
+              echo 'Lean で元の status と JSON の構文・目録・証拠・所属辺を仕様と照合しました。検証器を展開し、正常例と誤出力も検査しました。依存関係の意味は対象外です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"
             } >> "$GITHUB_STEP_SUMMARY"

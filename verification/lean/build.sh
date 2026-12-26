@@ -10,22 +10,32 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-for module in Spec Parser Candidate Checker CLI; do
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection CLI)
+for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
+for module in JsonProof ProjectionProof; do
+  lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
+done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
 cat "$out/axioms.txt"
 diff -u axioms.expected "$out/axioms.txt"
-leanc -O2 "$out"/{Spec,Parser,Candidate,Checker,CLI}.c -o "$out/dpkg-reader"
+sources=()
+for module in "${modules[@]}"; do sources+=("$out/$module.c"); done
+leanc -O2 "${sources[@]}" -o "$out/dpkg-reader"
+toolchain=$(lean --print-prefix)
+cp "$toolchain/LICENSE" "$out/Lean-LICENSE"
+cp "$toolchain/LICENSES" "$out/Lean-LICENSES"
 python3 - "$out" <<'PYTHON'
 import hashlib
 from pathlib import Path
 import sys
 
 spec = hashlib.sha256()
-for name in ('Spec.lean', 'Candidate.lean', '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
+for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
+             '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
     spec.update(hashlib.sha256(Path(name).read_bytes()).digest())
 launcher = Path(sys.argv[1])/'ravel-verify'
 launcher.write_text(Path('verify.py').read_text().replace('@SPEC_SHA256@', spec.hexdigest()))

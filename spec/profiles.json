@@ -17,8 +17,18 @@
         "Dpkg.unique_keys",
         "Dpkg.ordered_lines"
       ],
-      "candidateTheorems": ["Dpkg.check_iff"],
-      "formalChecks": []
+      "candidateTheorems": [
+        "Dpkg.check_iff",
+        "Native.maximal",
+        "Native.quoted_iff",
+        "Native.token_iff",
+        "Native.share_eq",
+        "Native.unique_iff",
+        "Native.advance_iff",
+        "Native.parse_iff",
+        "Native.project_iff"
+      ],
+      "formalChecks": ["Native.verify_iff"]
     }
   ]
 }
