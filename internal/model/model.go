@@ -210,19 +210,27 @@ type Coverage struct {
 	Inputs      []InputCoverage `json:"inputs,omitempty"`
 }
 
+// InputSnapshot identifies one recorded input. A document may have other inputs.
+type InputSnapshot struct {
+	Kind   string `json:"kind"`
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+}
+
 type Document struct {
-	Metadata      *Metadata            `json:"metadata,omitempty"`
-	SchemaVersion string               `json:"schemaVersion"`
-	Project       string               `json:"project"`
-	Root          *ProjectIdentity     `json:"root,omitempty"`
-	Source        string               `json:"source"`
-	Sources       []string             `json:"sources,omitempty"`
-	Components    []Component          `json:"components"`
-	Edges         []Edge               `json:"edges"`
-	Origins       []Origin             `json:"origins"`
-	Development   []Development        `json:"development"`
-	Runtimes      []VersionRequirement `json:"runtimes,omitempty"`
-	Tools         []VersionRequirement `json:"tools,omitempty"`
-	Git           []GitProvenance      `json:"git,omitempty"`
-	Coverage      Coverage             `json:"coverage"`
+	Metadata       *Metadata            `json:"metadata,omitempty"`
+	SchemaVersion  string               `json:"schemaVersion"`
+	Project        string               `json:"project"`
+	Root           *ProjectIdentity     `json:"root,omitempty"`
+	Source         string               `json:"source"`
+	InputSnapshots []InputSnapshot      `json:"inputSnapshots,omitempty"`
+	Sources        []string             `json:"sources,omitempty"`
+	Components     []Component          `json:"components"`
+	Edges          []Edge               `json:"edges"`
+	Origins        []Origin             `json:"origins"`
+	Development    []Development        `json:"development"`
+	Runtimes       []VersionRequirement `json:"runtimes,omitempty"`
+	Tools          []VersionRequirement `json:"tools,omitempty"`
+	Git            []GitProvenance      `json:"git,omitempty"`
+	Coverage       Coverage             `json:"coverage"`
 }

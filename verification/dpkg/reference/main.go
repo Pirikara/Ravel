@@ -117,6 +117,12 @@ func matches(data []byte, source, digest string, rows map[int]record) bool {
 	if !ok || !hasEdges || len(cs) != len(rows) || doc["schemaVersion"] != "0.1" || doc["source"] != source || coverage["manager"] != "dpkg" {
 		return false
 	}
+	if snapshots, present := doc["inputSnapshots"]; present || len(cs) == 0 {
+		want := []any{object{"kind": "dpkg-status-file", "path": source, "digest": digest}}
+		if !reflect.DeepEqual(snapshots, want) {
+			return false
+		}
+	}
 	ids := map[string]object{}
 	for _, value := range cs {
 		c, _ := value.(object)

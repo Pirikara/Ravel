@@ -32,6 +32,7 @@ private def compareFile (file subject path digest : String) : IO UInt32 := do
   | .error (.invalid code) => diagnostic "invalid_input" code
   | .error (.unsupported code) => diagnostic "unsupported" code
   | .error (.inventory (.input (.limit n))) => failure "inconclusive" n
+  | .error (.inventory (.input (.unsupportedVersion n))) => diagnostic "unsupported" "version_syntax" n
   | .error (.inventory (.input (.invalid n))) => diagnostic "invalid_input" "status_grammar" n
   | .error (.inventory (.mismatch code n)) => diagnostic "mismatch" code n
   | .ok counts =>
@@ -48,6 +49,7 @@ def main (args : List String) : IO UInt32 := do
   let input ← try readInput file catch _ => return ← failure "inconclusive" 0
   match Dpkg.parse input with
   | .error (.limit n) => failure "inconclusive" n
+  | .error (.unsupportedVersion n) => failure "unsupported" n
   | .error (.invalid n) => failure "invalid_input" n
   | .ok rows =>
     -- Stream only after the whole input has been accepted.

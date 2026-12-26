@@ -2,6 +2,9 @@ package dpkg
 
 import "strings"
 
+// dpkg stores epochs in the nonnegative signed 32-bit range.
+const maxEpoch = "2147483647"
+
 // CompareVersions implements Debian's epoch, upstream, and revision ordering.
 // It returns false for malformed values instead of guessing a relationship.
 func CompareVersions(a, b string) (int, bool) {
@@ -29,7 +32,7 @@ func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
 	epoch = "0"
 	if i := strings.IndexByte(value, ':'); i >= 0 {
 		epoch, value = value[:i], value[i+1:]
-		if epoch == "" || !allDigits(epoch) {
+		if epoch == "" || !allDigits(epoch) || compareNumber(epoch, maxEpoch) > 0 {
 			return "", "", "", false
 		}
 	}
@@ -45,7 +48,7 @@ func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
 	}
 	for i := 0; i < len(value); i++ {
 		c := value[i]
-		if !isDigit(c) && !isLetter(c) && c != '.' && c != '+' && c != '~' && c != '-' {
+		if !isDigit(c) && !isLetter(c) && c != '.' && c != '+' && c != '~' && c != '-' && c != ':' {
 			return "", "", "", false
 		}
 	}

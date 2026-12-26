@@ -42,7 +42,9 @@ ravel scan status --manager dpkg --format ravel-json --output result.json
 Keep `ravel-verify` beside `dpkg-reader`. To check a relocated snapshot,
 pass `--source-path` with the exact original scan argument, including any
 relative path segments. This is a logical name supplied independently of
-the candidate. Only `--input` selects the file to read. Omit `--report`
+the candidate. Only `--input` selects the file to read. For an empty inventory use a scan
+that includes `inputSnapshots`. Older nonempty documents still have a
+digest on each package and installed edge. Omit `--report`
 to print JSON to stdout.
 
 Exit 0 means `verified` for the requested profile under the pilot assumptions.
@@ -145,7 +147,9 @@ The proofs establish equivalence to those definitions. They cannot detect
 a shared error in the interpretation of the external format. The reader
 uses the draft's stricter subset even when a package tool accepts a value
 with a warning. In particular a package name must have at least two
-characters and the upstream version must start with a digit.
+characters and the upstream version must start with a digit. Unsupported spellings
+produce an explicit unsupported result. The document snapshot binds empty
+inventories to the status bytes. It does not prove who generated the SBOM.
 
 [JsonLex.lean](JsonLex.lean) defines the lexical rules, including escape
 values, surrogate pairing, UTF-8 decoding, keywords and number syntax.

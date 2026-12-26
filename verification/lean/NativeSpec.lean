@@ -44,7 +44,16 @@ def Projects (v : Value) (d : Candidate) : Prop :=
   (∃ cs, field v "components" = some (.arr cs) ∧ Each ComponentAt cs d.components) ∧
   (∃ es, field v "edges" = some (.arr es) ∧ Each EdgeAt es d.edges)
 
+/-- Older, nonempty documents already bind every occurrence to the input.
+    A present document digest must always match, even for an empty inventory. -/
+def Bound (v : Value) (d : Candidate) (src : Source) : Prop :=
+  (field v "inputSnapshots" = none ∧ d.components ≠ []) ∨
+  ∃ fs, field v "inputSnapshots" = some (.arr [.obj fs]) ∧ fs.length = 3 ∧
+    field (.obj fs) "kind" = some (.str "dpkg-status-file") ∧
+    field (.obj fs) "path" = some (.str src.path) ∧
+    field (.obj fs) "digest" = some (.str src.digest)
+
 def CorrectDocument (status subject : ByteArray) (src : Source) : Prop :=
-  ∃ v d, Document subject v ∧ Projects v d ∧ Correct status src d
+  ∃ v d, Document subject v ∧ Projects v d ∧ Bound v d src ∧ Correct status src d
 
 end Native

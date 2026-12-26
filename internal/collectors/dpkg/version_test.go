@@ -17,6 +17,9 @@ func TestDebianVersionOrdering(t *testing.T) {
 		{"1.0-1", "1.0-2", -1},
 		{"1.0-1+b1", "1.0-1", 1},
 		{"1:1.0", "2.0", 1},
+		{"1:2:3", "1:2:4", -1},
+		{"2147483647:1", "2:1", 1},
+		{"00000000000001:2:3-4", "1:2:3-4", 0},
 		{"0:1.0", "1.0", 0},
 		{"1.0-0", "1.0", 0},
 		{"1.0002", "1.2", 0},
@@ -40,7 +43,7 @@ func TestDebianVersionOrdering(t *testing.T) {
 			}
 		}
 	}
-	for _, invalid := range []string{"", "x1", "1.0 bad", "1::2", "1.0-", "1.0/2"} {
+	for _, invalid := range []string{"", "x1", "1.0 bad", "1::2", "2147483648:1", "0002147483648:1", "1:2-3:4", "1.0-", "1.0/2"} {
 		if _, ok := CompareVersions(invalid, "1.0"); ok {
 			t.Errorf("malformed version %q was accepted", invalid)
 		}

@@ -120,7 +120,12 @@ func collectStatusDatabase(data []byte, source, project string, allowMissingStat
 			packages[i].collector = "dpkg-control-record"
 		}
 	}
-	return collectPackages(packages, source, project)
+	doc, err := collectPackages(packages, source, project)
+	if err == nil && !allowMissingStatus {
+		// Empty inventories have no per-package evidence to bind the source.
+		doc.InputSnapshots = []model.InputSnapshot{{Kind: "dpkg-status-file", Path: source, Digest: digest}}
+	}
+	return doc, err
 }
 
 // CollectFragments reads package control records kept by stripped images under
@@ -323,6 +328,7 @@ func validFieldName(name string) bool {
 func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, error) {
 	var packages []statusPackage
 	var current statusPackage
+	var awaited, pending bool
 	seen := map[string]bool{}
 	field := ""
 	line := 0
@@ -340,13 +346,20 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 		if !missingState && !validStatus(state) {
 			return fmt.Errorf("invalid dpkg Status field near line %d", current.line)
 		}
+		if !missingState && ((state[2] == "triggers-awaited" && !awaited) || (state[2] == "triggers-pending" && !pending)) {
+			return fmt.Errorf("missing dpkg %s field near line %d", state[2], current.line)
+		}
 		if missingState || state[2] == "installed" {
+			if epoch, _, found := strings.Cut(current.version, ":"); found && allDigits(epoch) && compareNumber(epoch, maxEpoch) > 0 {
+				return fmt.Errorf("dpkg epoch out of range near line %d", current.line)
+			}
 			if !packageName.MatchString(current.name) || !architecture.MatchString(current.arch) || current.version == "" || strings.ContainsAny(current.version, " \t\r\n") {
 				return fmt.Errorf("installed dpkg package has invalid identity near line %d", current.line)
 			}
 			packages = append(packages, current)
 		}
 		current = statusPackage{}
+		awaited, pending = false, false
 		seen = map[string]bool{}
 		field = ""
 		return nil
@@ -405,6 +418,10 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 			current.multiArch = value
 		case "status":
 			current.status = value
+		case "triggers-awaited":
+			awaited = value != ""
+		case "triggers-pending":
+			pending = value != ""
 		case "depends":
 			current.depends, current.dependsLine = value, line
 		case "pre-depends":

@@ -40,16 +40,33 @@ def validName (s : String) := s.length ≥ 2 && lowerDigit s.front &&
 
 def validArch (s : String) := lowerDigit s.front && s.all (fun c => lowerDigit c || c == '-')
 
-/-- Split the epoch at the first colon, then the revision at the last dash. -/
-def validVersion (v : String) : Bool := Id.run do
+inductive VersionStatus where
+  | invalid
+  | unsupported
+  | valid
+  deriving DecidableEq
+
+/-- Split the epoch at the first colon, then the revision at the last dash.
+    Keep warning-only spellings outside the verified subset. -/
+def versionStatus (v : String) : VersionStatus := Id.run do
   let epoch := v.takeWhile (· != ':')
   let hasEpoch := epoch != v
-  if hasEpoch && (epoch.isEmpty || !epoch.all Char.isDigit) then return false
+  if hasEpoch then
+    if epoch.isEmpty || !epoch.all Char.isDigit then return .invalid
+    -- Bound the significant digits before converting a potentially long field.
+    let digits := epoch.dropWhile (· == '0')
+    if digits.length > 10 || digits.toNat?.getD 0 > 2147483647 then return .invalid
   let rest := if hasEpoch then v.drop (epoch.length+1) else v
+  if rest.isEmpty || rest.any hspace then return .invalid
   let rev := rest.takeRightWhile (· != '-')
   let plain := fun (c : Char) => c.isAlphanum || ".+~".contains c
-  if rev != rest && (rev.isEmpty || !rev.all plain) then return false
-  return rest.front.isDigit && rest.all (fun c => plain c || c == '-')
+  if rev.isEmpty then return .invalid
+  if rev != rest && !rev.all plain then return .unsupported
+  if !rest.front.isDigit || !rest.all (fun c => plain c || c == '-' || (hasEpoch && c == ':')) then
+    return .unsupported
+  return .valid
+
+def validVersion (v : String) := decide (versionStatus v = .valid)
 
 abbrev Fields := Std.HashMap String String
 
@@ -85,9 +102,14 @@ def State.clear (s : State) : State := { count := s.count+1, keys := s.keys }
 def State.record (s : State) (r : Row) : State :=
   { s.clear with keys := s.keys.insert (r.name, r.arch) }
 
+def triggerPresent (fs : Fields) (state : String) : Bool :=
+  if state == "triggers-awaited" || state == "triggers-pending" then
+    !(fs[state]?.getD "").isEmpty
+  else true
+
 def Status (fs : Fields) (current : String) : Prop :=
   ∃ text a b, fs["status"]? = some text ∧ words text = [a,b,current] ∧
-    a ∈ selections ∧ b ∈ flags
+    a ∈ selections ∧ b ∈ flags ∧ triggerPresent fs current
 
 def Identity (s : State) (r : Row) : Prop :=
   s.fields["package"]? = some r.name ∧ s.fields["version"]? = some r.version ∧

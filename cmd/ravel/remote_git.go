@@ -408,6 +408,9 @@ func rewriteGitPaths(doc *model.Document, checkout, stable string) {
 		}
 	}
 	doc.Source = change(doc.Source)
+	for i := range doc.InputSnapshots {
+		doc.InputSnapshots[i].Path = change(doc.InputSnapshots[i].Path)
+	}
 	for i := range doc.Sources {
 		doc.Sources[i] = change(doc.Sources[i])
 	}

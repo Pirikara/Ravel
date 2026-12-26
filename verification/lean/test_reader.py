@@ -63,16 +63,24 @@ def boundaries():
     yield 'removed-no-identity', b'Status: purge ok config-files', []
     yield 'unknown-field', 'Note: café\n next\n'.encode()+base, [row]
     yield 'one-letter-name', base.replace(b'liba', b'x'), Failure(1)
-    for v in ('2:1:2', '2:', 'a:1', '-1', '1-', 'v2', '1_2', '1-2_3', '2.á'):
+    for v in ('2147483648:1', '0002147483648:1', '2:', 'a:1', '1-', '1 2'):
         yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), Failure(1)
-    for v in ('1', '0:1.2.3', '2:1.0-rc1-2+b1', '1.0~beta-3'):
+    for v in ('1:2-3:4', '1::2', '-1', 'v2', '1_2', '1-2_3', '2.á'):
+        yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), Failure(1, 'unsupported')
+    for v in ('1', '2:1:2', '2147483647:1', '00000000000001:2:3-4', '0:1.2.3', '2:1.0-rc1-2+b1', '1.0~beta-3'):
         yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), [('liba', v, 'all', 1)]
     for a, b, c in itertools.product(
             ['unknown', 'install', 'hold', 'deinstall', 'purge'], ['ok', 'reinstreq'],
             ['not-installed', 'config-files', 'half-installed', 'unpacked',
              'half-configured', 'triggers-awaited', 'triggers-pending', 'installed']):
         word = ' '.join((a, b, c))
-        yield word, base.replace(b'hold ok installed', word.encode()), [row] if c == 'installed' else []
+        data = base.replace(b'hold ok installed', word.encode())
+        if c.startswith('triggers-'):
+            yield word+' missing field', data, Failure(1)
+            yield word+' empty field', data+c.encode()+b': \t\n', Failure(1)
+            data += c.encode()+b': libpeer\n'
+        yield word, data, [row] if c == 'installed' else []
+    yield 'trigger-other', base.replace(b'installed', b'triggers-pending')+b'Triggers-Awaited: libpeer\n', Failure(1)
     limit = 2*1024*1024
     line = b'X:'+b'x'*(limit-4)
     yield 'line-under', base+line+b'\n', [row]
@@ -94,7 +102,7 @@ def main():
     audited = [line.split("'")[1] for line in (here/'axioms.expected').read_text().splitlines()]
     require(profile['inputTheorems'] + profile['candidateTheorems'] + profile['formalChecks'] == audited, 'registry and audited input theorems disagree')
     with tempfile.TemporaryDirectory() as root:
-        for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 112)]:
+        for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 160)]:
             source = Path(root)/title
             count = 0
             for label, data, rows in tests:

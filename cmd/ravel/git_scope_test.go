@@ -110,3 +110,11 @@ func TestRemoteToolDeclarationScope(t *testing.T) {
 		t.Fatalf("%+v", doc.Tools)
 	}
 }
+
+func TestRemoteSnapshotPaths(t *testing.T) {
+	doc := model.Document{InputSnapshots: []model.InputSnapshot{{Path: "/checkout/app/status", Digest: "unchanged"}}}
+	rewriteGitPaths(&doc, "/checkout", "repo")
+	if doc.InputSnapshots[0].Path != "repo/app/status" || doc.InputSnapshots[0].Digest != "unchanged" {
+		t.Fatalf("%+v", doc.InputSnapshots)
+	}
+}

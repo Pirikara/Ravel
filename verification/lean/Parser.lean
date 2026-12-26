@@ -4,6 +4,7 @@ namespace Dpkg
 
 inductive Failure where
   | invalid (line : Nat)
+  | unsupportedVersion (line : Nat)
   | limit (line : Nat)
   deriving Repr
 
@@ -15,7 +16,7 @@ def statusWord (fs : Fields) : Option String :=
   | none => none
   | some value =>
     match words value with
-    | [a,b,c] => if a ∈ selections ∧ b ∈ flags then some c else none
+    | [a,b,c] => if a ∈ selections ∧ b ∈ flags ∧ triggerPresent fs c then some c else none
     | _ => none
 
 def identityRow (s : State) : Option Row :=
@@ -35,7 +36,10 @@ def close (s : State) : Result Step :=
       if w = "installed" then
         match identityRow s with
         | some r => .ok (s.record r, some r)
-        | none => .error (.invalid s.firstLine)
+        | none =>
+          let reason := if versionStatus (s.fields["version"]?.getD "") = .unsupported then
+            Failure.unsupportedVersion s.firstLine else .invalid s.firstLine
+          .error reason
       else if w ∈ absent then .ok (s.clear, none)
       else .error (.invalid s.firstLine)
     | none => .error (.invalid s.firstLine)

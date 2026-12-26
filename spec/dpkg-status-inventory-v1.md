@@ -32,15 +32,30 @@ This profile deliberately defines a subset.
 | --- | --- | --- |
 | unknown, install, hold, deinstall, purge | ok, reinstreq | not-installed, config-files, half-installed, unpacked, half-configured, triggers-awaited, triggers-pending, installed |
 
-Unknown words and missing or extra words are invalid. Only the last word selects
+Unknown words and missing or extra words are invalid. A record in
+`triggers-awaited` or `triggers-pending` requires a nonempty first-line value
+in the corresponding `Triggers-Awaited` or `Triggers-Pending` field. The profile
+does not resolve trigger names or check other package database invariants.
+
+Only the last word selects
 membership. An installed record flagged `reinstreq` stays in the inventory.
 The scanner should diagnose its health separately. Health is outside the claims.
 
 - Each installed record requires Package, Architecture and Version. For this
   draft use full ASCII matches `[a-z0-9][a-z0-9+.-]+` for Package and
   `[a-z0-9][a-z0-9-]*` for Architecture, including `all`. Preserve spelling.
-  Use the Policy binary version syntax, with an optional decimal epoch and
-  Debian revision, a digit-leading upstream version and no whitespace.
+  For versions follow the dpkg 1.22.22 binary version grammar. The optional
+  decimal epoch before the first colon ranges from 0 through 2147483647,
+  including spellings with leading zeros. The upstream part must start with
+  a digit. It can contain ASCII letters, digits, dots, plus signs, tildes
+  and, after an explicit epoch, colons. This last rule follows deb-version(7)
+  where the Policy character list differs. Split the optional nonempty revision
+  at the last hyphen. Earlier hyphens belong to the upstream part. The revision
+  allows ASCII letters, digits, dots, plus signs and tildes. No whitespace.
+  Spellings such as `v1` and `1_2` which dpkg reads with a warning are
+  `unsupported` in this profile. The same applies to other unsupported
+  upstream and revision characters. A missing version, whitespace,
+  a nondecimal or overflowing epoch, and an empty revision are invalid.
   Compare version text exactly, including epoch and revision. No ordering or
   default epoch substitution is involved.
 - Reject duplicate installed (Package, Architecture) keys even across versions.
@@ -81,6 +96,18 @@ architecture and stanza's first field line. Include the independently supplied
 source path and SHA-256 in every row. Compare against **all** candidate
 components, irrespective of their claimed collector. Require a bijection.
 Ordering and identifier spelling have no significance.
+
+For a single status scan Ravel records exactly one `inputSnapshots` entry
+at the top level of the native document. Its only fields are `kind` set to
+`dpkg-status-file`, `path` set to the supplied logical source, and `digest`
+set to `sha256:` followed by the lowercase hex digest of the original bytes.
+If present it must match even for a nonempty inventory. Merged documents
+can retain multiple entries but are outside the single-file contract.
+A nonempty legacy inventory can
+use the required evidence on every occurrence instead. An empty inventory has
+no such evidence and requires the document digest. A missing or incorrect
+binding fails the comparison. This binds the checked snapshots without
+authenticating the creator of either file.
 
 1. Require the supplied source path, a single dpkg scan and unique nonempty
    component IDs distinct from `root`. Reject duplicate JSON keys at every

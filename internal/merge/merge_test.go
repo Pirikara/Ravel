@@ -82,3 +82,15 @@ func TestSnapshotBindsCoverageToNewOccurrenceIDs(t *testing.T) {
 		input = doc
 	}
 }
+
+func TestSnapshotsSurviveMerge(t *testing.T) {
+	first := common.NewDocument("status", "a", "dpkg", nil)
+	second := common.NewDocument("status", "b", "dpkg", nil)
+	a := model.InputSnapshot{Kind: "dpkg-status-file", Path: "status", Digest: "first"}
+	b := model.InputSnapshot{Kind: "dpkg-status-file", Path: "status", Digest: "second"}
+	first.InputSnapshots, second.InputSnapshots = []model.InputSnapshot{a}, []model.InputSnapshot{b}
+	doc, err := Documents("group", []model.Document{first, second})
+	if err != nil || !reflect.DeepEqual(doc.InputSnapshots, []model.InputSnapshot{a, b}) {
+		t.Fatalf("unexpected snapshots: %v %v", doc.InputSnapshots, err)
+	}
+}
