@@ -71,42 +71,10 @@ jobs:
           set -euo pipefail
           bash verification/lean/package.sh "$RUNNER_TEMP/ravel-dpkg" "$RUNNER_TEMP/dpkg-tools" \
             "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz" | tee "$RUNNER_TEMP/dpkg-verify.txt"
-      - name: Replay pinned dpkg inventories and measure scan and verification costs
-        if: github.event_name == 'workflow_dispatch'
-        id: acceptance
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -B verification/dpkg/acceptance.py "$RUNNER_TEMP/ravel-dpkg" "$RUNNER_TEMP/dpkg-tools/ravel-verify" \
-            --fetch --snapshots "$RUNNER_TEMP/dpkg-snapshots" --output "$RUNNER_TEMP/dpkg-acceptance.json" \
-            | tee "$RUNNER_TEMP/dpkg-acceptance.txt"
-      - uses: actions/upload-artifact@v7.0.2
-        if: always() && github.event_name == 'workflow_dispatch' && steps.acceptance.outcome != 'skipped'
+      - uses: ./verification/dpkg
         with:
-          name: dpkg-acceptance
-          path: ${{ runner.temp }}/dpkg-acceptance.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Measure detection of seeded dpkg collector errors
-        id: effectiveness
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -B -m unittest discover -s verification/dpkg
-          options=()
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            options+=(--quick)
-          else
-            options+=(--snapshots "$RUNNER_TEMP/dpkg-snapshots")
-          fi
-          python3 -B verification/dpkg/experiment.py --verifier "$RUNNER_TEMP/dpkg-tools/ravel-verify" \
-            --output "$RUNNER_TEMP/dpkg-effects.json" "${options[@]}" | tee "$RUNNER_TEMP/dpkg-effects.txt"
-      - uses: actions/upload-artifact@v7.0.2
-        if: always() && steps.effectiveness.outcome != 'skipped'
-        with:
-          name: dpkg-effectiveness
-          path: ${{ runner.temp }}/dpkg-effects.json
-          retention-days: 14
+          cli: ${{ runner.temp }}/ravel-dpkg
+          mode: ${{ github.event_name == 'workflow_dispatch' && 'full' || 'quick' }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: dpkg-verifier-linux-amd64
@@ -144,7 +112,7 @@ jobs:
           fi
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
-              echo '## dpkg 目録と SBOM の照合（試作）'
+              echo '## dpkg 目録と SBOM の照合（dpkg-status-inventory-v1）'
               echo 'Lean で元の status と JSON の構文・目録・証拠・所属辺を仕様と照合しました。検証器を展開し、正常例と誤出力も検査しました。依存関係の意味は対象外です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"
@@ -152,26 +120,6 @@ jobs:
           else
             echo '## dpkg 目録と SBOM の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
           fi
-          {
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-              echo '## dpkg 実データと性能'
-              if [[ "${{ steps.acceptance.outcome }}" == success ]]; then
-                cat "$RUNNER_TEMP/dpkg-acceptance.txt"
-              else
-                echo '実データと性能の検査は未完了です。'
-              fi
-            else
-              echo '実データと性能の測定は手動 CI のみで実行します。'
-            fi
-            echo '## dpkg 収集処理に意図的に入れた誤りの検出'
-            if [[ "${{ steps.effectiveness.outcome }}" == success ]]; then
-              sed 's/^/- /' "$RUNNER_TEMP/dpkg-effects.txt"
-              echo
-              echo 'PR と main は代表例、手動実行は全変更を検査します。手動実行では固定した10件の DB にも各変更を適用します。'
-            else
-              echo '全検査の成功を確認できませんでした。実行ログを確認してください。'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
           if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
             python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
             python3 scripts/image_model_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"

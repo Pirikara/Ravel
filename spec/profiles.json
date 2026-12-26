@@ -3,7 +3,7 @@
   "profiles": [
     {
       "id": "dpkg-status-inventory-v1",
-      "stage": "draft",
+      "stage": "formal",
       "contract": "dpkg-status-inventory-v1.md",
       "input": "dpkg-status-file",
       "subject": "ravel-json/0.1",

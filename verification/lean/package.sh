@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the pilot companion, then test only the unpacked files.
+# Assemble the verifier companion, then test only the unpacked files.
 set -euo pipefail
 cli=${1:?provide the Ravel CLI path}
 tools=${2:?provide the verifier build directory}

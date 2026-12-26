@@ -7,14 +7,16 @@ experiments used to test them. Changes to a draft require review of the examples
 supported subset and exclusions. A published contract needs a new version for a
 semantic change.
 
-| Profile | What the experiment checks | Status |
+| Profile | Verified scope | Status |
 | --- | --- | --- |
-| [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Draft, [pilot verifier](../verification/lean/README.md) and [baseline](../verification/dpkg/README.md) |
+| [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Formal, [offline verifier](../verification/lean/README.md) and [baseline](../verification/dpkg/README.md) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.
-Draft status reflects the review and distribution stage. A proof of
-equivalence to a draft cannot establish the correctness of the draft itself.
+A formal profile fixes the semantics of these claims. The equivalence
+proof is relative to that definition. It cannot establish the correctness
+of the external format interpretation. A successful scan alone conveys
+no verification status.
 
 ## Trust boundary
 

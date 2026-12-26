@@ -1,4 +1,4 @@
-"""Scoring safeguards for collector edits and pilot reports."""
+"""Scoring safeguards for collector edits and verifier reports."""
 import json
 from subprocess import CompletedProcess
 import unittest
@@ -44,7 +44,7 @@ class ExperimentTest(unittest.TestCase):
 
     def test_report_must_bind_both_files(self):
         report = dict(input=dict(sha256=baseline.digest(b'input')), subject=dict(sha256=baseline.digest(b'doc')),
-                      stage='pilot', profile=ex.PROFILE, diagnostics=[dict(code='installed_membership')],
+                      stage='formal', schemaVersion='2', profile=ex.PROFILE, diagnostics=[dict(code='installed_membership')],
                       status='mismatch', claims=[])
 
         def read(code=3, **change):

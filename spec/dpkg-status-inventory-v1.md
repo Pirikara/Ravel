@@ -1,6 +1,6 @@
 # dpkg-status-inventory-v1
 
-**Draft for semantic review.** The subject is one native Ravel JSON 0.1
+**Version 1.** The subject is one native Ravel JSON 0.1
 document from one static dpkg status file. The claim covers what the database
 records at that snapshot. It says nothing about files on disk, dependencies,
 origins, source packages, PURLs, licenses or exported documents.
@@ -42,7 +42,7 @@ membership. An installed record flagged `reinstreq` stays in the inventory.
 The scanner should diagnose its health separately. Health is outside the claims.
 
 - Each installed record requires Package, Architecture and Version. For this
-  draft use full ASCII matches `[a-z0-9][a-z0-9+.-]+` for Package and
+  profile use full ASCII matches `[a-z0-9][a-z0-9+.-]+` for Package and
   `[a-z0-9][a-z0-9-]*` for Architecture, including `all`. Preserve spelling.
   For versions follow the dpkg 1.22.22 binary version grammar. The optional
   decimal epoch before the first colon ranges from 0 through 2147483647,
@@ -124,7 +124,7 @@ authenticating the creator of either file.
    candidate cannot establish absence. The candidate must never select its
    own input snapshot or determine the supported subset.
 
-## Examples for review
+## Examples
 
 Two installed records for liba 1.0 on amd64 and arm64 require two components
 and two installed edges. Changing the second record to config-files removes its

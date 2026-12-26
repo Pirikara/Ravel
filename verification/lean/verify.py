@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pilot verifier for a single dpkg database and native Ravel document."""
+"""Offline verifier for a single dpkg database and native Ravel document."""
 import argparse
 import hashlib
 import json
@@ -120,7 +120,7 @@ def verify(args):
     path = args.input if args.source_path is None else args.source_path
     source = dict(kind='dpkg-status-file', path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
-    report = dict(schemaVersion='1', profile=args.profile, stage='pilot', input=source,
+    report = dict(schemaVersion='2', profile=args.profile, stage='formal', input=source,
                   subject=subject, specRevision=REVISION, verifierBuild=None,
                   counts={}, limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT,
                                          stanzas=200000, exclusiveLineBytes=2097152),
