@@ -191,6 +191,8 @@ func collectLegacyDockerArchive(archive, project, platform string) (model.Docume
 	}
 	doc.Source = archive
 	doc.Sources = []string{archive}
+	// The manifest is a conversion artifact, not a snapshot of the supplied archive.
+	doc.InputSnapshots = nil
 	return doc, nil
 }
 

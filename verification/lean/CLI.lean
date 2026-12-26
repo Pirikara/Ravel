@@ -1,4 +1,5 @@
 import Npm
+import Oci
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -54,7 +55,25 @@ private def checkLock (file subject path digest : String) : IO UInt32 := do
     IO.println (Json.mkObj [("status", toJson "accepted"), ("placements", toJson n)]).compress
     return 0
 
+private def layerArgs : List String → Option (List Oci.Layer)
+  | [] => some []
+  | media :: digest :: size :: diff :: rest => do
+    return ⟨media, digest, ← size.toNat?, diff⟩ :: (← layerArgs rest)
+  | _ => none
+
 def main (args : List String) : IO UInt32 := do
+  if let "--check-oci" :: idx :: man :: cfg :: doc :: pin :: arch :: variant :: md :: cd :: rest := args then
+    let some layers := layerArgs rest | return 2
+    let i ← readInput idx
+    let a ← readInput man
+    let c ← readInput cfg
+    let j ← readInput doc
+    if [i,a,c,j].any (fun b => b.size > sourceLimit) then return ← failure "inconclusive" 0
+    if !Oci.verify ⟨pin, arch, variant, md, cd, layers⟩ i a c j then
+      if let .error code := Native.parse j then return ← diagnostic "invalid_input" code
+      return ← diagnostic "mismatch" "oci_identity"
+    IO.println (Json.mkObj [("status", toJson "accepted"), ("layers", toJson layers.length)]).compress
+    return 0
   if let ["--check-npm", file, subject, path, digest] := args then
     return ← checkLock file subject path digest
   if let ["--check", file, subject, path, digest] := args then

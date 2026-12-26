@@ -127,9 +127,10 @@ type imageConfig struct {
 }
 
 type imageChoice struct {
-	config       imageConfig
-	configDigest string
-	layers       []descriptor
+	manifestDigest string
+	config         imageConfig
+	configDigest   string
+	layers         []descriptor
 }
 
 type javaArchiveState struct {
@@ -237,7 +238,10 @@ func CollectWithCache(layout, project, requestedPlatform string, cache *Analysis
 			platform += "/" + config.Variant
 		}
 		if requestedPlatform == "" || matchesPlatform(requestedPlatform, platform) {
-			choices = append(choices, imageChoice{config: config, configDigest: manifest.Config.Digest, layers: manifest.Layers})
+			choices = append(choices, imageChoice{
+				manifestDigest: item.Digest, config: config,
+				configDigest: manifest.Config.Digest, layers: manifest.Layers,
+			})
 		}
 	}
 	if len(choices) != 1 {
@@ -262,6 +266,17 @@ func CollectWithCache(layout, project, requestedPlatform string, cache *Analysis
 	}
 	doc, err := collectImageChoice(layout, project, sources, choice)
 	if err == nil {
+		// Publish the ordered chain only after every blob and DiffID checked out.
+		// A layer path identifies the stored blob, its digest the expanded bytes.
+		doc.InputSnapshots = []model.InputSnapshot{
+			{Kind: "oci-manifest", Path: "oci:manifest", Digest: choice.manifestDigest},
+			{Kind: "oci-config", Path: "oci:config", Digest: choice.configDigest},
+		}
+		for i, layer := range choice.layers {
+			doc.InputSnapshots = append(doc.InputSnapshots, model.InputSnapshot{
+				Kind: "oci-layer", Path: "oci:" + layer.Digest, Digest: choice.config.RootFS.DiffIDs[i],
+			})
+		}
 		entry.store(doc)
 	}
 	return doc, err

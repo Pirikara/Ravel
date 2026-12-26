@@ -9,15 +9,15 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root="$work/dpkg-verifier"
 mkdir -p "$root/spec" "$root/verification/lean" "$root/licenses" "$work/extracted"
-cp "$tools"/{dpkg-reader,ravel-verify,axioms.txt} "$root/"
+cp "$tools"/{dpkg-reader,ravel-verify,oci_identity.py,axioms.txt} "$root/"
 cp LICENSE "$root/"
 cp "$tools"/{Lean-LICENSE,Lean-LICENSES} "$root/licenses/"
-cp spec/profiles.json spec/*-inventory-v*.md "$root/spec/"
-cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py} "$root/verification/lean/"
+cp spec/profiles.json spec/*-inventory-v*.md spec/oci-layout-identity-v1.md "$root/spec/"
+cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py,oci_identity.py} "$root/verification/lean/"
 git rev-parse HEAD > "$root/COMMIT"
 (
   cd "$root"
-  shasum -a 256 COMMIT LICENSE licenses/* dpkg-reader ravel-verify axioms.txt spec/* verification/lean/* > SHA256SUMS
+  shasum -a 256 COMMIT LICENSE licenses/* dpkg-reader ravel-verify oci_identity.py axioms.txt spec/* verification/lean/* > SHA256SUMS
 )
 tar -czf "$archive" -C "$work" dpkg-verifier
 tar -xzf "$archive" -C "$work/extracted"
@@ -26,5 +26,6 @@ unpacked="$work/extracted/dpkg-verifier"
 cmp "$unpacked/axioms.txt" verification/lean/axioms.expected
 python3 -B verification/lean/test_native.py "$cli" "$unpacked/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$cli" "$unpacked/ravel-verify"
+python3 -B verification/oci/test_identity.py "$cli" "$unpacked/ravel-verify"
 shift 3
 python3 -B verification/npm/test_inventory.py "$cli" "$unpacked/ravel-verify" "$@"

@@ -8,7 +8,8 @@ Its version 2 report uses the stage `formal`. Historical pilot reports
 retain their original scope and schema.
 
 For npm, select the [formal v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1.md).
-The launcher and report schema support both profiles. The archive and
+The [draft OCI profile](../../spec/oci-layout-identity-v1.md) checks
+image identity independently of package inventory. The archive and
 reader retain their existing names for compatibility.
 
 ## Use the workflow artifact
@@ -58,7 +59,15 @@ separate occurrences of the same name and version. It requires a matching
 input snapshot in every case. It leaves dependency edges, the root project
 and installation status unchecked.
 
-Keep `ravel-verify` beside `dpkg-reader`. To check a relocated snapshot,
+Keep `ravel-verify`, `oci_identity.py` and `dpkg-reader` together.
+For an OCI layout, supply the manifest digest and exact platform separately.
+
+```sh
+"$out/ravel-verify" --profile oci-layout-identity-v1 --input layout \
+  --platform linux/amd64 --manifest-digest "$MANIFEST_DIGEST" --sbom image.json
+```
+
+To check a relocated dpkg or npm snapshot,
 pass `--source-path` with the exact original scan argument, including any
 relative path segments. This is a logical name supplied independently of
 the candidate. Only `--input` selects the file to read. For an empty dpkg inventory use a scan
@@ -78,7 +87,9 @@ binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
 JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
 in that order. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
-and the registry. Digests may be absent when a file cannot
+and the registry. For OCI the order is JsonLex.lean, JsonGrammar.lean,
+NativeSpec.lean, OciSpec.lean, the OCI profile Markdown and the registry.
+Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.
 On failure the implicated dimension can be marked `mismatch`. The others
@@ -91,6 +102,7 @@ python3 -B verification/lean/test_reader.py "$out/dpkg-reader"
 python3 -B verification/lean/test_native.py "$(command -v ravel)" "$out/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/npm/test_inventory.py "$(command -v ravel)" "$out/ravel-verify" --mutations
+python3 -B verification/oci/test_identity.py "$(command -v ravel)" "$out/ravel-verify"
 ```
 
 The reader and verifier tests accept `--snapshots DIRECTORY` to replay
@@ -108,6 +120,17 @@ for data outside the reader's grammar or `inconclusive` for a resource
 limit or read failure. A zero error line means no line is available.
 Exit 2 indicates incorrect invocation. Missing output, a crash or any
 unrecognized response gives no result. Only use an immutable input.
+
+## OCI identity proof
+
+[OciSpec.lean](OciSpec.lean) relates the original JSON documents and
+independently measured bytes. [OciProof.lean](OciProof.lean) proves
+`selected_iff` for exactly one matching descriptor, `manifest_iff` and
+`config_iff` for ordered descriptors and DiffIDs, and `subject_iff` for
+the native snapshot sequence. `verify_iff` combines the four results.
+The launcher measures every layer, including repeated blobs, with a
+separate stored and expanded byte budget. A valid result cannot establish
+which files survive the layers or which packages belong in the SBOM.
 
 ## npm placement proof
 

@@ -1,4 +1,5 @@
 import NpmProof
+import OciProof
 #print axioms Dpkg.parse_iff
 #print axioms Dpkg.unique_keys
 #print axioms Dpkg.ordered_lines
@@ -17,3 +18,8 @@ import NpmProof
 #print axioms Npm.component_iff
 #print axioms Npm.sort_iff
 #print axioms Npm.verify_iff
+#print axioms Oci.selected_iff
+#print axioms Oci.manifest_iff
+#print axioms Oci.config_iff
+#print axioms Oci.subject_iff
+#print axioms Oci.verify_iff

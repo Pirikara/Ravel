@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verifier for a single dpkg database or npm lockfile and native Ravel document."""
+"""Check a native Ravel document against a dpkg database, npm lockfile or pinned OCI layout."""
 import argparse
 import hashlib
 import json
@@ -14,6 +14,8 @@ PROFILE = 'dpkg-status-inventory-v1'
 REVISION = '@SPEC_SHA256@'
 NPM = 'npm-lock-v2v3-inventory-v1'
 NPM_REVISION = '@NPM_SHA256@'
+OCI = 'oci-layout-identity-v1'
+OCI_REVISION = '@OCI_SHA256@'
 PLACEMENTS = 'locked-package-placements'
 READER = Path(__file__).resolve().with_name('dpkg-reader')
 LIMIT = 128 * 1024 * 1024
@@ -132,6 +134,57 @@ def execute(raw, doc, path, sha, npm):
     raise Failure('inconclusive', 'reader_failure')
 
 
+def verify_oci(args):
+    import oci_identity as oci
+    source = dict(kind='oci-image-layout', path=args.input, sha256=None,
+                  manifestDigest=args.manifest_digest, platform=args.platform)
+    subject = dict(format='ravel-json', path=args.sbom, sha256=None)
+    report = dict(schemaVersion='2', profile=OCI, stage='draft', input=source, subject=subject,
+                  specRevision=OCI_REVISION, verifierBuild=None, counts={}, diagnostics=[],
+                  limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT, metadataBytes=oci.METADATA,
+                              layers=oci.LAYERS, storedBytes=oci.BUDGET, expandedBytes=oci.BUDGET),
+                  assumptions=['Caller supplies an immutable layout, platform and independent manifest pin.',
+                               'I/O, hashing, decompression, measurement arguments and runtime are trusted.'])
+    try:
+        report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER),
+                                       ociSha256=file_hash(oci.__file__))
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            original = copy_snapshot(args.sbom, subject, work/'subject')
+            params, count, files = oci.prepare(args, source, work, decode, stamp)
+            result = subprocess.run([READER, '--check-oci', *params], capture_output=True, timeout=TIMEOUT)
+            if original != stamp(os.stat(args.sbom)) or any(stamp(p.lstat()) != s for p, s in files.items()):
+                raise Failure('inconclusive', 'snapshot_changed')
+            try:
+                reply = decode(result.stdout)
+            except Failure as error:
+                raise Failure('inconclusive', 'reader_failure') from error
+            if result.returncode == 1 and reply == dict(status='mismatch', code='oci_identity', line=0):
+                raise Failure('mismatch', 'oci_identity')
+            if result.returncode == 1:
+                for code in ('duplicate_key', 'non_json_number', 'malformed_json'):
+                    if reply == dict(status='invalid_input', code=code, line=0):
+                        invalid(code)
+            if (result.returncode != 0 or reply != dict(status='accepted', layers=count)
+                    or type(reply['layers']) is not int):
+                raise Failure('inconclusive', 'reader_failure')
+    except (Failure, oci.Rejected) as exc:
+        status, code = exc.status, exc.code
+    except (OSError, RecursionError, MemoryError, subprocess.TimeoutExpired) as exc:
+        status, code = 'inconclusive', type(exc).__name__
+    else:
+        status, code = 'verified', ''
+        report['counts'] = dict(layers=count)
+    if code:
+        report['diagnostics'].append(dict(code=code, line=0))
+    report['status'] = status
+    report['claims'] = [dict(dimension=k, status='verified' if status == 'verified' else 'not_checked')
+                        for k in ('selected-manifest', 'ordered-layer-identity')]
+    report['claims'].extend(dict(dimension=k, status='not_checked') for k in
+                            ('tar-inventory', 'final-filesystem', INVENTORY, EVIDENCE, MEMBERSHIP, *EXCLUDED))
+    return report
+
+
 def verify(args):
     path = args.input if args.source_path is None else args.source_path
     npm = args.profile == NPM
@@ -182,19 +235,28 @@ def main():
     parser.add_argument('--profile', required=True)
     parser.add_argument('--input', required=True)
     parser.add_argument('--source-path', help='Exact logical path used when scanning the snapshot')
+    parser.add_argument('--manifest-digest', help='Independent OCI manifest pin (sha256:...)')
+    parser.add_argument('--platform', help='Exact Linux platform for the OCI profile')
     parser.add_argument('--sbom', required=True)
     parser.add_argument('--report', help='Write JSON atomically to this file (default stdout)')
     args = parser.parse_args()
     if not args.input or args.source_path == '':
         parser.error('a source path is required')
+    if args.profile == OCI:
+        if not args.manifest_digest or not args.platform or args.source_path is not None:
+            parser.error('OCI requires --manifest-digest and --platform and excludes --source-path')
+    elif args.manifest_digest is not None or args.platform is not None:
+        parser.error('image options require the OCI profile')
     try:
         if args.report:
             dest = Path(args.report)
-            for path in [args.input, args.sbom, __file__, READER]:
+            if args.profile == OCI and dest.resolve().is_relative_to(Path(args.input).resolve()):
+                parser.error('report must be outside the input layout')
+            for path in [args.input, args.sbom, __file__, READER, READER.with_name('oci_identity.py')]:
                 if dest.resolve() == Path(path).resolve() or (dest.exists() and Path(path).exists()
                                                              and dest.samefile(path)):
                     parser.error('report must be separate from the inputs and verifier')
-        report = verify(args)
+        report = verify_oci(args) if args.profile == OCI else verify(args)
         text = json.dumps(report, indent=2)+'\n'
         if args.report:
             with tempfile.TemporaryDirectory(dir=dest.parent) as temp:

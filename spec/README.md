@@ -11,6 +11,7 @@ semantic change.
 | --- | --- | --- |
 | [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Formal, [offline verifier](../verification/lean/README.md) and [baseline](../verification/dpkg/README.md) |
 | [npm-lock-v2v3-inventory-v1](npm-lock-v2v3-inventory-v1.md) | Logical placements and evidence in ordinary v2 and v3 locks | Formal, [offline verifier](../verification/lean/README.md) and [npm replay](../verification/npm/observe.cjs) |
+| [oci-layout-identity-v1](oci-layout-identity-v1.md) | Pinned manifest, platform, config and ordered layer identities | Draft, [offline verifier](../verification/lean/README.md) and [layout tests](../verification/oci/test_identity.py) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.
