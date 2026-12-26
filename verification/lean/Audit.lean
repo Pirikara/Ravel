@@ -1,5 +1,6 @@
 import NpmProof
 import OciProof
+import TarProof
 #print axioms Dpkg.parse_iff
 #print axioms Dpkg.unique_keys
 #print axioms Dpkg.ordered_lines
@@ -23,3 +24,9 @@ import OciProof
 #print axioms Oci.config_iff
 #print axioms Oci.subject_iff
 #print axioms Oci.verify_iff
+#print axioms Tar.record_iff
+#print axioms Tar.step_iff
+#print axioms Tar.extent
+#print axioms Tar.ordered
+#print axioms Tar.unique
+#print axioms Tar.inventory_iff

@@ -16,6 +16,8 @@ NPM = 'npm-lock-v2v3-inventory-v1'
 NPM_REVISION = '@NPM_SHA256@'
 OCI = 'oci-layout-identity-v1'
 OCI_REVISION = '@OCI_SHA256@'
+TAR = 'oci-tar-inventory-v1'
+TAR_REVISION = '@TAR_SHA256@'
 PLACEMENTS = 'locked-package-placements'
 READER = Path(__file__).resolve().with_name('dpkg-reader')
 LIMIT = 128 * 1024 * 1024
@@ -135,24 +137,50 @@ def execute(raw, doc, path, sha, npm):
     raise Failure('inconclusive', 'reader_failure')
 
 
+def tar_members(path):
+    proc = subprocess.run([READER, '--tar-inventory', path], capture_output=True, timeout=TIMEOUT)
+    try:
+        reply = decode(proc.stdout)
+    except Failure as error:
+        raise Failure('inconclusive', 'reader_failure') from error
+    if proc.returncode == 1:
+        for status, code in [('inconclusive', 'tar_limit'), ('unsupported', 'tar_feature'),
+                             ('invalid_input', 'tar_structure')]:
+            if reply == dict(status=status, code=code, line=0):
+                raise Failure(status, code)
+    if (proc.returncode != 0 or not isinstance(reply, dict) or reply.get('status') != 'accepted'
+            or not isinstance(reply.get('members'), list)):
+        raise Failure('inconclusive', 'reader_failure')
+    return reply['members']
+
+
 def verify_oci(args):
     import oci_identity as oci
+    tar = args.profile == TAR
+    inventory = oci.Inventory()
+
+    def inspect(path, diff, size):
+        inventory.add(diff, size, tar_members(path))
+
     source = dict(kind='oci-image-layout', path=args.input, sha256=None,
                   manifestDigest=args.manifest_digest, platform=args.platform)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
-    report = dict(schemaVersion='2', profile=OCI, stage='draft', input=source, subject=subject,
-                  specRevision=OCI_REVISION, verifierBuild=None, counts={}, diagnostics=[],
+    report = dict(schemaVersion='2', profile=args.profile, stage='draft', input=source, subject=subject,
+                  specRevision=TAR_REVISION if tar else OCI_REVISION, verifierBuild=None, counts={}, diagnostics=[],
                   limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT, metadataBytes=oci.METADATA,
                               layers=oci.LAYERS, storedBytes=oci.BUDGET, expandedBytes=oci.BUDGET),
                   assumptions=['Caller supplies an immutable layout, platform and independent manifest pin.',
                                'I/O, hashing, decompression, measurement arguments and runtime are trusted.'])
+    if tar:
+        report['limits'].update(tarBytesPerLayer=oci.TAR_BYTES, members=oci.MEMBERS, nameBytes=oci.NAMES)
+        report['assumptions'].append('Layer-local conflict checks and report serialization are trusted.')
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER),
                                        ociSha256=file_hash(oci.__file__))
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             original = copy_snapshot(args.sbom, subject, work/'subject')
-            params, count, files = oci.prepare(args, source, work, decode, stamp)
+            params, count, files = oci.prepare(args, source, work, decode, stamp, inspect if tar else None)
             result = subprocess.run([READER, '--check-oci', *params], capture_output=True, timeout=TIMEOUT)
             if original != stamp(os.stat(args.sbom)) or any(stamp(p.lstat()) != s for p, s in files.items()):
                 raise Failure('inconclusive', 'snapshot_changed')
@@ -176,13 +204,18 @@ def verify_oci(args):
     else:
         status, code = 'verified', ''
         report['counts'] = dict(layers=count)
+        if tar:
+            report['counts']['members'] = inventory.count
+            report['tarInventory'] = inventory.layers
     if code:
         report['diagnostics'].append(dict(code=code, line=0))
     report['status'] = status
     report['claims'] = [dict(dimension=k, status='verified' if status == 'verified' else 'not_checked')
                         for k in ('selected-manifest', 'ordered-layer-identity')]
+    report['claims'].append(dict(dimension='tar-inventory',
+                                 status='verified' if tar and status == 'verified' else 'not_checked'))
     report['claims'].extend(dict(dimension=k, status='not_checked') for k in
-                            ('tar-inventory', 'final-filesystem', INVENTORY, EVIDENCE, MEMBERSHIP, *EXCLUDED))
+                            ('final-filesystem', INVENTORY, EVIDENCE, MEMBERSHIP, *EXCLUDED))
     return report
 
 
@@ -243,7 +276,7 @@ def main():
     args = parser.parse_args()
     if not args.input or args.source_path == '':
         parser.error('a source path is required')
-    if args.profile == OCI:
+    if args.profile in (OCI, TAR):
         if not args.manifest_digest or not args.platform or args.source_path is not None:
             parser.error('OCI requires --manifest-digest and --platform and excludes --source-path')
     elif args.manifest_digest is not None or args.platform is not None:
@@ -251,13 +284,13 @@ def main():
     try:
         if args.report:
             dest = Path(args.report)
-            if args.profile == OCI and dest.resolve().is_relative_to(Path(args.input).resolve()):
+            if args.profile in (OCI, TAR) and dest.resolve().is_relative_to(Path(args.input).resolve()):
                 parser.error('report must be outside the input layout')
             for path in [args.input, args.sbom, __file__, READER, READER.with_name('oci_identity.py')]:
                 if dest.resolve() == Path(path).resolve() or (dest.exists() and Path(path).exists()
                                                              and dest.samefile(path)):
                     parser.error('report must be separate from the inputs and verifier')
-        report = verify_oci(args) if args.profile == OCI else verify(args)
+        report = verify_oci(args) if args.profile in (OCI, TAR) else verify(args)
         text = json.dumps(report, indent=2)+'\n'
         if args.report:
             with tempfile.TemporaryDirectory(dir=dest.parent) as temp:

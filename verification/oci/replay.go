@@ -1,4 +1,4 @@
-// Command replay materializes pinned public OCI images for manual identity checks.
+// Command replay materializes pinned public OCI images for manual identity and tar checks.
 // It never starts a container or executes content from an image.
 package main
 
@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -26,6 +27,8 @@ var samples = []sample{
 	{"debian", "linux/arm64/v8", "sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7"},
 	{"debian", "linux/amd64", "sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea"},
 	{"nginx", "linux/arm64/v8", "sha256:63ffc0d1f14e4082b832c6a42e606e9a0384a526f16ddd720af7c1f018f2f7c4"},
+	{"caddy", "linux/arm64/v8", "sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120"},
+	{"redis", "linux/arm64/v8", "sha256:52d1ea8a654b10f06af3ecda4e9dbcd035c7868b5c49ee7975de917f81de13db"},
 }
 
 func replay(s sample, cli, verifier string) error {
@@ -66,23 +69,52 @@ func replay(s sample, cli, verifier string) error {
 	if err := scan.Run(); err != nil {
 		return err
 	}
-	check := exec.CommandContext(ctx, verifier, "--profile", "oci-layout-identity-v1", "--input", root,
+	local, err := dest.Image(digest)
+	if err != nil {
+		return err
+	}
+	for _, profile := range []string{"oci-layout-identity-v1", "oci-tar-inventory-v1"} {
+		if err := compareReport(ctx, s, verifier, profile, root, doc, local); err != nil {
+			return fmt.Errorf("%s: %w", profile, err)
+		}
+	}
+	return nil
+}
+
+func compareReport(ctx context.Context, s sample, verifier, profile, root, doc string, local v1.Image) error {
+	check := exec.CommandContext(ctx, verifier, "--profile", profile, "--input", root,
 		"--platform", s.platform, "--manifest-digest", s.pin, "--sbom", doc)
 	check.Stderr = os.Stderr
 	data, err := check.Output()
 	if err != nil {
-		return fmt.Errorf("identity check: %w: %s", err, data)
+		return fmt.Errorf("verifier: %w: %s", err, data)
 	}
 	var report struct {
-		Status string
-		Input  struct{ ManifestDigest, Platform string }
+		Status, Profile string
+		TarInventory    []inventory
+		Counts          struct{ Layers, Members int }
+		Input           struct{ ManifestDigest, Platform string }
 	}
 	if err := json.Unmarshal(data, &report); err != nil {
 		return err
 	}
-	if report.Status != "verified" || report.Input.ManifestDigest != s.pin || report.Input.Platform != s.platform {
-		return fmt.Errorf("unexpected report: %s", data)
+	if report.Profile != profile || report.Status != "verified" || report.Input.ManifestDigest != s.pin || report.Input.Platform != s.platform {
+		return fmt.Errorf("unexpected identity report for %s", s.pin)
 	}
+	if profile == "oci-layout-identity-v1" {
+		return nil
+	}
+	if err := compareLayers(local, report.TarInventory); err != nil {
+		return err
+	}
+	var members int
+	for _, layer := range report.TarInventory {
+		members += len(layer.Members)
+	}
+	if report.Counts.Layers != len(report.TarInventory) || report.Counts.Members != members {
+		return fmt.Errorf("inconsistent report counts")
+	}
+	fmt.Printf("- %s %s の入力同一性と tar 目録が一致（%d 層、%d 件）\n", s.repo, s.platform, len(report.TarInventory), members)
 	return nil
 }
 
@@ -96,6 +128,5 @@ func main() {
 			fmt.Fprintln(os.Stderr, s.repo, s.platform, err)
 			os.Exit(1)
 		}
-		fmt.Printf("- %s %s の入力同一性が一致 (%s)\n", s.repo, s.platform, s.pin)
 	}
 }

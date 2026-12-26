@@ -42,6 +42,18 @@
         "ociSha256": {"$ref": "#/$defs/digest"}
       }
     },
+    "tarInventory": {
+      "type": "array", "maxItems": 128,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["bytes", "diffID", "members"],
+        "properties": {
+          "bytes": {"type": "integer", "minimum": 1024, "maximum": 134217728, "multipleOf": 512},
+          "diffID": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+          "members": {"type": "array", "maxItems": 16384, "items": {"$ref": "#/$defs/member"}}
+        }
+      }
+    },
     "counts": {
       "type": "object", "additionalProperties": false,
       "properties": {
@@ -49,6 +61,7 @@
         "edges": {"$ref": "#/$defs/count"},
         "installed": {"$ref": "#/$defs/count"},
         "placements": {"$ref": "#/$defs/count"},
+        "members": {"$ref": "#/$defs/count"},
         "layers": {"$ref": "#/$defs/count"}
       }
     },
@@ -82,13 +95,30 @@
     }
   },
   "allOf": [{
-    "if": {"properties": {"profile": {"const": "oci-layout-identity-v1"}}},
+    "if": {"properties": {"profile": {"const": "oci-tar-inventory-v1"}, "status": {"const": "verified"}}},
+    "then": {
+      "required": ["tarInventory"],
+      "properties": {
+        "counts": {"required": ["members"]},
+        "limits": {"required": ["tarBytesPerLayer", "members", "nameBytes"]},
+        "claims": {"contains": {"const": {"dimension": "tar-inventory", "status": "verified"}}}
+      }
+    },
+    "else": {
+      "not": {"required": ["tarInventory"]},
+      "properties": {
+        "counts": {"not": {"required": ["members"]}},
+        "claims": {"not": {"contains": {"const": {"dimension": "tar-inventory", "status": "verified"}}}}
+      }
+    }
+  }, {
+    "if": {"properties": {"profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1"]}}},
     "then": {
       "properties": {
         "stage": {"const": "draft"},
         "input": {"required": ["manifestDigest", "platform"], "properties": {"kind": {"const": "oci-image-layout"}}},
         "limits": {"required": ["metadataBytes", "layers", "storedBytes", "expandedBytes"]},
-        "counts": {"propertyNames": {"const": "layers"}}
+        "counts": {"propertyNames": {"enum": ["layers", "members"]}}
       }
     },
     "else": {"properties": {
@@ -105,7 +135,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1"]}}}},
+    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1"]}}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
@@ -124,7 +154,7 @@
     },
     "oneOf": [
       {"properties": {
-        "profile": {"const": "oci-layout-identity-v1"},
+        "profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1"]},
         "input": {"required": ["layoutSha256", "indexSha256", "configSha256"],
                   "properties": {"manifestDigest": {"pattern": "^sha256:[0-9a-f]{64}$"},
                                  "platform": {"pattern": "^linux/[a-z0-9]+(/[a-z0-9._-]+)?$"}}},
@@ -136,7 +166,7 @@
             {"contains": {"const": {"dimension": "ordered-layer-identity", "status": "verified"}}}
           ],
           "items": {"if": {"properties": {"status": {"const": "verified"}}},
-                    "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity"]}}}}
+                    "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity", "tar-inventory"]}}}}
         }
       }},
       {"properties": {
@@ -169,6 +199,21 @@
     }
   },
   "$defs": {
+    "member": {
+      "type": "object", "additionalProperties": false,
+      "required": ["start", "header", "data", "size", "next", "kind", "name", "link"],
+      "properties": {
+        "start": {"$ref": "#/$defs/block"},
+        "header": {"$ref": "#/$defs/block"},
+        "data": {"$ref": "#/$defs/block"},
+        "next": {"$ref": "#/$defs/block"},
+        "size": {"$ref": "#/$defs/count"},
+        "kind": {"enum": ["file", "directory", "symlink", "hardlink"]},
+        "name": {"type": "string", "minLength": 1},
+        "link": {"type": "string"}
+      }
+    },
+    "block": {"type": "integer", "minimum": 0, "multipleOf": 512},
     "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "maybeDigest": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/digest"}]},
     "count": {"type": "integer", "minimum": 0}

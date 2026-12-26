@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 PROFILE = 'oci-layout-identity-v1'
+TAR = 'oci-tar-inventory-v1'
 IMAGE = 'application/vnd.oci.image.'
 AMD = dict(os='linux', architecture='amd64')
 ARM = dict(os='linux', architecture='arm64', variant='v8')
@@ -39,6 +40,7 @@ def tar():
 
 class Identity(unittest.TestCase):
     counts = Counter()
+    tar_counts = Counter()
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -77,25 +79,33 @@ class Identity(unittest.TestCase):
                        cwd=self.root, timeout=30, capture_output=True, check=True)
         return json.loads(self.sbom.read_bytes())
 
-    def verify(self, expected, pin=None, platform='linux/amd64', code=None):
+    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False):
+        profile = TAR if tar else PROFILE
         digest = pin if pin is not None else self.pin['digest']
-        cmd = [VERIFY, '--profile', PROFILE, '--input', self.layout, '--sbom', self.sbom,
+        cmd = [VERIFY, '--profile', profile, '--input', self.layout, '--sbom', self.sbom,
                '--platform', platform, '--manifest-digest', digest]
         p = subprocess.run(cmd, cwd=self.root, timeout=45, capture_output=True)
         self.assertEqual(p.returncode, 0 if expected == 'verified' else 3, p)
         doc = json.loads(p.stdout)
         if VALIDATOR:
             VALIDATOR.validate(doc)
-        self.assertEqual((doc['status'], doc['profile'], doc['stage']), (expected, PROFILE, 'draft'), doc)
-        self.assertEqual(doc['specRevision'], REVISION)
+        self.assertEqual((doc['status'], doc['profile'], doc['stage']), (expected, profile, 'draft'), doc)
+        self.assertEqual(doc['specRevision'], TAR_REVISION if tar else REVISION)
         self.assertEqual(doc['verifierBuild'], BUILD)
         self.assertEqual(doc['subject']['sha256'], sha(self.sbom.read_bytes()))
         self.assertEqual(doc['input']['manifestDigest'], digest)
         self.assertEqual(doc['input']['platform'], platform)
         proven = {c['dimension'] for c in doc['claims'] if c['status'] == 'verified'}
         if expected == 'verified':
-            self.assertEqual(proven, {'selected-manifest', 'ordered-layer-identity'})
-            self.assertEqual(doc['counts'], {'layers': len(self.layers)})
+            claims = {'selected-manifest', 'ordered-layer-identity'}
+            counts = {'layers': len(self.layers)}
+            if tar:
+                claims.add('tar-inventory')
+                layers = doc['tarInventory']
+                counts['members'] = sum(len(layer['members']) for layer in layers)
+                self.assertEqual([layer['diffID'] for layer in layers], self.diffs)
+            self.assertEqual(proven, claims)
+            self.assertEqual(doc['counts'], counts)
             self.assertEqual(doc['input']['sha256'], digest[7:])
             self.assertEqual(doc['input']['indexSha256'], sha(self.index.read_bytes()))
             self.assertEqual(doc['input']['configSha256'], self.config['digest'][7:])
@@ -106,7 +116,136 @@ class Identity(unittest.TestCase):
             self.assertTrue(doc['diagnostics'])
             if code:
                 self.assertEqual(doc['diagnostics'][0]['code'], code)
-        self.counts[expected] += 1
+        if expected != 'verified' or not tar:
+            self.assertNotIn('tarInventory', doc)
+        (self.tar_counts if tar else self.counts)[expected] += 1
+        return doc.get('tarInventory')
+
+    def install_layers(self, *layers):
+        # Bind even structurally broken archives to consistent descriptors and
+        # snapshots so rejection cannot be attributed to a bad digest.
+        self.layers = [self.blob('layer.v1.tar', raw) for raw in layers]
+        self.diffs = [item['digest'] for item in self.layers]
+        self.pin = self.image()
+        self.write_index(self.pin)
+        snapshots = [dict(kind='oci-manifest', path='oci:manifest', digest=self.pin['digest']),
+                     dict(kind='oci-config', path='oci:config', digest=self.config['digest'])]
+        snapshots.extend(dict(kind='oci-layer', path='oci:'+d, digest=d) for d in self.diffs)
+        self.sbom.write_bytes(encode(dict(schemaVersion='0.1', components=[], edges=[], inputSnapshots=snapshots,
+                                          coverage=dict(manager='oci', platforms=['linux/amd64']))))
+
+    def test_tar_binding(self):
+        doc = self.scan()
+        layers = self.verify('verified', tar=True)
+        self.assertEqual(layers[0]['members'], [])
+        self.assertEqual(layers[1]['members'], [
+            dict(start=0, header=0, data=512, next=1024, size=len(self.data[512:1024].rstrip(b'\0')),
+                 name='var/lib/dpkg/status', link='', kind='file')])
+        doc['inputSnapshots'][2:] = reversed(doc['inputSnapshots'][2:])
+        self.sbom.write_bytes(encode(doc))
+        self.verify('mismatch', tar=True, code='oci_identity')
+        self.install_layers(self.data, self.data)
+        layers = self.verify('verified', tar=True)
+        self.assertEqual(layers[0], layers[1])
+        self.install_layers()
+        self.assertEqual(self.verify('verified', tar=True), [])
+
+    def test_tar_records(self):
+        long = 'a'*99 + '/item'
+        entry = tarfile.TarInfo(long)
+        entry.size = 513
+        directory = tarfile.TarInfo('dir')
+        directory.type = tarfile.DIRTYPE
+        hard = tarfile.TarInfo('short')
+        hard.type, hard.linkname = tarfile.LNKTYPE, 'file'
+        link = tarfile.TarInfo('é'*80)
+        link.type, link.linkname = tarfile.SYMTYPE, '../' + long
+        raw = (entry.tobuf(tarfile.USTAR_FORMAT) + b'A'*513 + bytes(511)
+               + directory.tobuf(tarfile.GNU_FORMAT) + hard.tobuf(tarfile.GNU_FORMAT)
+               + link.tobuf(tarfile.PAX_FORMAT) + bytes(1536))
+        self.install_layers(raw)
+        self.scan()
+        rows = self.verify('verified', tar=True)[0]['members']
+        self.assertEqual(rows, [
+            dict(start=0, header=0, data=512, size=513, next=1536, name=long, kind='file', link=''),
+            dict(start=1536, header=1536, data=2048, size=0, next=2048, name='dir/', kind='directory', link=''),
+            dict(start=2048, header=2048, data=2560, size=0, next=2560, name='short', kind='hardlink', link='file'),
+            dict(start=2560, header=3584, data=4096, size=0, next=4096, name=link.name,
+                 kind='symlink', link=link.linkname)])
+
+    def test_tar_distinct_unicode_paths(self):
+        # Canonically equivalent names can still be distinct Linux directory entries.
+        names = ['docs/caf\u00e9', 'docs/cafe\u0301']
+        records = [tarfile.TarInfo(name).tobuf(tarfile.PAX_FORMAT) for name in names]
+        for name, raw in zip(names, records, strict=True):
+            self.assertIn(b'path=' + name.encode() + b'\n', raw)
+        self.install_layers(b''.join(records)+bytes(1024))
+        self.scan()
+        members = self.verify('verified', tar=True)[0]['members']
+        self.assertEqual([m['name'].encode() for m in members], [name.encode() for name in names])
+
+    def test_tar_control_character_boundaries(self):
+        for cp, status in ((0x7f, 'unsupported'), (0x80, 'unsupported'), (0x85, 'unsupported'),
+                           (0x9f, 'unsupported'), (0xa0, 'verified')):
+            for fmt in (tarfile.USTAR_FORMAT, tarfile.PAX_FORMAT):
+                with self.subTest(codepoint=cp, format=fmt):
+                    item = tarfile.TarInfo('dir/' + chr(cp) + 'file')
+                    self.install_layers(item.tobuf(fmt) + bytes(1024))
+                    self.verify(status, tar=True)
+        for fmt in (tarfile.USTAR_FORMAT, tarfile.PAX_FORMAT):
+            link = tarfile.TarInfo('link')
+            link.type, link.linkname = tarfile.SYMTYPE, 'a\u0085b'
+            self.install_layers(link.tobuf(fmt) + bytes(1024))
+            self.verify('unsupported', tar=True)
+
+    def test_tar_boundaries(self):
+        header = self.data[:512]
+        body = self.data[512:1024]
+        end = bytes(1024)
+        bad_header = bytes([header[0] ^ 1]) + header[1:]
+        for name, raw in {
+                'missing': b'', 'short-header': header[:511], 'no-end': header+body,
+                'partial-payload': header+body[:10], 'padding': header+body[:-1]+b'x'+end,
+                'one-block': header+body+bytes(512), 'misaligned': self.data+b'\0',
+                'checksum': bad_header+body+end, 'hidden': end+self.data,
+                'bad-tail': self.data+bytes(511)+b'x', 'gap': bytes(512)+self.data,
+        }.items():
+            with self.subTest(name=name):
+                self.install_layers(self.data, raw)
+                self.verify('verified')
+                self.verify('invalid_input', tar=True, code='tar_structure')
+
+    def test_tar_conflicts_and_extensions(self):
+        def hdr(path, kind=tarfile.REGTYPE, link='', pax=None):
+            f = tarfile.TarInfo(path)
+            f.type, f.linkname, f.pax_headers = kind, link, pax or {}
+            return f.tobuf(tarfile.PAX_FORMAT)
+
+        file = hdr('file')
+        directory = hdr('file', tarfile.DIRTYPE)
+        nested = hdr('file/child')
+        for name, records, code in (
+                ('dup', file+file, 'tar_duplicate'), ('alias', directory+file, 'tar_duplicate'),
+                ('parent', file+nested, 'tar_parent'), ('reverse', nested+file, 'tar_parent'),
+                ('link-parent', hdr('file', tarfile.SYMTYPE, 'dir')+nested, 'tar_parent'),
+                ('absolute', hdr('/file'), 'tar_feature'), ('up', hdr('../file'), 'tar_feature'),
+                ('double', hdr('a//b'), 'tar_feature'), ('dot', hdr('a/./b'), 'tar_feature'),
+                ('pax-name', hdr('safe', pax={'path': '../other'}), 'tar_feature'),
+                ('hardlink', hdr('file', tarfile.LNKTYPE, '/file'), 'tar_feature'),
+                ('sparse', hdr('file', tarfile.GNUTYPE_SPARSE), 'tar_feature'),
+                ('fifo', hdr('file', tarfile.FIFOTYPE), 'tar_feature'),
+                ('override', hdr('file', pax={'size': '0'}), 'tar_feature')):
+            with self.subTest(name=name):
+                self.install_layers(records+bytes(1024))
+                self.verify('unsupported', tar=True, code=code)
+
+        extended = hdr('file', pax={'path': 'resolved'})
+        for raw in (extended[:512]+b'0'+extended[513:], extended[:1024],
+                    extended[:1023]+b'X'+extended[1024:]):
+            self.install_layers(raw+bytes(1024))
+            self.verify('invalid_input' if len(raw) > 1024 else 'unsupported', tar=True)
+        self.install_layers(hdr('file', pax={'path': 'p'*5000})+bytes(1024))
+        self.verify('inconclusive', tar=True, code='tar_limit')
 
     def test_recorded_chain(self):
         doc = self.scan()
@@ -318,6 +457,9 @@ if __name__ == '__main__':
                  '../../spec/oci-layout-identity-v1.md', '../../spec/profiles.json'):
         spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
     REVISION = spec.hexdigest()
+    for name in ('TarSpec.lean', '../../spec/oci-tar-inventory-v1.md'):
+        spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
+    TAR_REVISION = spec.hexdigest()
     VALIDATOR = None
     if args.validate_schema:
         from jsonschema import Draft202012Validator
@@ -329,3 +471,6 @@ if __name__ == '__main__':
     counts = Identity.counts
     print(f"OCI の入力同一性は {counts['verified']} 件一致、異常・対象外など "
           f"{sum(counts.values())-counts['verified']} 件を拒否。ファイル・パッケージの内容は判定対象外です。")
+    counts = Identity.tar_counts
+    print(f"OCI の tar 目録は {counts['verified']} 件一致、異常・対象外など "
+          f"{sum(counts.values())-counts['verified']} 件を拒否。最終ファイル構成は判定対象外です。")

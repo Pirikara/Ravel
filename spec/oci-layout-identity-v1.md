@@ -62,7 +62,7 @@ bytes. The Lean reader has a 30 second timeout. Unsupported formats
 produce a verified result.
 
 Manual CI also runs `go run ./verification/oci RAVEL VERIFIER` with
-five pinned public manifests, including an eight-layer image.
+seven pinned public manifests, including three multi-layer images.
 The replay fetches the images anonymously
 and writes temporary layouts. It runs neither the images nor their contents.
 

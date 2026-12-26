@@ -9,7 +9,9 @@ retain their original scope and schema.
 
 For npm, select the [formal v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1.md).
 The [draft OCI profile](../../spec/oci-layout-identity-v1.md) checks
-image identity independently of package inventory. The archive and
+image identity independently of package inventory. Use
+[oci-tar-inventory-v1](../../spec/oci-tar-inventory-v1.md) for the same
+checks plus the member names, links and byte ranges of each layer. The archive and
 reader retain their existing names for compatibility.
 
 ## Use the workflow artifact
@@ -88,7 +90,8 @@ JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
 in that order. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
 and the registry. For OCI the order is JsonLex.lean, JsonGrammar.lean,
-NativeSpec.lean, OciSpec.lean, the OCI profile Markdown and the registry.
+NativeSpec.lean, OciSpec.lean, the OCI identity profile Markdown and the registry. The tar revision
+extends that hash input with TarSpec.lean and the tar profile Markdown.
 Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.
@@ -131,6 +134,16 @@ the native snapshot sequence. `verify_iff` combines the four results.
 The launcher measures every layer, including repeated blobs, with a
 separate stored and expanded byte budget. A valid result cannot establish
 which files survive the layers or which packages belong in the SBOM.
+
+## OCI tar inventory proof
+
+[TarSpec.lean](TarSpec.lean) specifies the physical record boundaries,
+local PAX overrides, logical members and zero tail. [TarProof.lean](TarProof.lean)
+proves equivalence of the bounded scanner to contiguous coverage, as well as
+member bounds, order and uniqueness. Header and PAX field interpretation
+is shared. Manual replay compares all rows to the Go archive reader.
+The profile reports the input inventory even when the SBOM has no packages.
+It makes no claim about the filesystem after applying the layers.
 
 ## npm placement proof
 

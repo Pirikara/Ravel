@@ -51,6 +51,17 @@
       "inputTheorems": ["Native.parse_iff", "Oci.selected_iff", "Oci.manifest_iff", "Oci.config_iff"],
       "candidateTheorems": ["Oci.subject_iff"],
       "formalChecks": ["Oci.verify_iff"]
+    },
+    {
+      "id": "oci-tar-inventory-v1",
+      "stage": "draft",
+      "contract": "oci-tar-inventory-v1.md",
+      "input": "oci-image-layout",
+      "subject": "ravel-json/0.1",
+      "claims": ["selected-manifest", "ordered-layer-identity", "tar-inventory"],
+      "inputTheorems": ["Tar.record_iff", "Tar.step_iff", "Tar.extent", "Tar.ordered", "Tar.unique"],
+      "candidateTheorems": ["Oci.subject_iff"],
+      "formalChecks": ["Oci.verify_iff", "Tar.inventory_iff"]
     }
   ]
 }
