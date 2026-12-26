@@ -7,9 +7,10 @@ experiments used to test them. Changes to a draft require review of the examples
 supported subset and exclusions. A published contract needs a new version for a
 semantic change.
 
-| Profile | Verified scope | Status |
+| Profile | Scope | Status |
 | --- | --- | --- |
 | [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Formal, [offline verifier](../verification/lean/README.md) and [baseline](../verification/dpkg/README.md) |
+| [npm-lock-v2v3-inventory-v1](npm-lock-v2v3-inventory-v1.md) | Logical placements and evidence in ordinary v2 and v3 locks | Draft, [test oracle](../verification/npm/inventory.py) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.
