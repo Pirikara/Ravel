@@ -32,7 +32,7 @@
     },
     {
       "id": "npm-lock-v2v3-inventory-v1",
-      "stage": "draft",
+      "stage": "formal",
       "contract": "npm-lock-v2v3-inventory-v1.md",
       "input": "npm-lock-file",
       "subject": "ravel-json/0.1",

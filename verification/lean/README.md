@@ -7,7 +7,7 @@ covers the recorded inventory only. Verification is a separate command.
 Its version 2 report uses the stage `formal`. Historical pilot reports
 retain their original scope and schema.
 
-For npm, select the [draft v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1.md).
+For npm, select the [formal v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1.md).
 The launcher and report schema support both profiles. The archive and
 reader retain their existing names for compatibility.
 
@@ -53,7 +53,7 @@ ravel scan package-lock.json --format ravel-json --output result.json
   --input package-lock.json --sbom result.json --report verification.json
 ```
 
-The npm report uses stage `draft` and counts logical placements, including
+The npm report uses stage `formal` and counts logical placements, including
 separate occurrences of the same name and version. It requires a matching
 input snapshot in every case. It leaves dependency edges, the root project
 and installation status unchecked.
@@ -114,8 +114,8 @@ unrecognized response gives no result. Only use an immutable input.
 [NpmSpec.lean](NpmSpec.lean) defines the path grammar, population and
 evidence relation. [NpmProof.lean](NpmProof.lean) connects these to
 [Npm.lean](Npm.lean). Both JSON inputs pass through the same proved
-byte parser. The independent Python baseline exercises the external
-format interpretation.
+byte parser. The [npm replay](../npm/observe.cjs) checks fixed expectations
+with Arborist and npm-package-arg independently of the scanner and verifier.
 
 - `leaf_iff` covers all ordinary and scoped ancestor steps.
 - `inventory_iff` accounts for every non-root entry and checks the root.

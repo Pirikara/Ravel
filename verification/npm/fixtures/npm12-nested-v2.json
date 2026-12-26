@@ -1,0 +1,87 @@
+{
+  "name": "placement-demo",
+  "version": "1.0.0",
+  "lockfileVersion": 2,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "placement-demo",
+      "version": "1.0.0",
+      "dependencies": {
+        "@demo/beta": "1.0.0",
+        "@demo/shared": "2.0.0",
+        "alpha": "1.0.0"
+      },
+      "devDependencies": {
+        "tools": "1.0.0"
+      },
+      "optionalDependencies": {
+        "maybe": "1.0.0"
+      }
+    },
+    "node_modules/@demo/beta": {
+      "version": "1.0.0",
+      "dependencies": {
+        "@demo/shared": "1.0.0"
+      }
+    },
+    "node_modules/@demo/beta/node_modules/@demo/shared": {
+      "version": "1.0.0"
+    },
+    "node_modules/@demo/shared": {
+      "version": "2.0.0"
+    },
+    "node_modules/alpha": {
+      "version": "1.0.0",
+      "dependencies": {
+        "@demo/shared": "1.0.0"
+      }
+    },
+    "node_modules/alpha/node_modules/@demo/shared": {
+      "version": "1.0.0"
+    },
+    "node_modules/maybe": {
+      "version": "1.0.0",
+      "optional": true
+    },
+    "node_modules/tools": {
+      "version": "1.0.0",
+      "dev": true
+    }
+  },
+  "dependencies": {
+    "@demo/beta": {
+      "version": "1.0.0",
+      "requires": {
+        "@demo/shared": "1.0.0"
+      },
+      "dependencies": {
+        "@demo/shared": {
+          "version": "1.0.0"
+        }
+      }
+    },
+    "@demo/shared": {
+      "version": "2.0.0"
+    },
+    "alpha": {
+      "version": "1.0.0",
+      "requires": {
+        "@demo/shared": "1.0.0"
+      },
+      "dependencies": {
+        "@demo/shared": {
+          "version": "1.0.0"
+        }
+      }
+    },
+    "maybe": {
+      "version": "1.0.0",
+      "optional": true
+    },
+    "tools": {
+      "version": "1.0.0",
+      "dev": true
+    }
+  }
+}

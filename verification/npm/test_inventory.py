@@ -10,11 +10,12 @@ import sys
 import tempfile
 import unittest
 
-from inventory import Invalid, Mismatch, Unsupported, compare, unique
+from inventory import Invalid, Mismatch, Unsupported, compare, inventory, unique
 
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE.parents[1]/'testdata/fixtures'
 LOCK = 'package-lock.json'
+OBSERVATIONS = json.loads((HERE/'fixtures/npm12.json').read_bytes(), object_pairs_hook=unique)
 TOP = 'node_modules/@demo/leaf'
 NESTED = 'node_modules/app/node_modules/@demo/leaf'
 
@@ -45,6 +46,8 @@ class InventoryTest(unittest.TestCase):
     def setUpClass(cls):
         cls.totals = Counter()
         cls.profile = 'npm-lock-v2v3-inventory-v1'
+        registry = json.loads((HERE.parents[1]/'spec/profiles.json').read_bytes())
+        cls.stages = [p['stage'] for p in registry['profiles'] if p['id'] == cls.profile]
         if not VERIFY:
             return
         lean = HERE.parent/'lean'
@@ -79,7 +82,8 @@ class InventoryTest(unittest.TestCase):
             VALIDATOR.validate(doc)
         self.assertEqual(doc['schemaVersion'], '2')
         self.assertEqual(doc['profile'], self.profile)
-        self.assertEqual(doc['stage'], 'draft')
+        self.assertEqual(doc['stage'], 'formal')
+        self.assertEqual(self.stages, [doc['stage']])
         self.assertEqual(doc['status'], status, doc['diagnostics'])
         self.assertEqual(doc['specRevision'], self.revision)
         self.assertEqual(doc['verifierBuild'], self.build)
@@ -135,10 +139,49 @@ class InventoryTest(unittest.TestCase):
             with self.subTest(record=record), self.assertRaises(Invalid):
                 self.check(encode(doc))
 
+    def test_pinned_npm_inventories(self):
+        # Compare independently observed locations, including repeated coordinates.
+        self.assertGreaterEqual(len(OBSERVATIONS['inventories']), 2)
+        def rows(values):
+            return sorted([pointer.removeprefix('/packages/').replace('~1', '/').replace('~0', '~'),
+                           name, version] for pointer, name, version in values)
+
+        def check(raw, expected):
+            self.assertEqual(rows((p, *nv) for p, nv in inventory(raw).items()), expected)
+            subject = scan(raw)
+            items = json.loads(subject)['components']
+            self.assertEqual(rows((c['evidence'][0]['pointer'], c['name'], c['version'])
+                                  for c in items), expected)
+            self.assertEqual(self.check(raw, subject), len(expected))
+
+        for group in OBSERVATIONS['inventories']:
+            self.assertGreaterEqual(len(group['locks']), 2)
+            for file, digest in group['locks'].items():
+                with self.subTest(file=file):
+                    raw = (HERE/'fixtures'/file).read_bytes()
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
+                    check(raw, group['placements'])
+                    doc = json.loads(raw)
+                    if doc['lockfileVersion'] == 2:
+                        doc['dependencies'] = {'phantom': {'version': '9.9.9'}}
+                        check(encode(doc), group['placements'])
+
+    def test_npm_selector_kinds(self):
+        self.assertTrue({'file', 'directory', 'alias', 'git', 'remote', 'version', 'range', 'tag'}
+                        <= set(OBSERVATIONS['selectors'].values()))
+        for selector, kind in OBSERVATIONS['selectors'].items():
+            with self.subTest(selector=selector):
+                doc = sample()
+                doc['packages']['']['dependencies'] = {'app': selector}
+                raw = encode(doc)
+                if kind in ('range', 'version', 'tag'):
+                    self.assertEqual(self.check(raw, scan(raw)), 3)
+                else:
+                    with self.assertRaises(Unsupported):
+                        self.check(raw)
+
     def test_npm_generated_and_synthetic(self):
-        for file, count in [(HERE/'fixtures/npm12-v2.json', 1),
-                            (FIXTURES/'npm-generated-12'/LOCK, 1),
-                            (FIXTURES/'npm-v2'/LOCK, 1),
+        for file, count in [(FIXTURES/'npm-v2'/LOCK, 1),
                             (FIXTURES/'npm-v3-orphan'/LOCK, 2),
                             (FIXTURES/'npm-v3-stale'/LOCK, 2),
                             (FIXTURES/'npm-artifact-sources'/LOCK, 2),
@@ -190,10 +233,16 @@ class InventoryTest(unittest.TestCase):
             doc['packages'][NESTED].update(override)
             with self.subTest(override=override), self.assertRaises(Unsupported):
                 self.check(encode(doc))
-        for selector in ('npm:other@1', 'file:./other', 'workspace:*', 'org/repo', 'git+ssh://example.test/p'):
+        for selector in ('npm:other@1', 'file:./other', 'workspace:*', 'org/repo', 'git+ssh://example.test/p',
+                         ' lib.tGz\t', r'..\local', r'lib\child', ' .'):
             doc = sample()
             doc['packages']['']['dependencies'] = {'app': selector}
             with self.subTest(selector=selector), self.assertRaises(Unsupported):
+                self.check(encode(doc))
+        for group in ('devDependencies', 'optionalDependencies', 'peerDependencies'):
+            doc = sample()
+            doc['packages'][NESTED][group] = {'lib': 'lib.tgz'}
+            with self.subTest(group=group), self.assertRaises(Unsupported):
                 self.check(encode(doc))
         for version in (1, 4):
             with self.assertRaises(Unsupported):
@@ -208,6 +257,15 @@ class InventoryTest(unittest.TestCase):
         for value in (b'null', b'[]', b'{"bad":true} []', b'{"bad":NaN}', br'{"bad":"\ud800"}'):
             with self.subTest(value=value), self.assertRaises(Invalid):
                 self.check(raw, value)
+
+    def test_numeric_metadata(self):
+        raw = encode(sample())
+        subject = scan(raw).lstrip()
+        for token in (b'1e999', b'-1e999'):
+            self.assertEqual(self.check(raw, b'{"extra":' + token + b',' + subject[1:]), 3)
+        for token in (b'Infinity', b'-Infinity', b'NaN'):
+            with self.assertRaises(Invalid):
+                self.check(raw, b'{"extra":' + token + b',' + subject[1:])
 
     def test_wrong_output(self):
         raw = encode(sample())

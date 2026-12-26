@@ -1,0 +1,48 @@
+{
+  "npm": "12.0.2",
+  "arborist": "10.0.2",
+  "npmPackageArg": "14.0.0",
+  "inventories": [
+    {
+      "locks": {
+        "npm12-v2.json": "4c17673be6f701fc0ba021d296a342ee49dc8da598f0f8576af5807ef43bafa4",
+        "../../../testdata/fixtures/npm-generated-12/package-lock.json": "bfbde6fbb70a0353ebfcd0118c709dbdb2d7f41aa47bdc408962b0d9a808becd"
+      },
+      "placements": [
+        ["node_modules/is-number", "is-number", "7.0.0"]
+      ]
+    },
+    {
+      "locks": {
+        "npm12-nested-v2.json": "feff32645611dfeb26e87d8b8effc38109f16e933052afc72092629a79362080",
+        "npm12-nested-v3.json": "00b2668e403b4fc8d8ef444528e2d99a51d6480e96a6a0bf217e523a88a04fed"
+      },
+      "placements": [
+        ["node_modules/@demo/beta", "@demo/beta", "1.0.0"],
+        ["node_modules/@demo/beta/node_modules/@demo/shared", "@demo/shared", "1.0.0"],
+        ["node_modules/@demo/shared", "@demo/shared", "2.0.0"],
+        ["node_modules/alpha", "alpha", "1.0.0"],
+        ["node_modules/alpha/node_modules/@demo/shared", "@demo/shared", "1.0.0"],
+        ["node_modules/maybe", "maybe", "1.0.0"],
+        ["node_modules/tools", "tools", "1.0.0"]
+      ]
+    }
+  ],
+  "selectors": {
+    ".": "directory",
+    "..": "directory",
+    ".local": "directory",
+    "file:foo": "directory",
+    "lib.tgz": "file",
+    "lib.tar": "file",
+    "lib.TAR.GZ": "file",
+    "npm:other@2": "alias",
+    "org/repo": "git",
+    "git+https://example.test/p.git": "git",
+    "https://example.test/lib.tgz": "remote",
+    "1.0.0": "version",
+    "^1.0.0": "range",
+    "~1.0": "range",
+    "latest-tgz": "tag"
+  }
+}
