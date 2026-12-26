@@ -11,7 +11,10 @@ For npm, select the [formal v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1
 The [draft OCI profile](../../spec/oci-layout-identity-v1.md) checks
 image identity independently of package inventory. Use
 [oci-tar-inventory-v1](../../spec/oci-tar-inventory-v1.md) for the same
-checks plus the member names, links and byte ranges of each layer. The archive and
+checks plus the member names, links and byte ranges of each layer.
+[oci-final-filesystem-v1](../../spec/oci-final-filesystem-v1.md) additionally
+reconstructs the image tree before runtime mounts. Select any of these
+profiles with the same OCI arguments. The archive and
 reader retain their existing names for compatibility.
 
 ## Use the workflow artifact
@@ -92,6 +95,8 @@ NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
 and the registry. For OCI the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, OciSpec.lean, the OCI identity profile Markdown and the registry. The tar revision
 extends that hash input with TarSpec.lean and the tar profile Markdown.
+The filesystem revision appends FsSpec.lean, Fs.lean and the filesystem
+profile Markdown to the tar hash input.
 Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.
@@ -144,6 +149,16 @@ member bounds, order and uniqueness. Header and PAX field interpretation
 is shared. Manual replay compares all rows to the Go archive reader.
 The profile reports the input inventory even when the SBOM has no packages.
 It makes no claim about the filesystem after applying the layers.
+
+## OCI final filesystem proof
+
+[FsProof.lean](FsProof.lean) proves that folding accepted layer plans from
+base to top enumerates exactly the paths and nodes visible when querying
+[the specification](FsSpec.lean) from top to base. It also checks hard link
+binding and successful symlink walks. The plan builder and individual path
+steps are shared definitions. The launcher hashes the referenced byte spans.
+Manual replay compares the result against independently flattened images.
+The SBOM supplies image identity only. Package collection is outside this proof.
 
 ## npm placement proof
 

@@ -12,8 +12,11 @@ import tarfile
 import tempfile
 import unittest
 
+from filesystem_cases import FilesystemCases
+
 PROFILE = 'oci-layout-identity-v1'
 TAR = 'oci-tar-inventory-v1'
+FS = 'oci-final-filesystem-v1'
 IMAGE = 'application/vnd.oci.image.'
 AMD = dict(os='linux', architecture='amd64')
 ARM = dict(os='linux', architecture='arm64', variant='v8')
@@ -38,9 +41,10 @@ def tar():
     return stream.getvalue()
 
 
-class Identity(unittest.TestCase):
+class Identity(FilesystemCases, unittest.TestCase):
     counts = Counter()
     tar_counts = Counter()
+    fs_counts = Counter()
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -79,8 +83,9 @@ class Identity(unittest.TestCase):
                        cwd=self.root, timeout=30, capture_output=True, check=True)
         return json.loads(self.sbom.read_bytes())
 
-    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False):
-        profile = TAR if tar else PROFILE
+    def verify(self, expected, pin=None, platform='linux/amd64', code=None, tar=False, fs=False):
+        tar = tar or fs
+        profile = FS if fs else TAR if tar else PROFILE
         digest = pin if pin is not None else self.pin['digest']
         cmd = [VERIFY, '--profile', profile, '--input', self.layout, '--sbom', self.sbom,
                '--platform', platform, '--manifest-digest', digest]
@@ -90,7 +95,7 @@ class Identity(unittest.TestCase):
         if VALIDATOR:
             VALIDATOR.validate(doc)
         self.assertEqual((doc['status'], doc['profile'], doc['stage']), (expected, profile, 'draft'), doc)
-        self.assertEqual(doc['specRevision'], TAR_REVISION if tar else REVISION)
+        self.assertEqual(doc['specRevision'], FS_REVISION if fs else TAR_REVISION if tar else REVISION)
         self.assertEqual(doc['verifierBuild'], BUILD)
         self.assertEqual(doc['subject']['sha256'], sha(self.sbom.read_bytes()))
         self.assertEqual(doc['input']['manifestDigest'], digest)
@@ -104,6 +109,11 @@ class Identity(unittest.TestCase):
                 layers = doc['tarInventory']
                 counts['members'] = sum(len(layer['members']) for layer in layers)
                 self.assertEqual([layer['diffID'] for layer in layers], self.diffs)
+            if fs:
+                claims.add('final-filesystem')
+                counts['paths'] = len(doc['finalFilesystem'])
+                paths = [row['path'] for row in doc['finalFilesystem']]
+                self.assertEqual(paths, sorted(set(paths)))
             self.assertEqual(proven, claims)
             self.assertEqual(doc['counts'], counts)
             self.assertEqual(doc['input']['sha256'], digest[7:])
@@ -118,6 +128,11 @@ class Identity(unittest.TestCase):
                 self.assertEqual(doc['diagnostics'][0]['code'], code)
         if expected != 'verified' or not tar:
             self.assertNotIn('tarInventory', doc)
+        if expected != 'verified' or not fs:
+            self.assertNotIn('finalFilesystem', doc)
+        if fs:
+            self.fs_counts[expected] += 1
+            return doc.get('finalFilesystem')
         (self.tar_counts if tar else self.counts)[expected] += 1
         return doc.get('tarInventory')
 
@@ -460,6 +475,9 @@ if __name__ == '__main__':
     for name in ('TarSpec.lean', '../../spec/oci-tar-inventory-v1.md'):
         spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
     TAR_REVISION = spec.hexdigest()
+    for name in ('FsSpec.lean', 'Fs.lean', '../../spec/oci-final-filesystem-v1.md'):
+        spec.update(hashlib.sha256((LEAN/name).read_bytes()).digest())
+    FS_REVISION = spec.hexdigest()
     VALIDATOR = None
     if args.validate_schema:
         from jsonschema import Draft202012Validator
@@ -474,3 +492,6 @@ if __name__ == '__main__':
     counts = Identity.tar_counts
     print(f"OCI の tar 目録は {counts['verified']} 件一致、異常・対象外など "
           f"{sum(counts.values())-counts['verified']} 件を拒否。最終ファイル構成は判定対象外です。")
+    counts = Identity.fs_counts
+    print(f"OCI の最終ファイル構成は {counts['verified']} 件一致、異常・対象外など "
+          f"{sum(counts.values())-counts['verified']} 件を拒否。パッケージの収集結果は判定対象外です。")

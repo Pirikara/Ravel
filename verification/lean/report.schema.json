@@ -42,6 +42,10 @@
         "ociSha256": {"$ref": "#/$defs/digest"}
       }
     },
+    "finalFilesystem": {
+      "type": "array", "maxItems": 32768,
+      "items": {"$ref": "#/$defs/entry"}
+    },
     "tarInventory": {
       "type": "array", "maxItems": 128,
       "items": {
@@ -62,6 +66,7 @@
         "installed": {"$ref": "#/$defs/count"},
         "placements": {"$ref": "#/$defs/count"},
         "members": {"$ref": "#/$defs/count"},
+        "paths": {"$ref": "#/$defs/count"},
         "layers": {"$ref": "#/$defs/count"}
       }
     },
@@ -95,7 +100,24 @@
     }
   },
   "allOf": [{
-    "if": {"properties": {"profile": {"const": "oci-tar-inventory-v1"}, "status": {"const": "verified"}}},
+    "if": {"properties": {"profile": {"const": "oci-final-filesystem-v1"}, "status": {"const": "verified"}}},
+    "then": {
+      "required": ["finalFilesystem"],
+      "properties": {
+        "counts": {"required": ["paths"]},
+        "limits": {"required": ["filesystemBytes", "filesystemPaths", "plannedPaths", "filesystemRowBytes"]},
+        "claims": {"contains": {"const": {"dimension": "final-filesystem", "status": "verified"}}}
+      }
+    },
+    "else": {
+      "not": {"required": ["finalFilesystem"]},
+      "properties": {
+        "counts": {"not": {"required": ["paths"]}},
+        "claims": {"not": {"contains": {"const": {"dimension": "final-filesystem", "status": "verified"}}}}
+      }
+    }
+  }, {
+    "if": {"properties": {"profile": {"enum": ["oci-tar-inventory-v1", "oci-final-filesystem-v1"]}, "status": {"const": "verified"}}},
     "then": {
       "required": ["tarInventory"],
       "properties": {
@@ -112,13 +134,13 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1"]}}},
+    "if": {"properties": {"profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1"]}}},
     "then": {
       "properties": {
         "stage": {"const": "draft"},
         "input": {"required": ["manifestDigest", "platform"], "properties": {"kind": {"const": "oci-image-layout"}}},
         "limits": {"required": ["metadataBytes", "layers", "storedBytes", "expandedBytes"]},
-        "counts": {"propertyNames": {"enum": ["layers", "members"]}}
+        "counts": {"propertyNames": {"enum": ["layers", "members", "paths"]}}
       }
     },
     "else": {"properties": {
@@ -135,7 +157,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1"]}}}},
+    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1"]}}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
@@ -154,7 +176,7 @@
     },
     "oneOf": [
       {"properties": {
-        "profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1"]},
+        "profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1"]},
         "input": {"required": ["layoutSha256", "indexSha256", "configSha256"],
                   "properties": {"manifestDigest": {"pattern": "^sha256:[0-9a-f]{64}$"},
                                  "platform": {"pattern": "^linux/[a-z0-9]+(/[a-z0-9._-]+)?$"}}},
@@ -166,7 +188,7 @@
             {"contains": {"const": {"dimension": "ordered-layer-identity", "status": "verified"}}}
           ],
           "items": {"if": {"properties": {"status": {"const": "verified"}}},
-                    "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity", "tar-inventory"]}}}}
+                    "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity", "tar-inventory", "final-filesystem"]}}}}
         }
       }},
       {"properties": {
@@ -199,6 +221,32 @@
     }
   },
   "$defs": {
+    "entry": {
+      "type": "object", "unevaluatedProperties": false,
+      "required": ["path", "kind"],
+      "properties": {"path": {"type": "string", "pattern": "^/."}},
+      "oneOf": [
+        {"properties": {"kind": {"const": "directory"}}},
+        {
+          "properties": {
+            "kind": {"const": "symlink"}, "link": {"type": "string", "minLength": 1},
+            "resolved": {"type": ["string", "null"], "pattern": "^/"}
+          },
+          "required": ["link", "resolved"]
+        },
+        {
+          "properties": {
+            "kind": {"enum": ["file", "hardlink"]},
+            "layer": {"$ref": "#/$defs/count"}, "size": {"$ref": "#/$defs/count"},
+            "header": {"$ref": "#/$defs/block"}, "data": {"$ref": "#/$defs/block"},
+            "sha256": {"$ref": "#/$defs/digest"}
+          },
+          "required": ["layer", "header", "data", "size", "sha256"],
+          "if": {"properties": {"kind": {"const": "hardlink"}}},
+          "then": {"required": ["link"], "properties": {"link": {"type": "string", "minLength": 1}}}
+        }
+      ]
+    },
     "member": {
       "type": "object", "additionalProperties": false,
       "required": ["start", "header", "data", "size", "next", "kind", "name", "link"],

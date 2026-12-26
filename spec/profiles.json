@@ -62,6 +62,20 @@
       "inputTheorems": ["Tar.record_iff", "Tar.step_iff", "Tar.extent", "Tar.ordered", "Tar.unique"],
       "candidateTheorems": ["Oci.subject_iff"],
       "formalChecks": ["Oci.verify_iff", "Tar.inventory_iff"]
+    },
+    {
+      "id": "oci-final-filesystem-v1",
+      "stage": "draft",
+      "contract": "oci-final-filesystem-v1.md",
+      "input": "oci-image-layout",
+      "subject": "ravel-json/0.1",
+      "claims": ["selected-manifest", "ordered-layer-identity", "tar-inventory", "final-filesystem"],
+      "inputTheorems": [
+        "ImageFS.layer_iff", "ImageFS.hidden_iff", "ImageFS.overlay_iff", "ImageFS.same_layer",
+        "ImageFS.deleted", "ImageFS.subtree", "ImageFS.push_iff", "ImageFS.hard_iff", "ImageFS.resolve_iff"
+      ],
+      "candidateTheorems": ["Oci.subject_iff"],
+      "formalChecks": ["Oci.verify_iff", "Tar.inventory_iff", "ImageFS.inventory_iff"]
     }
   ]
 }

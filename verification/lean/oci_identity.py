@@ -158,6 +158,69 @@ class Inventory:
         self.layers.append(dict(diffID=diff, bytes=size, members=rows))
 
 
+FS_BYTES = 512 << 20
+FS_PATHS = 32768
+
+
+class Filesystem:
+    """Retain the measured streams privately. No archive path is opened."""
+    def __init__(self):
+        self.files = []
+        self.total = 0
+        self.sources = {}
+
+    def keep(self, spool, size, rows):
+        self.total += size
+        require(self.total <= FS_BYTES, 'fs_limit', 'inconclusive')
+        layer = len(self.files)
+        path = spool.with_name(f'layer-{layer}.tar')
+        spool.rename(path)
+        self.files.append(path)
+        with path.open('rb') as stream:
+            for row in rows:
+                if row['kind'] != 'file':
+                    continue
+                stream.seek(row['data'])
+                digest = hashlib.sha256()
+                left = row['size']
+                while left:
+                    part = stream.read(min(1 << 20, left))
+                    require(part, 'fs_short_read', 'inconclusive')
+                    digest.update(part)
+                    left -= len(part)
+                self.sources[layer, row['header']] = dict(
+                    data=row['data'], size=row['size'], sha256=digest.hexdigest())
+
+    def project(self, entries):
+        require(isinstance(entries, list) and len(entries) <= FS_PATHS, 'reader_failure', 'inconclusive')
+        paths = {}
+        for e in entries:
+            require(isinstance(e, dict) and isinstance(e.get('path'), str) and e['path'].startswith('/')
+                    and e['path'] != '/' and e['path'] not in paths, 'reader_failure', 'inconclusive')
+            kind = e.get('kind')
+            fields = {'path', 'kind'}
+            if kind in ('file', 'hardlink'):
+                fields.update(('layer', 'header'))
+                require(type(e.get('layer')) is int and type(e.get('header')) is int
+                        and (e['layer'], e['header']) in self.sources, 'reader_failure', 'inconclusive')
+            if kind in ('symlink', 'hardlink'):
+                fields.add('link')
+                require(isinstance(e.get('link'), str) and e['link'], 'reader_failure', 'inconclusive')
+            if kind == 'symlink':
+                fields.add('resolved')
+            require(kind in ('file', 'directory', 'symlink', 'hardlink') and e.keys() == fields,
+                    'reader_failure', 'inconclusive')
+            if kind in ('file', 'hardlink'):
+                e.update(self.sources[e['layer'], e['header']])
+            paths[e['path']] = e
+        for e in entries:
+            if e.get('resolved') is not None:
+                dest = e['resolved']
+                require(isinstance(dest, str) and (dest == '/' or (dest in paths and
+                        paths[dest]['kind'] != 'symlink')), 'reader_failure', 'inconclusive')
+        return [paths[p] for p in sorted(paths)]
+
+
 def prepare(args, source, work, decode, stamp, inspect=None):
     layout = Path(args.input)
     pin = args.manifest_digest

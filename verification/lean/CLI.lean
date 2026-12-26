@@ -1,6 +1,6 @@
 import Npm
 import Oci
-import Tar
+import Fs
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -83,7 +83,57 @@ private def tarInventory (file : String) : IO UInt32 := do
     IO.println "]}"
     return 0
 
+private def fsError : Tar.Issue → IO UInt32
+  | .unsupported => diagnostic "unsupported" "fs_feature"
+  | .invalid => diagnostic "invalid_input" "fs_marker"
+  | .limit => diagnostic "inconclusive" "fs_limit"
+
+private def fsEntry (tree : ImageFS.Tree) (p : ImageFS.Path) (n : ImageFS.Node) : Tar.Check Json := do
+  let ref := fun (x : ImageFS.Payload) =>
+    [("layer", toJson x.layer), ("header", toJson x.header)]
+  let fields ← match n with
+    | .directory => pure [("kind", toJson "directory")]
+    | .file d => pure <| ("kind", toJson "file") :: ref d
+    | .hard target d => pure <| ("kind", toJson "hardlink") :: ("link", toJson target) :: ref d
+    | .symbolic link => do
+      let w : ImageFS.Walk := ⟨[],p.reverse,40⟩
+      let dest ← ImageFS.resolve tree w 4096
+      pure [("kind", toJson "symlink"), ("link", toJson link),
+       ("resolved", toJson (dest.map ImageFS.showPath))]
+  return Json.mkObj (("path", toJson (ImageFS.showPath p)) :: fields)
+
+private def filesystem (files : List String) : IO UInt32 := do
+  if files.length > 128 then return ← fsError .limit
+  let mut plans := #[]
+  let mut paths := 0
+  let mut bytes := 0
+  for file in files do
+    let b ← readInput file
+    bytes := bytes + b.size
+    if b.size > sourceLimit || bytes > 512 * 1024 * 1024 then return ← fsError .limit
+    match ImageFS.parseLayer plans.size b with
+    | .error e => return ← fsError e
+    | .ok l =>
+      paths := paths + l.writes.size
+      if paths > 65536 then return ← fsError .limit
+      plans := plans.push l
+  match ImageFS.assemble {} plans.toList with
+  | .error e => fsError e
+  | .ok tree =>
+    let mut entries := #[]
+    let mut size := 0
+    for (p,n) in tree.toList do
+      let row ← match fsEntry tree p n with
+        | .ok value => pure value.compress
+        | .error e => return ← fsError e
+      size := size + row.utf8ByteSize
+      if size > 8 * 1024 * 1024 then return ← fsError .limit
+      entries := entries.push row
+    IO.println ("{\"status\":\"accepted\",\"entries\":[" ++ String.intercalate "," entries.toList ++ "]}")
+    return 0
+
 def main (args : List String) : IO UInt32 := do
+  if let "--filesystem" :: files := args then return ← filesystem files
   if let ["--tar-inventory", file] := args then return ← tarInventory file
   if let "--check-oci" :: idx :: man :: cfg :: doc :: pin :: arch :: variant :: md :: cd :: rest := args then
     let some layers := layerArgs rest | return 2
