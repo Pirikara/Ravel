@@ -1,6 +1,6 @@
 import NpmProof
 import OciProof
-import FsProof
+import ImageDpkgProof
 #print axioms Dpkg.parse_iff
 #print axioms Dpkg.unique_keys
 #print axioms Dpkg.ordered_lines
@@ -40,3 +40,8 @@ import FsProof
 #print axioms ImageFS.hard_iff
 #print axioms ImageFS.resolve_iff
 #print axioms ImageFS.inventory_iff
+#print axioms ImageDpkg.contains_iff
+#print axioms ImageDpkg.package_iff
+#print axioms ImageDpkg.project_iff
+#print axioms ImageDpkg.verify_iff
+#print axioms ImageDpkg.chain_iff

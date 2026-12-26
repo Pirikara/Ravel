@@ -14,6 +14,7 @@ semantic change.
 | [oci-layout-identity-v1](oci-layout-identity-v1.md) | Pinned manifest, platform, config and ordered layer identities | Draft, [offline verifier](../verification/lean/README.md) and [layout tests](../verification/oci/test_identity.py) |
 | [oci-tar-inventory-v1](oci-tar-inventory-v1.md) | Complete ordered member spans in each supported image layer | Draft, [offline verifier](../verification/lean/README.md) |
 | [oci-final-filesystem-v1](oci-final-filesystem-v1.md) | Final paths, links, payload locations and digests after applying layers | Draft, [offline verifier](../verification/lean/README.md) |
+| [oci-dpkg-status-inventory-v1](oci-dpkg-status-inventory-v1.md) | Installed dpkg records, evidence and membership from the final image database | Draft, [offline verifier](../verification/lean/README.md) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.
@@ -44,7 +45,8 @@ The caller supplies the logical path and input digest. Check the report's
 A proof of pure functions still relies on the kernel, compiler, runtime, I/O
 and the connection between the specified and executed programs. The external
 format definitions remain assumptions. Digest comparisons assume collision
-resistance. Component identifiers are opaque and checked for uniqueness.
+resistance. Component identifiers are checked for uniqueness. The OCI dpkg profile uses
+the manager prefix to select its scope and treats the rest of the ID as opaque.
 
 ## Result semantics
 

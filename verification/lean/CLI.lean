@@ -1,6 +1,6 @@
 import Npm
 import Oci
-import Fs
+import ImageDpkg
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -26,12 +26,8 @@ private def diagnostic (status code : String) (line : Nat := 0) : IO UInt32 := d
                           ("line", toJson line)]).compress
   return 1
 
-private def compareFile (file subject path digest : String) : IO UInt32 := do
-  let input ← readInput file
-  let data ← readInput subject
-  if input.size > sourceLimit || data.size > sourceLimit then
-    return ← failure "inconclusive" 0
-  match Native.verify input data ⟨path, digest⟩ with
+private def inventoryResult (result : Except Native.Error Native.Counts) : IO UInt32 := do
+  match result with
   | .error (.invalid code) => diagnostic "invalid_input" code
   | .error (.unsupported code) => diagnostic "unsupported" code
   | .error (.inventory (.input (.limit n))) => failure "inconclusive" n
@@ -42,6 +38,13 @@ private def compareFile (file subject path digest : String) : IO UInt32 := do
     IO.println (Json.mkObj [("status", toJson "accepted"), ("installed", toJson counts.installed),
       ("components", toJson counts.components), ("edges", toJson counts.edges)]).compress
     return 0
+
+private def compareFile (file subject path digest : String) : IO UInt32 := do
+  let input ← readInput file
+  let data ← readInput subject
+  if input.size > sourceLimit || data.size > sourceLimit then
+    return ← failure "inconclusive" 0
+  inventoryResult (Native.verify input data ⟨path, digest⟩)
 
 private def checkLock (file subject path digest : String) : IO UInt32 := do
   let input ← readInput file
@@ -102,15 +105,19 @@ private def fsEntry (tree : ImageFS.Tree) (p : ImageFS.Path) (n : ImageFS.Node) 
        ("resolved", toJson (dest.map ImageFS.showPath))]
   return Json.mkObj (("path", toJson (ImageFS.showPath p)) :: fields)
 
-private def filesystem (files : List String) : IO UInt32 := do
+private def filesystem (files : List String)
+    (request : Option (String × ImageDpkg.Witness) := none) : IO UInt32 := do
   if files.length > 128 then return ← fsError .limit
   let mut plans := #[]
+  let mut database := none
   let mut paths := 0
   let mut bytes := 0
   for file in files do
     let b ← readInput file
     bytes := bytes + b.size
     if b.size > sourceLimit || bytes > 512 * 1024 * 1024 then return ← fsError .limit
+    if let some (_, w) := request then
+      if plans.size == w.payload.layer then database := ImageDpkg.capture b w
     match ImageFS.parseLayer plans.size b with
     | .error e => return ← fsError e
     | .ok l =>
@@ -120,6 +127,10 @@ private def filesystem (files : List String) : IO UInt32 := do
   match ImageFS.assemble {} plans.toList with
   | .error e => fsError e
   | .ok tree =>
+    if let some (doc, w) := request then
+      let j ← readInput doc
+      if j.size > sourceLimit then return ← failure "inconclusive" 0
+      return ← inventoryResult (ImageDpkg.verify tree database j w)
     let mut entries := #[]
     let mut size := 0
     for (p,n) in tree.toList do
@@ -133,6 +144,11 @@ private def filesystem (files : List String) : IO UInt32 := do
     return 0
 
 def main (args : List String) : IO UInt32 := do
+  if let "--filesystem-dpkg" :: doc :: platform :: blob :: digest :: idx :: pos :: len :: files := args then
+    let some layer := idx.toNat? | return 2
+    let some header := pos.toNat? | return 2
+    let some size := len.toNat? | return 2
+    return ← filesystem files (some (doc, ⟨⟨layer, header⟩, size, digest, blob, platform⟩))
   if let "--filesystem" :: files := args then return ← filesystem files
   if let ["--tar-inventory", file] := args then return ← tarInventory file
   if let "--check-oci" :: idx :: man :: cfg :: doc :: pin :: arch :: variant :: md :: cd :: rest := args then
