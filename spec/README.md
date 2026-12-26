@@ -10,7 +10,7 @@ semantic change.
 | Profile | Scope | Status |
 | --- | --- | --- |
 | [dpkg-status-inventory-v1](dpkg-status-inventory-v1.md) | One status database and its native installed inventory | Formal, [offline verifier](../verification/lean/README.md) and [baseline](../verification/dpkg/README.md) |
-| [npm-lock-v2v3-inventory-v1](npm-lock-v2v3-inventory-v1.md) | Logical placements and evidence in ordinary v2 and v3 locks | Draft, [test oracle](../verification/npm/inventory.py) |
+| [npm-lock-v2v3-inventory-v1](npm-lock-v2v3-inventory-v1.md) | Logical placements and evidence in ordinary v2 and v3 locks | Draft, [offline verifier](../verification/lean/README.md) and [test oracle](../verification/npm/inventory.py) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.
@@ -33,7 +33,10 @@ execution. The CLI is the subject under test. The independent verifier
 checks both original byte sequences in Lean.
 `Native.verify_iff` proves acceptance exactly when the document follows
 the specified grammar, projects to the required fields and corresponds
-to the inventory. The caller supplies the logical path and status digest.
+to the dpkg inventory. For npm, `Npm.verify_iff` connects both JSON
+byte sequences to the placement specification and the reported count.
+The caller supplies the logical path and input digest. Check the report's
+`stage` as well as its status. A draft can still change after review.
 
 A proof of pure functions still relies on the kernel, compiler, runtime, I/O
 and the connection between the specified and executed programs. The external

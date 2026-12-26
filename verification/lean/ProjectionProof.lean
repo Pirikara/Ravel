@@ -4,12 +4,12 @@ import JsonProof
 namespace Native
 open Dpkg
 
-private theorem text_iff (v key x) :
+theorem text_iff (v key x) :
     text v key = some x ↔ field v key = some (.str x) := by
   unfold text
   split <;> simp_all
 
-private theorem array_iff (v key vs) :
+theorem array_iff (v key vs) :
     array v key = some vs ↔ field v key = some (.arr vs) := by
   unfold array
   split <;> simp_all

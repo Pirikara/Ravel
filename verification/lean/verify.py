@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verifier for a single dpkg database and native Ravel document."""
+"""Offline verifier for a single dpkg database or npm lockfile and native Ravel document."""
 import argparse
 import hashlib
 import json
@@ -12,6 +12,9 @@ import tempfile
 
 PROFILE = 'dpkg-status-inventory-v1'
 REVISION = '@SPEC_SHA256@'
+NPM = 'npm-lock-v2v3-inventory-v1'
+NPM_REVISION = '@NPM_SHA256@'
+PLACEMENTS = 'locked-package-placements'
 READER = Path(__file__).resolve().with_name('dpkg-reader')
 LIMIT = 128 * 1024 * 1024
 TIMEOUT = 30
@@ -28,6 +31,10 @@ INVALID = {'malformed_json', 'invalid_candidate', 'status_grammar', 'duplicate_k
 MISMATCH = {'source': EVIDENCE, 'input_snapshot': EVIDENCE, 'component_ids': INVENTORY,
             'component_or_evidence': EVIDENCE, 'occurrence_or_line': INVENTORY,
             'installed_membership': MEMBERSHIP, 'edge_endpoints': MEMBERSHIP}
+
+NPM_MISMATCH = {'npm_source': EVIDENCE, 'npm_components': PLACEMENTS,
+                'component_ids': PLACEMENTS, 'npm_placements': PLACEMENTS,
+                'npm_component_or_evidence': None}
 
 
 class Failure(Exception):
@@ -88,8 +95,13 @@ def copy_snapshot(path, record, dest):
     return original
 
 
-def execute(raw, doc, path, sha):
-    result = subprocess.run([READER, '--check', raw, doc, path, 'sha256:'+sha],
+def execute(raw, doc, path, sha, npm):
+    mode = '--check-npm' if npm else '--check'
+    invalid_codes = ({'malformed_json', 'non_json_number', 'duplicate_key', 'lock_structure', 'invalid_candidate'}
+                     if npm else INVALID)
+    unsupported = (('lockfile_version', 'lock_feature', 'lock_placement', 'lock_record')
+                   if npm else ('schema_version', 'manager', 'version_syntax'))
+    result = subprocess.run([READER, mode, raw, doc, path, 'sha256:'+sha],
                             capture_output=True, timeout=TIMEOUT)
     try:
         reply = decode(result.stdout)
@@ -97,7 +109,11 @@ def execute(raw, doc, path, sha):
         raise Failure('inconclusive', 'reader_failure') from exc
     if isinstance(reply, dict):
         status = reply.pop('status', None)
-        if (result.returncode == 0 and status == 'accepted'
+        if (npm and result.returncode == 0 and status == 'accepted'
+                and set(reply) == {'placements'} and type(reply['placements']) is int
+                and reply['placements'] >= 0):
+            return reply
+        if (not npm and result.returncode == 0 and status == 'accepted'
                 and set(reply) == {'installed', 'components', 'edges'}
                 and all(type(n) is int and n >= 0 for n in reply.values())
                 and reply['installed'] == reply['components'] <= reply['edges']):
@@ -105,11 +121,11 @@ def execute(raw, doc, path, sha):
         line = reply.get('line')
         if result.returncode == 1 and type(line) is int and line >= 0:
             code = reply.get('code')
-            if status == 'mismatch' and isinstance(code, str) and code in MISMATCH:
+            if status == 'mismatch' and isinstance(code, str) and code in (NPM_MISMATCH if npm else MISMATCH):
                 raise Failure(status, code, line)
-            if status == 'invalid_input' and isinstance(code, str) and code in INVALID:
+            if status == 'invalid_input' and isinstance(code, str) and code in invalid_codes:
                 raise Failure(status, code, line)
-            if status == 'unsupported' and code in ('schema_version', 'manager', 'version_syntax'):
+            if status == 'unsupported' and code in unsupported:
                 raise Failure(status, code, line)
             if status == 'inconclusive':
                 raise Failure(status, 'reader_limit_or_io', line)
@@ -118,24 +134,30 @@ def execute(raw, doc, path, sha):
 
 def verify(args):
     path = args.input if args.source_path is None else args.source_path
-    source = dict(kind='dpkg-status-file', path=path, sha256=None)
+    npm = args.profile == NPM
+    claims = [PLACEMENTS, EVIDENCE] if npm else CLAIMS
+    excluded = EXCLUDED + ([MEMBERSHIP, 'project-root'] if npm else [])
+    mismatch = NPM_MISMATCH if npm else MISMATCH
+    limits = dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT)
+    if not npm:
+        limits.update(stanzas=200000, exclusiveLineBytes=2097152)
+    source = dict(kind='npm-lock-file' if npm else 'dpkg-status-file', path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
-    report = dict(schemaVersion='2', profile=args.profile, stage='formal', input=source,
-                  subject=subject, specRevision=REVISION, verifierBuild=None,
-                  counts={}, limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT,
-                                         stanzas=200000, exclusiveLineBytes=2097152),
-                  assumptions=['Caller supplies the intended immutable status file and logical path.',
+    report = dict(schemaVersion='2', profile=args.profile, stage='draft' if npm else 'formal', input=source,
+                  subject=subject, specRevision=NPM_REVISION if npm else REVISION, verifierBuild=None,
+                  counts={}, limits=limits,
+                  assumptions=['Caller supplies the intended immutable input file and logical path.',
                                'File I/O, SHA-256, reader invocation, report encoding and runtime are trusted.'],
                   diagnostics=[])
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER))
-        if args.profile != PROFILE:
+        if args.profile not in (PROFILE, NPM):
             raise Failure('unsupported', 'profile')
         with tempfile.TemporaryDirectory() as work:
             raw, doc = Path(work)/'status', Path(work)/'subject.json'
             before = copy_snapshot(args.input, source, raw)
             original = copy_snapshot(args.sbom, subject, doc)
-            counts = execute(raw, doc, path, source['sha256'])
+            counts = execute(raw, doc, path, source['sha256'], npm)
         if before != stamp(os.stat(args.input)) or original != stamp(os.stat(args.sbom)):
             raise Failure('inconclusive', 'snapshot_changed')
         report['counts'] = counts
@@ -149,9 +171,9 @@ def verify(args):
         report['diagnostics'].append(dict(code=code, line=line))
     report['status'] = status
     report['claims'] = [
-        dict(dimension=k, status=status if k in CLAIMS and
-             (status == 'verified' or k == MISMATCH.get(code)) else 'not_checked')
-        for k in CLAIMS + EXCLUDED]
+        dict(dimension=k, status=status if k in claims and
+             (status == 'verified' or k == mismatch.get(code)) else 'not_checked')
+        for k in claims + excluded]
     return report
 
 

@@ -10,13 +10,13 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection CLI)
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm CLI)
 for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
-for module in JsonProof ProjectionProof; do
+for module in JsonProof ProjectionProof NpmProof; do
   lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
 done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
@@ -37,7 +37,12 @@ spec = hashlib.sha256()
 for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
              '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
     spec.update(hashlib.sha256(Path(name).read_bytes()).digest())
+npm = hashlib.sha256()
+for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.lean', 'NpmSpec.lean',
+             '../../spec/npm-lock-v2v3-inventory-v1.md', '../../spec/profiles.json'):
+    npm.update(hashlib.sha256(Path(name).read_bytes()).digest())
 launcher = Path(sys.argv[1])/'ravel-verify'
-launcher.write_text(Path('verify.py').read_text().replace('@SPEC_SHA256@', spec.hexdigest()))
+launcher.write_text(Path('verify.py').read_text().replace(
+    '@SPEC_SHA256@', spec.hexdigest()).replace('@NPM_SHA256@', npm.hexdigest()))
 launcher.chmod(0o755)
 PYTHON

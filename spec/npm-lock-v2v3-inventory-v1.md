@@ -1,8 +1,8 @@
 # npm-lock-v2v3-inventory-v1
 
-**Draft for semantic review.** This is a test oracle for one immutable
-`package-lock.json` and one native Ravel JSON 0.1 result. It has no Lean
-proof or verification report. It counts placements recorded by the lock.
+**Draft for semantic review.** The [offline verifier](../verification/lean/README.md)
+checks one immutable `package-lock.json` and one native Ravel JSON 0.1
+result. It counts placements recorded by the lock.
 It makes no claim about installed files, graph resolution, roots, metadata
 from other manifests, registries, PURLs, or exported formats.
 
@@ -42,13 +42,32 @@ line zero and the JSON Pointer to the exact packages key. Escape tilde
 before slash. Keep repeated names and versions at separate placements.
 Every component must be accounted for, regardless of order.
 
+## Verification boundary
+
+`Npm.verify_iff` characterizes acceptance and the reported number of
+placements for arbitrary lock and document bytes under this contract.
+The result depends on the shared JSON grammar, lexical rules, pointer
+escaping and the independently supplied path and digest. The proof does
+not establish that these rules capture every convention in npm. Rejection
+diagnostics are tested separately. The launcher handles hashing and I/O.
+Each file is limited to 128 MiB and the reader timeout is 30 seconds.
+
+A report with stage `draft` and status `verified` covers only the two
+registered claims. An unsupported lock, missing data or an execution
+failure cannot establish those claims.
+
 ## Reproduce
 
-Run `python3 -B verification/npm/test_inventory.py /path/to/ravel`.
-The test only scans isolated lockfiles. It uses Python JSON decoding and
-SHA-256, ordinary filesystem reads, and the subprocess exit code. Input
-sizes are bounded by the test fixtures. Failures to execute or decode
-fail the test. No result is interpreted as a formal verification.
+Run `python3 -B verification/npm/test_inventory.py /path/to/ravel /path/to/ravel-verify`.
+The independent test oracle uses Python JSON decoding and SHA-256. It
+compares isolated lockfile scans and altered documents with the compiled
+verifier. Omit the second argument to run the Python baseline alone.
+
+Add `--mutations` with Go installed to rebuild the collector with six
+isolated edits. These cover a lost nested placement, root inclusion, scope
+loss, version changes, reused evidence and missing empty-inventory binding.
+Each edit must produce an incorrect document that both checks reject.
+A build or scan failure fails the experiment.
 
 The v2 fixture was converted offline by npm 12.0.2 in a clean directory
 containing the package and lock from `testdata/fixtures/npm-generated-12`.

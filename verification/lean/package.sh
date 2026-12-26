@@ -26,3 +26,5 @@ unpacked="$work/extracted/dpkg-verifier"
 cmp "$unpacked/axioms.txt" verification/lean/axioms.expected
 python3 -B verification/lean/test_native.py "$cli" "$unpacked/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$cli" "$unpacked/ravel-verify"
+shift 3
+python3 -B verification/npm/test_inventory.py "$cli" "$unpacked/ravel-verify" "$@"
