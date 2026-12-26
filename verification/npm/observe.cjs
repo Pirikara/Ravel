@@ -46,8 +46,13 @@ async function main() {
   assert.equal(fromNpm('../package.json').version, expected.npm)
   assert.equal(fromNpm('@npmcli/arborist/package.json').version, expected.arborist)
   assert.equal(fromNpm('npm-package-arg/package.json').version, expected.npmPackageArg)
+  assert.equal(expected.inventories.length, 2)
+  assert.equal(Object.keys(expected.selectors).length, 15)
+  const files = expected.inventories.flatMap(group => Object.keys(group.locks))
+  assert.equal(new Set(files).size, 4)
   let locksChecked = 0
   for (const {locks, placements} of expected.inventories) {
+    assert.equal(Object.keys(locks).length, 2)
     const inputs = new Map()
     for (const [file, digest] of Object.entries(locks)) {
       const raw = fs.readFileSync(path.resolve(__dirname, 'fixtures', file))

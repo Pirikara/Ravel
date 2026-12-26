@@ -141,7 +141,8 @@ class InventoryTest(unittest.TestCase):
 
     def test_pinned_npm_inventories(self):
         # Compare independently observed locations, including repeated coordinates.
-        self.assertGreaterEqual(len(OBSERVATIONS['inventories']), 2)
+        self.assertEqual(len(OBSERVATIONS['inventories']), 2)
+        self.assertEqual(len({f for group in OBSERVATIONS['inventories'] for f in group['locks']}), 4)
         def rows(values):
             return sorted([pointer.removeprefix('/packages/').replace('~1', '/').replace('~0', '~'),
                            name, version] for pointer, name, version in values)
@@ -155,7 +156,7 @@ class InventoryTest(unittest.TestCase):
             self.assertEqual(self.check(raw, subject), len(expected))
 
         for group in OBSERVATIONS['inventories']:
-            self.assertGreaterEqual(len(group['locks']), 2)
+            self.assertEqual(len(group['locks']), 2)
             for file, digest in group['locks'].items():
                 with self.subTest(file=file):
                     raw = (HERE/'fixtures'/file).read_bytes()
@@ -167,6 +168,9 @@ class InventoryTest(unittest.TestCase):
                         check(encode(doc), group['placements'])
 
     def test_npm_selector_kinds(self):
+        self.assertEqual(len(OBSERVATIONS['selectors']), 15)
+        for key in ('.', '..', '.local'):
+            self.assertEqual(OBSERVATIONS['selectors'][key], 'directory')
         self.assertTrue({'file', 'directory', 'alias', 'git', 'remote', 'version', 'range', 'tag'}
                         <= set(OBSERVATIONS['selectors'].values()))
         for selector, kind in OBSERVATIONS['selectors'].items():
