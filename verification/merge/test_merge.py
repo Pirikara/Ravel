@@ -13,6 +13,17 @@ from native import Mismatch, project, read, require
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+# Keep the corpus explicit. Future fixture additions require checking the
+# projections and the applicable loss categories before inclusion.
+PAIRS = '''
+apk-basic bun-basic bundler-basic cabal-freeze-basic cargo-basic cocoapods-basic
+composer-basic conda-lock-basic dpkg-basic gemspec-basic github-actions-basic/.github/workflows/ci.yml
+go-vendor-basic gradle-basic java-jar-basic/sample.jar maven-basic maven-pom-basic mix-basic npm-v1 npm-v2
+nuget-packages-config-basic pdm-basic pipenv-basic pnpm-basic poetry-basic pub-basic pylock-basic rebar-basic
+renv-basic requirements-basic rpm-bdb-basic rpm-ndb-basic rpm-sqlite-basic sbt-basic stack-basic
+swift-v1 swift-v2 swift-v3 uv-basic yarn-berry-basic yarn-classic-basic
+'''.split()
+EXPORTS = [('cyclonedx-json', cyclonedx), ('spdx-json', spdx)]
 
 
 def run(*args, cwd=ROOT, data=None):
@@ -118,7 +129,12 @@ def native_mutations(doc):
 
 
 def check_graphs(valid, inputs, candidate):
-    batch = [(label, True, project(docs, result)) for label, docs, result in valid]
+    batch = []
+    for label, docs, result in valid:
+        try:
+            batch.append((label, True, project(docs, result)))
+        except Mismatch as error:
+            raise Mismatch(f'{label} {error}') from error
     _, twin_inputs, twins = next(row for row in valid if row[0] == 'repeated payloads')
     swapped = deepcopy(twins)
     left, right = swapped['development']
@@ -152,7 +168,7 @@ def check_graphs(valid, inputs, candidate):
 
 
 def check_exports(doc, merge, paths):
-    for fmt, check in [('cyclonedx-json', cyclonedx), ('spdx-json', spdx)]:
+    for fmt, check in EXPORTS:
         out, loss = merge(fmt, *paths)
         bom, report = read(out), read(loss)
         check(doc, bom, report)
@@ -160,7 +176,10 @@ def check_exports(doc, merge, paths):
             items = bom['components']
             conditional = next(p for c in items for p in c.get('properties', [])
                                if p['name'] == 'ravel:conditionalEdge')
+            upstream = next(p for c in items for p in c.get('properties', [])
+                            if p['name'] == 'ravel:developmentRepositoryEvidence')
             corruptions = [
+                (upstream, 'value', '{}'),
                 (conditional, 'value', '{"kind":"direct","condition":"always","to":"root"}'),
                 (bom['dependencies'][0], 'dependsOn', ['absent']),
                 (next(c for c in items if 'purl' in c), 'purl', 'pkg:npm/other@1'),
@@ -169,7 +188,9 @@ def check_exports(doc, merge, paths):
         else:
             rels = bom['relationships']
             refs = [r for c in bom['packages'] for r in c.get('externalRefs', [])]
+            upstream = next(c for c in bom['packages'] if 'Development repository metadata: ' in c.get('comment', ''))
             corruptions = [
+                (upstream, 'comment', ''),
                 (next(r for r in rels if r['relationshipType'] == 'OTHER'), 'relationshipType', 'DEPENDS_ON'),
                 (rels[0], 'relatedSpdxElement', 'SPDXRef-absent'),
                 (next(r for r in refs if r['referenceType'] == 'purl'), 'referenceLocator', 'pkg:npm/other@1'),
@@ -247,9 +268,21 @@ def exercise(cli, work):
                                                       originState='unknown', packages=0, edges=0, issues=[]))))
         empty.append(path)
     valid.append(('empty unknown inputs', list(map(read, empty)), read(native(*empty))))
+    for name in PAIRS:
+        other = work / 'other.json'
+        run(cli, 'scan', 'testdata/fixtures/' + name, '--format', 'ravel-json', '--output', other)
+        combined = read(native(a, other))
+        valid.append((name, [read(a), read(other)], combined))
+        for fmt, check in EXPORTS:
+            out, report = merge(fmt, a, other)
+            try:
+                check(combined, read(out), read(report))
+            except Mismatch as error:
+                raise Mismatch(f'{name} {fmt} {error}') from error
     check_graphs(valid, docs, candidate)
+    print(f'- npm v3 と別入力を組み合わせた {len(PAIRS)} 件で、両形式への変換結果と損失件数を確認しました。')
     check_exports(candidate, merge, paths)
-    for fmt, check in [('cyclonedx-json', cyclonedx), ('spdx-json', spdx)]:
+    for fmt, check in EXPORTS:
         # A complete graph must also describe its leaves.
         out, report = merge(fmt, a, b)
         check(read(native(a, b)), read(out), read(report))

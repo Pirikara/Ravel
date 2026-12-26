@@ -1,6 +1,16 @@
 # Checking merge and export preservation
 
-Run with the repository's Lean 4.25.0 toolchain and Python 3.11 or later.
+Run from the repository root with Go, Python 3.11 or later and Lean 4.25.0
+on `PATH`. On Linux amd64, the same setup script used in CI can install the
+pinned Lean toolchain in a fresh directory.
+
+```sh
+lean_dir=$(mktemp -d)
+bash verification/lean/setup-linux.sh "$lean_dir"
+export PATH="$lean_dir/bin:$PATH"
+```
+
+Check the version with `lean --version`, then run the suite.
 
 ```sh
 go build -o ./ravel ./cmd/ravel
@@ -11,7 +21,11 @@ The CI check scans npm, Bun and Cargo fixtures, saves each native document
 and merges those files with the CLI. It compares the result with the saved
 inputs, including changed grouping and order, an opaque ID relabeling,
 identical occurrences in separate scopes and empty inventories. Additional
-inputs exercise containment, observations and upstream records.
+inputs exercise containment, observations and upstream records. Another
+40 pairings combine the same npm lock with explicitly listed fixtures,
+including language lockfiles, archives and installed package databases.
+These are preservation checks sharing an input, not independent samples
+of scanner accuracy.
 
 ## Native graph contract
 
@@ -42,8 +56,9 @@ Go tests separately exercise downgrades during finalization.
 [The export checks](interchange.py) compare the actual native result against
 separate CLI runs on the same inputs. They check package IDs, names, versions,
 PURLs, directed dependencies, containment, conditional annotations and
-reported conversion loss counts for these fixtures. CycloneDX also checks
-declared registries and incomplete compositions. Observations become SPDX
+reported conversion loss counts for these fixtures. Both formats carry
+upstream evidence. The checks also cover SPDX source text for URL origins,
+CycloneDX PURL basis, declared registries and incomplete compositions. Observations become SPDX
 containment and do not create a CycloneDX dependency. Repeated native roles
 can collapse to one standard dependency.
 

@@ -21,7 +21,16 @@ def unique(pairs):
 
 
 def read(path):
-    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+    doc = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    if doc.get('schemaVersion') == '0.1':
+        # Native JSON allows null for empty collections, including Bundler's
+        # development records. A missing required key is still an error.
+        for key in ('components', 'edges', 'origins', 'development'):
+            if doc[key] is None:
+                doc[key] = []
+        if doc['coverage']['issues'] is None:
+            doc['coverage']['issues'] = []
+    return doc
 
 
 def encode(value):

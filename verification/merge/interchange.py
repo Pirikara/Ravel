@@ -19,14 +19,25 @@ def check_losses(doc, report, fmt):
     conditional = sum(bool(e.get('condition')) for e in edges)
     evidence = sum(len(c['evidence']) for c in doc['components'])
     evidence += sum(bool(r['evidence']['collector']) for r in edges + doc['origins'])
+    declarations = doc.get('runtimes', []) + doc.get('tools', [])
+    paths = {doc['source'], *doc['sources']}
+    if fmt == 'cyclonedx-json':
+        paths.difference_update(row['evidence']['inputPath'] for row in declarations)
+    else:
+        evidence += sum(bool(row['evidence'].get('collector')) for row in declarations)
+        evidence += sum('evidence' in src for row in declarations for src in row.get('sources', []))
     expected = {
         'conditional_edges_annotated': conditional,
         'edge_kinds_omitted': sum(e['kind'] != 'contains' and not e.get('condition') for e in edges),
         'evidence_records_omitted': evidence,
-        'source_paths_omitted': 1 + len(doc['sources']),
+        'source_paths_omitted': len(paths),
         'coverage_issues_omitted': len(doc['coverage']['issues']),
         'origin_records_as_text': len(doc['origins']) if fmt == 'spdx-json' else 0,
     }
+    if fmt == 'spdx-json':
+        expected['component_platforms_omitted'] = sum(bool(c.get('platform')) for c in doc['components'])
+    else:
+        expected['origin_statuses_omitted'] = sum(bool(o['status']) and not o['safeUrl'] for o in doc['origins'])
     require(bag(report['outputLosses']) == bag(dict(code=k, count=v) for k, v in expected.items() if v),
             'loss accounting')
 
@@ -36,6 +47,7 @@ def cyclonedx(doc, bom, report):
     root = bom['metadata']['component']
     require(root['bom-ref'] == 'root', 'root')
     nodes, contained, conditions, registries = {}, [], [], []
+    upstream, upstream_urls, bases = [], [], []
 
     def visit(item, parent=None):
         key = item['bom-ref']
@@ -46,6 +58,12 @@ def cyclonedx(doc, bom, report):
         for prop in item.get('properties', []):
             if prop['name'] == 'ravel:conditionalEdge':
                 conditions.append((key, json.loads(prop['value'], object_pairs_hook=unique)))
+            if prop['name'] == 'ravel:developmentRepositoryEvidence':
+                upstream.append((key, json.loads(prop['value'], object_pairs_hook=unique)))
+            if prop['name'] == 'ravel:developmentRepository':
+                upstream_urls.append((key, prop['value']))
+            if prop['name'] == 'ravel:purlBasis':
+                bases.append((key, prop['value']))
             if prop['name'] == 'ravel:declaredRegistry':
                 registries.append((key, prop['value']))
         for child in item.get('components', []):
@@ -54,6 +72,10 @@ def cyclonedx(doc, bom, report):
     for component in [root, *bom.get('components', [])]:
         visit(component)
     require(nodes == inventory(doc), 'CycloneDX components')
+    require(bag(bases) == bag((c['id'], c['purlBasis']) for c in doc['components'] if c.get('purlBasis')),
+            'PURL basis')
+    require(bag(upstream) == bag((r['occurrence'], r) for r in doc['development']), 'upstream evidence')
+    require(bag(upstream_urls) == bag((r['occurrence'], r['safeUrl']) for r in doc['development']), 'upstream URL')
     require(bag(registries) == bag((o['occurrence'], o['safeUrl']) for o in doc['origins']
                                    if o['kind'] == 'declared_registry'), 'registry assignment')
     expected_conditions, expected_contained = [], set()
@@ -93,14 +115,30 @@ def spdx_id(key):
 def spdx(doc, bom, report):
     require(bom['documentDescribes'] == [spdx_id('root')], 'document root')
     require(bom['spdxVersion'] == 'SPDX-2.3', 'SPDX version')
-    nodes = {}
+    nodes, upstream = {}, []
+    decoder = json.JSONDecoder(object_pairs_hook=unique)
+    sources = {}
     for item in bom['packages']:
         key = item['SPDXID']
         require(key not in nodes, 'duplicate SPDXID')
+        sources[key] = item.get('sourceInfo', '').splitlines()
+        rest = item.get('comment', '')
+        marker = 'Development repository metadata: '
+        while marker in rest:
+            rest = rest.partition(marker)[2]
+            record, end = decoder.raw_decode(rest)
+            upstream.append((key, record))
+            rest = rest[end:]
         urls = [r['referenceLocator'] for r in item.get('externalRefs', []) if r['referenceType'] == 'purl']
         require(len(urls) <= 1, 'duplicate PURL')
         nodes[key] = (item['name'], item.get('versionInfo', ''), urls[0] if urls else '')
     require(nodes == {spdx_id(k): v for k, v in inventory(doc).items()}, 'SPDX packages')
+    require(bag(upstream) == bag((spdx_id(r['occurrence']), r) for r in doc['development']), 'SPDX upstream')
+    for origin in doc['origins']:
+        if origin['safeUrl']:
+            fields = {'Source kind: ' + origin['kind'], 'location: ' + origin['safeUrl'], 'status: ' + origin['status']}
+            require(any(fields.issubset(line.split('; ')) for line in sources[spdx_id(origin['occurrence'])]),
+                    'SPDX origin assignment')
     expected = set()
     for e in doc['edges']:
         kind, annotation = 'DEPENDS_ON', ''
