@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Assemble the pilot companion, then test only the unpacked files.
+set -euo pipefail
+cli=${1:?provide the Ravel CLI path}
+tools=${2:?provide the verifier build directory}
+archive=${3:?provide an absolute .tar.gz destination}
+[[ "$archive" = /* ]] || exit 2
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root="$work/dpkg-verifier"
+mkdir -p "$root/spec" "$root/verification/lean" "$root/licenses" "$work/extracted"
+cp "$tools"/{dpkg-reader,ravel-verify,axioms.txt} "$root/"
+cp LICENSE "$root/"
+cp "$tools"/{Lean-LICENSE,Lean-LICENSES} "$root/licenses/"
+cp spec/{profiles.json,dpkg-status-inventory-v1.md} "$root/spec/"
+cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py} "$root/verification/lean/"
+git rev-parse HEAD > "$root/COMMIT"
+(
+  cd "$root"
+  shasum -a 256 COMMIT LICENSE licenses/* dpkg-reader ravel-verify axioms.txt spec/* verification/lean/* > SHA256SUMS
+)
+tar -czf "$archive" -C "$work" dpkg-verifier
+tar -xzf "$archive" -C "$work/extracted"
+unpacked="$work/extracted/dpkg-verifier"
+(cd "$unpacked" && shasum -a 256 -c SHA256SUMS >/dev/null)
+cmp "$unpacked/axioms.txt" verification/lean/axioms.expected
+python3 -B verification/lean/test_native.py "$cli" "$unpacked/dpkg-reader"
+python3 -B verification/lean/test_verify.py "$cli" "$unpacked/ravel-verify"

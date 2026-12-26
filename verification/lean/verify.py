@@ -21,6 +21,10 @@ MEMBERSHIP = 'installed-membership'
 CLAIMS = [INVENTORY, EVIDENCE, MEMBERSHIP]
 EXCLUDED = ['dependency-edges', 'origin', 'actual-installed-file-presence',
             'purl', 'licenses', 'image-layers', 'exported-documents']
+INVALID = {'malformed_json', 'invalid_candidate', 'status_grammar', 'duplicate_key',
+           'non_json_number', 'invalid_line', 'invalid_evidence', 'evidence_count',
+           'invalid_source', 'invalid_component', 'invalid_components', 'invalid_edge',
+           'invalid_edges', 'invalid_manager', 'invalid_schemaVersion'}
 MISMATCH = {'source': EVIDENCE, 'component_ids': INVENTORY,
             'component_or_evidence': EVIDENCE, 'occurrence_or_line': INVENTORY,
             'installed_membership': MEMBERSHIP, 'edge_endpoints': MEMBERSHIP}
@@ -55,47 +59,6 @@ def decode(data):
         invalid('malformed_json')
 
 
-def field(obj, key, kind=str):
-    if not isinstance(obj, dict) or type(obj.get(key)) is not kind:
-        invalid('invalid_' + key)
-    return obj[key]
-
-
-def proof(ev):
-    line = field(ev, 'line', int)
-    if line < 1 or set(ev) != {'collector', 'method', 'line', 'inputPath', 'inputDigest'}:
-        invalid('invalid_evidence')
-    return dict(line=line, collector=field(ev, 'collector'), method=field(ev, 'method'),
-                input=dict(path=field(ev, 'inputPath'), digest=field(ev, 'inputDigest')))
-
-
-def component(obj):
-    evidence = field(obj, 'evidence', list)
-    if len(evidence) != 1:
-        invalid('evidence_count')
-    return dict(evidence=proof(evidence[0]), **{k: field(obj, k) for k in
-                ('id', 'name', 'version', 'platform', 'kind', 'context')})
-
-
-def edge(obj):
-    kind = field(obj, 'kind')
-    if not kind:
-        invalid('invalid_kind')
-    return dict(src=field(obj, 'from'), dst=field(obj, 'to'), kind=kind,
-                condition=field(obj, 'condition') if 'condition' in obj else '',
-                evidence=proof(field(obj, 'evidence', dict)) if kind == 'installed' else None)
-
-
-def project(doc):
-    if field(doc, 'schemaVersion') != '0.1':
-        raise Failure('unsupported', 'schema_version')
-    if field(field(doc, 'coverage', dict), 'manager') != 'dpkg':
-        raise Failure('unsupported', 'manager')
-    return dict(source=field(doc, 'source'),
-                components=[component(c) for c in field(doc, 'components', list)],
-                edges=[edge(e) for e in field(doc, 'edges', list)])
-
-
 def stamp(st):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
@@ -119,23 +82,13 @@ def file_hash(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def prepare(args, report, raw, doc):
-    # Only snapshots and small counters need to survive into the reader process.
-    data, before = snapshot(args.input, report['input'])
-    raw.write_bytes(data)
-    del data
-    data, original = snapshot(args.sbom, report['subject'])
-    decoded = decode(data)
-    del data
-    candidate = project(decoded)
-    del decoded
-    report['counts'] = dict(components=len(candidate['components']), edges=len(candidate['edges']))
-    with doc.open('w', encoding='utf-8') as stream:
-        json.dump(candidate, stream, ensure_ascii=False, separators=(',', ':'))
-    return before, original
+def copy_snapshot(path, record, dest):
+    data, original = snapshot(path, record)
+    dest.write_bytes(data)
+    return original
 
 
-def execute(raw, doc, path, sha, expected):
+def execute(raw, doc, path, sha):
     result = subprocess.run([READER, '--check', raw, doc, path, 'sha256:'+sha],
                             capture_output=True, timeout=TIMEOUT)
     try:
@@ -143,17 +96,21 @@ def execute(raw, doc, path, sha, expected):
     except Failure as exc:
         raise Failure('inconclusive', 'reader_failure') from exc
     if isinstance(reply, dict):
-        status = reply.get('status')
-        count, line = reply.get('count'), reply.get('line')
-        if (result.returncode == 0 and status == 'accepted' and type(count) is int
-                and count == expected and set(reply) == {'status', 'count'}):
-            return
+        status = reply.pop('status', None)
+        if (result.returncode == 0 and status == 'accepted'
+                and set(reply) == {'installed', 'components', 'edges'}
+                and all(type(n) is int and n >= 0 for n in reply.values())
+                and reply['installed'] == reply['components'] <= reply['edges']):
+            return reply
+        line = reply.get('line')
         if result.returncode == 1 and type(line) is int and line >= 0:
             code = reply.get('code')
             if status == 'mismatch' and isinstance(code, str) and code in MISMATCH:
                 raise Failure(status, code, line)
-            if status == 'invalid_input':
-                raise Failure(status, 'status_grammar', line)
+            if status == 'invalid_input' and isinstance(code, str) and code in INVALID:
+                raise Failure(status, code, line)
+            if status == 'unsupported' and code in ('schema_version', 'manager'):
+                raise Failure(status, code, line)
             if status == 'inconclusive':
                 raise Failure(status, 'reader_limit_or_io', line)
     raise Failure('inconclusive', 'reader_failure')
@@ -168,19 +125,20 @@ def verify(args):
                   counts={}, limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT,
                                          stanzas=200000, exclusiveLineBytes=2097152),
                   assumptions=['Caller supplies the intended immutable status file and logical path.',
-                               'File I/O, SHA-256, JSON decoding, projection and runtime are trusted.'],
+                               'File I/O, SHA-256, reader invocation, report encoding and runtime are trusted.'],
                   diagnostics=[])
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER))
         if args.profile != PROFILE:
             raise Failure('unsupported', 'profile')
         with tempfile.TemporaryDirectory() as work:
-            raw, doc = Path(work)/'status', Path(work)/'projection.json'
-            before, original = prepare(args, report, raw, doc)
-            execute(raw, doc, path, source['sha256'], report['counts']['components'])
+            raw, doc = Path(work)/'status', Path(work)/'subject.json'
+            before = copy_snapshot(args.input, source, raw)
+            original = copy_snapshot(args.sbom, subject, doc)
+            counts = execute(raw, doc, path, source['sha256'])
         if before != stamp(os.stat(args.input)) or original != stamp(os.stat(args.sbom)):
             raise Failure('inconclusive', 'snapshot_changed')
-        report['counts']['installed'] = report['counts']['components']
+        report['counts'] = counts
     except Failure as exc:
         status, code, line = exc.status, exc.code, exc.line
     except (OSError, RecursionError, MemoryError, subprocess.TimeoutExpired) as exc:

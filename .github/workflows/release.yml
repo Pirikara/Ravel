@@ -142,6 +142,29 @@ jobs:
           "$cli" scan testdata/fixtures/npm-v1/package-lock.json --format ravel-json |
             jq -e '[.components[] | [.name, .version, .purl]] == [["alpha", "1.0.0", "pkg:npm/alpha@1.0.0"]]'
 
+      - name: Check the packaged Linux CLI with the independent inventory verifier
+        if: matrix.target == 'linux_amd64'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          lean_dir=$(mktemp -d)
+          trap 'rm -rf "$lean_dir"' EXIT
+          bash verification/lean/setup-linux.sh "$lean_dir"
+          PATH="$lean_dir/bin:$PATH" bash verification/lean/build.sh "$RUNNER_TEMP/dpkg-tools"
+          bash verification/lean/package.sh "./ravel_${RELEASE_TAG}_linux_amd64/ravel" \
+            "$RUNNER_TEMP/dpkg-tools" "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz"
+      - uses: actions/upload-artifact@v7.0.2
+        if: matrix.target == 'linux_amd64'
+        with:
+          name: dpkg-verifier-linux-amd64
+          path: ${{ runner.temp }}/dpkg-verifier-linux-amd64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 14
+
   assemble:
     needs: build
     runs-on: ubuntu-latest

@@ -3,7 +3,7 @@ import Proof
 
 namespace Dpkg
 
-private theorem distinct_iff (seen : Std.HashSet String) (ids : List String) :
+theorem distinct_iff (seen : Std.HashSet String) (ids : List String) :
     distinct seen ids = true ↔ ids.Nodup ∧ ∀ id ∈ ids, id ∉ seen := by
   induction ids generalizing seen with
   | nil => simp [distinct]

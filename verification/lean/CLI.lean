@@ -1,4 +1,4 @@
-import Checker
+import Projection
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -18,29 +18,30 @@ private def failure (status : String) (line : Nat) : IO UInt32 := do
   IO.println (Json.mkObj [("status", toJson status), ("line", toJson line)]).compress
   return 1
 
--- Internal transport from the strict decoder. This is never the user's report.
-deriving instance FromJson for Source, Evidence, Component, Edge, Candidate
+private def diagnostic (status code : String) (line : Nat := 0) : IO UInt32 := do
+  IO.println (Json.mkObj [("status", toJson status), ("code", toJson code),
+                          ("line", toJson line)]).compress
+  return 1
 
-private def compareFile (file projected path digest : String) : IO UInt32 := do
+private def compareFile (file subject path digest : String) : IO UInt32 := do
   let input ← readInput file
-  let data ← IO.FS.readFile projected
-  match Json.parse data >>= (fromJson? (α := Candidate)) with
-  | .error _ => failure "inconclusive" 0
-  | .ok doc =>
-    match Dpkg.check input ⟨path, digest⟩ doc with
-    | .error (.input (.limit n)) => failure "inconclusive" n
-    | .error (.input (.invalid n)) => failure "invalid_input" n
-    | .error (.mismatch code n) =>
-      IO.println (Json.mkObj [("status", toJson "mismatch"), ("code", toJson code),
-                              ("line", toJson n)]).compress
-      return 1
-    | .ok count =>
-      IO.println (Json.mkObj [("status", toJson "accepted"), ("count", toJson count)]).compress
-      return 0
+  let data ← readInput subject
+  if input.size > sourceLimit || data.size > sourceLimit then
+    return ← failure "inconclusive" 0
+  match Native.verify input data ⟨path, digest⟩ with
+  | .error (.invalid code) => diagnostic "invalid_input" code
+  | .error (.unsupported code) => diagnostic "unsupported" code
+  | .error (.inventory (.input (.limit n))) => failure "inconclusive" n
+  | .error (.inventory (.input (.invalid n))) => diagnostic "invalid_input" "status_grammar" n
+  | .error (.inventory (.mismatch code n)) => diagnostic "mismatch" code n
+  | .ok counts =>
+    IO.println (Json.mkObj [("status", toJson "accepted"), ("installed", toJson counts.installed),
+      ("components", toJson counts.components), ("edges", toJson counts.edges)]).compress
+    return 0
 
 def main (args : List String) : IO UInt32 := do
-  if let ["--check", file, projected, path, digest] := args then
-    return ← compareFile file projected path digest
+  if let ["--check", file, subject, path, digest] := args then
+    return ← compareFile file subject path digest
   let [file] := args | do
     IO.eprintln "usage: dpkg-reader STATUS"
     return 2

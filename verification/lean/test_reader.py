@@ -92,7 +92,7 @@ def main():
     registry = json.loads((here.parents[1]/'spec/profiles.json').read_bytes(), object_pairs_hook=unique_object)
     profile, = [p for p in registry['profiles'] if p['id'] == 'dpkg-status-inventory-v1']
     audited = [line.split("'")[1] for line in (here/'axioms.expected').read_text().splitlines()]
-    require(profile['inputTheorems'] + profile['candidateTheorems'] == audited, 'registry and audited input theorems disagree')
+    require(profile['inputTheorems'] + profile['candidateTheorems'] + profile['formalChecks'] == audited, 'registry and audited input theorems disagree')
     with tempfile.TemporaryDirectory() as root:
         for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 112)]:
             source = Path(root)/title

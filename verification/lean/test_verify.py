@@ -90,6 +90,15 @@ def reordered(data):
     return json.dumps(doc).encode()
 
 
+def spec_revision():
+    here = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
+                 '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
+        digest.update(hashlib.sha256((here/name).read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def exercise(args, root):
     source, sbom, report = root/'status', root/'input.json', root/'report.json'
     cmd = [args.verifier, '--profile', PROFILE, '--input', source, '--sbom', sbom]
@@ -102,11 +111,12 @@ def exercise(args, root):
         if args.validator is not None:
             args.validator.validate(doc)
         require(doc['status'] == status and doc['stage'] == 'pilot', (label, doc))
-        require(len(doc['specRevision']) == 64 and doc['verifierBuild']['readerSha256'] == args.reader_hash,
+        require(doc['specRevision'] == args.revision and
+                doc['verifierBuild'] == dict(readerSha256=args.reader_hash, launcherSha256=args.launcher_hash),
                 'missing build binding')
         if source.exists():
             require(doc['input']['sha256'] == sha(source.read_bytes()), 'input hash')
-        if source.exists() and sbom.exists():
+        if source.exists() and sbom.exists() and sbom.stat().st_size <= 128 * 1024 * 1024:
             require(doc['subject']['sha256'] == sha(sbom.read_bytes()), 'subject hash')
         verified = {c['dimension'] for c in doc['claims'] if c['status'] == 'verified'}
         if status == 'verified':
@@ -129,9 +139,14 @@ def exercise(args, root):
     source.write_bytes(original)
     sbom.write_bytes(reordered(good))
     check('reordered and renamed', 'verified', 2)
+    codes = {'duplicate-key': 'duplicate_key', 'escaped-key': 'duplicate_key',
+             'nan': 'non_json_number', 'no-components': 'invalid_components',
+             'extra-proof': 'evidence_count', 'bool-line': 'invalid_line', 'float-line': 'invalid_line'}
     for label, data, status in changes(good):
         sbom.write_bytes(data)
         result = check(label, status)
+        if label in codes:
+            require(result['diagnostics'][0]['code'] == codes[label], (label, result['diagnostics']))
         if label in ('digest', 'missing', 'endpoint'):
             require(result['diagnostics'][0]['line'] in (1, 6), f'{label} has no location')
         rejected += 1
@@ -148,6 +163,12 @@ def exercise(args, root):
     source.write_bytes(original)
     sbom.unlink()
     check('absent subject', 'inconclusive')
+    with sbom.open('wb') as stream:
+        stream.write(good)
+        stream.truncate(128 * 1024 * 1024 + 1)
+    oversized = check('subject byte limit', 'inconclusive')
+    require(oversized['diagnostics'][0]['code'] == 'byte_limit' and
+            oversized['subject']['sha256'] is None, 'accepted a truncated snapshot')
     sbom.write_bytes(good)
     result = subprocess.run(cmd+['--report', source], capture_output=True, timeout=10)
     require(result.returncode == 2 and source.read_bytes() == original, 'overwrote input')
@@ -186,6 +207,8 @@ if __name__ == '__main__':
         options.validator = Draft202012Validator(schema)
     options.ravel = options.ravel.resolve(strict=True)
     options.verifier = options.verifier.resolve(strict=True)
+    options.revision = spec_revision()
+    options.launcher_hash = sha(options.verifier.read_bytes())
     with options.verifier.with_name('dpkg-reader').open('rb') as reader:
         options.reader_hash = hashlib.file_digest(reader, 'sha256').hexdigest()
     with tempfile.TemporaryDirectory() as work:

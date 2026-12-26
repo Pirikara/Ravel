@@ -52,6 +52,28 @@ The scanner should diagnose its health separately. Health is outside the claims.
   `inconclusive`, never a verified prefix. Other database layouts, status.d
   fragments, combined documents and OCI images are outside this profile.
 
+## Native document grammar
+
+Consume one complete UTF-8 JSON value without a byte order mark. Allow
+space, tab, CR and LF between tokens. Decode escapes before comparing keys
+by Unicode scalar sequence. Require valid surrogate pairs and reject lone
+surrogates, unescaped controls and repeated keys in every object, including
+objects outside the projection. A number has an optional minus, a zero or
+a nonzero decimal digit followed by digits, an optional fraction and an
+optional signed exponent. A decimal point or exponent marker requires digits.
+Preserve number spelling until field interpretation.
+
+Require string fields `schemaVersion` equal to `0.1`, `coverage.manager`
+equal to `dpkg` and `source`. Read the complete `components` and `edges`
+arrays. A component has string fields `id`, `kind`, `context`, `name`,
+`version` and `platform` plus a singleton `evidence` array. An edge has
+string fields `from`, `to` and nonempty `kind`. An omitted `condition`
+means the empty string. If present it must be a string. An installed edge
+has an evidence object. Each required evidence object has exactly four
+strings (`collector`, `method`, `inputPath`, `inputDigest`) and a positive
+integer `line` in decimal without fraction or exponent. Other fields must
+parse but make no claims under this profile.
+
 ## Correspondence
 
 Derive a row for every selected stanza with the exact name, version,
