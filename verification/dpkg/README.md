@@ -96,8 +96,10 @@ document on that input or inconclusive report fails the experiment.
 The report separates four measurements.
 
 - `go` lists failed tests in the dpkg collector package and the selected
-  integration tests (`TestDpkg*` and the dpkg schema fixtures). Other Go tests
-  run in normal CI only.
+  integration tests (`TestDpkg*` and the dpkg schema fixtures). The integration
+  tests mark unexpected nonzero scans with `scan failed:`. These appear under
+  `goScanErrors` and earn no credit. Parent failures propagated from subtests
+  are excluded. Other Go tests run in normal CI only.
 - `fixed` lists failures on the 20 original positive examples. A scan error
   is recorded separately and earns no credit for detecting an incorrect SBOM.
 - `documents` records the explicit row comparison, Go reference result and

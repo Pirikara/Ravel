@@ -135,7 +135,10 @@ func TestDpkgExplicitStatusFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "status")
 	qualityWrite(t, file, []byte("Package: liba\nStatus: hold ok installed\nVersion: 2\nArchitecture: arm64\n"))
 	doc, out, code := ociTestScan(t, file, "--manager", "dpkg")
-	if code != 0 || len(doc.Components) != 1 || doc.Components[0].Name != "liba" || len(doc.Edges) != 1 || doc.Edges[0].Kind != "installed" {
+	if code != 0 {
+		t.Fatalf("dpkg status scan failed: exit %d: %s", code, out)
+	}
+	if len(doc.Components) != 1 || doc.Components[0].Name != "liba" || len(doc.Edges) != 1 || doc.Edges[0].Kind != "installed" {
 		t.Fatal(code, out, doc)
 	}
 	if _, _, code := ociTestScan(t, file); code != 2 {

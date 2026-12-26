@@ -36,9 +36,18 @@ def build(path, package, env=None):
         raise RuntimeError(result.stderr.decode(errors='replace')[-500:])
 
 
+def split_failures(events, failed):
+    # go test also fails the parent of a failed subtest. Counting the parent
+    # again would turn a scan error into a second, apparent assertion failure.
+    parents = {name.rpartition('/')[0] for name in failed}
+    leaves = set(failed) - parents
+    scans = {e['Test'] for e in events if e.get('Test') in leaves and 'scan failed:' in e.get('Output', '')}
+    return sorted(leaves - scans), sorted(scans)
+
+
 def go_tests(env):
-    """Only named assertion failures count. Broken builds and timeouts invalidate the run."""
-    failures = []
+    """Separate nonzero scans from other named test failures."""
+    failures, scans = [], []
     for package, pattern in [('./internal/collectors/dpkg', '.'), ('./integration', INTEGRATION)]:
         result = command(['go', 'test', '-count=1', '-json', '-run', pattern, package], env)
         events = [json.loads(line) for line in result.stdout.splitlines()]
@@ -48,8 +57,10 @@ def go_tests(env):
                 or result.returncode != int(bool(failed))
                 or any(e['Action'] == 'build-fail' or 'panic:' in e.get('Output', '') for e in events)):
             raise RuntimeError(f'cannot score {package}: {result.stderr[-350:]} {result.stdout[-350:]}')
-        failures.extend(failed)
-    return failures
+        other, scan_errors = split_failures(events, failed)
+        failures.extend(other)
+        scans.extend(scan_errors)
+    return failures, scans
 
 
 def inputs():
@@ -106,7 +117,8 @@ def overlay(work, source, seed):
 def collect(work, cli, label, seed, fixed, source, candidate):
     env = overlay(work, COLLECTOR.read_text(), seed)
     build(cli, './cmd/ravel', env)
-    return dict(label=label, go=go_tests(env), fixed=fixed_suite(cli, source, candidate, fixed))
+    failures, scans = go_tests(env)
+    return dict(label=label, go=failures, goScanErrors=scans, fixed=fixed_suite(cli, source, candidate, fixed))
 
 
 def additional_inputs(args):
@@ -183,7 +195,7 @@ def altered_documents(verifier, ref, cli, source, candidate, case):
 def evaluate(row):
     errors = []
     if row['label'] == CONTROL:
-        if row['go'] or row['fixed'] or any(d['tableRejected'] for d in row['documents']):
+        if row['go'] or row['goScanErrors'] or row['fixed'] or any(d['tableRejected'] for d in row['documents']):
             errors.append('unmodified CLI failed its baseline')
     elif not any(d['case'] == row['trigger'] and d['tableRejected'] for d in row['documents']):
         errors.append('source edit did not produce an incorrect trigger')
@@ -203,7 +215,8 @@ def summarize(rows):
     print(f'Go の対象テストで {count-len(missed)}/{count} 種類、固定正例の照合で {count-len(fixed_missed)}/{count} 種類を検出。')
     print(f'どちらでも誤出力を検出できなかった変更は {len(old_missed)} 種類。' + ', '.join(old_missed))
     scans = sum(reason == 'scan_error' for r in tests for _, reason in r['fixed'])
-    print(f'固定正例で SBOM が出なかった {scans} 回は照合による検出に含めていません。')
+    go_scans = sum(len(r['goScanErrors']) for r in tests)
+    print(f'スキャン失敗（Go 統合テスト {go_scans} 件、固定正例 {scans} 件）は検出数から除いています。')
     for key, title in [('reference', 'Go 参照実装'), ('verifier', '独立検証器')]:
         hits = sum(any(d['case'] == r['trigger'] and d['tableRejected'] and d[key]
                        for d in r['documents']) for r in tests)

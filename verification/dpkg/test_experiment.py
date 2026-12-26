@@ -27,12 +27,20 @@ class ExperimentTest(unittest.TestCase):
         for key in ['tableRejected', 'reference', 'verifier']:
             self.assertTrue(ex.evaluate(dict(row, documents=[dict(doc, **{key: False})])))
 
+    def test_scan_error_does_not_count_through_parent(self):
+        failed = ['TestSchema', 'TestSchema/dpkg']
+        events = [dict(Test=failed[1], Output='scan failed: exit status 1')]
+        self.assertEqual(ex.split_failures(events, failed), ([], [failed[1]]))
+        failed.append('TestSchema/other')
+        self.assertEqual(ex.split_failures(events, failed), ([failed[2]], [failed[1]]))
+
     def test_correct_control_required(self):
         doc = dict(case='mixed', tableRejected=False, reference=False, verifier=False)
-        row = dict(label=ex.CONTROL, go=[], fixed=[], documents=[doc])
+        row = dict(label=ex.CONTROL, go=[], goScanErrors=[], fixed=[], documents=[doc])
         self.assertEqual(ex.evaluate(row), [])
         self.assertTrue(ex.evaluate(dict(row, documents=[dict(doc, verifier=True)])))
         self.assertTrue(ex.evaluate(dict(row, go=['TestDpkg'])))
+        self.assertTrue(ex.evaluate(dict(row, goScanErrors=['TestDpkg'])))
 
     def test_report_must_bind_both_files(self):
         report = dict(input=dict(sha256=baseline.digest(b'input')), subject=dict(sha256=baseline.digest(b'doc')),
