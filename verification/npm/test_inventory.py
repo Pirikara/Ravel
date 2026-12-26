@@ -80,6 +80,11 @@ class InventoryTest(unittest.TestCase):
             doc['packages'][NESTED].update(override)
             with self.subTest(override=override), self.assertRaises(Unsupported):
                 inventory(encode(doc))
+        for selector in ('npm:other@1', 'file:./other', 'workspace:*', 'org/repo', 'git+ssh://example.test/p'):
+            doc = sample()
+            doc['packages']['']['dependencies'] = {'app': selector}
+            with self.subTest(selector=selector), self.assertRaises(Unsupported):
+                inventory(encode(doc))
         for version in (1, 4):
             with self.assertRaises(Unsupported):
                 inventory(encode(dict(sample(), lockfileVersion=version)))
@@ -116,6 +121,8 @@ class InventoryTest(unittest.TestCase):
                 evidence[key] = False if key == 'line' else 'other'
             with self.subTest(label=label), self.assertRaises(Mismatch):
                 compare(raw, encode(doc), LOCK)
+        with self.assertRaises(Mismatch):
+            compare(raw, encode(good), 'other/package-lock.json')
         with self.assertRaises(Invalid):
             compare(raw, br'{"compon\u0065nts":[],'+encode(good)[1:], LOCK)
 

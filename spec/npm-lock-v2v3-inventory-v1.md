@@ -24,6 +24,9 @@ The profile does not validate the resource behind that address.
 One unsupported entry excludes the entire case. This includes workspaces,
 link records, bundled or patched records, aliases, Git and local resolutions,
 other placements, version spellings and other lockfile generations.
+For dependency selectors in the packages map, a colon, slash or leading
+`git@` puts the whole lock outside the subset. Version ranges in these
+declarations are never resolved or used to infer a package version.
 Missing required structures, non-object records and missing versions are
 invalid. Require complete UTF-8 JSON with unique decoded keys throughout
 both files. Reject unpaired surrogates, non-finite numbers and a BOM.

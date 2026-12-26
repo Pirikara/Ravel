@@ -71,6 +71,15 @@ def inventory(raw):
             raise Invalid('malformed package record')
         if {'link', 'workspaces', 'patched', 'inBundle'} & record.keys():
             raise Unsupported('special package record')
+        for group in ('dependencies', 'optionalDependencies', 'devDependencies', 'peerDependencies'):
+            declarations = record.get(group, {})
+            if not isinstance(declarations, dict):
+                raise Invalid('malformed declaration group')
+            for selector in declarations.values():
+                if not isinstance(selector, str):
+                    raise Invalid('malformed dependency selector')
+                if ':' in selector or '/' in selector or selector.startswith('git@'):
+                    raise Unsupported('dependency protocol, alias or path')
         if location == '':
             continue
         name = package_name(location)
