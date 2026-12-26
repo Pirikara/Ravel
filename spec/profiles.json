@@ -17,6 +17,7 @@
         "Dpkg.unique_keys",
         "Dpkg.ordered_lines"
       ],
+      "candidateTheorems": ["Dpkg.check_iff"],
       "formalChecks": []
     }
   ]
