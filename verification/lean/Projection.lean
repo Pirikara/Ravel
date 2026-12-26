@@ -110,17 +110,21 @@ def bound (v : Value) (d : Candidate) (src : Source) : Bool :=
       text (.obj fs) "path" == some src.path && text (.obj fs) "digest" == some src.digest
   | _ => false
 
+/-- Release the JSON tree before checking rows, preserving diagnostic order. -/
+@[noinline] def checkProjected (status : ByteArray) (src : Source)
+    (d : Candidate) (snapshotOK : Bool) : Except Error Counts :=
+  match check status src d with
+  | .error e => .error (.inventory e)
+  | .ok n =>
+    if snapshotOK then .ok ⟨n, d.components.length, d.edges.length⟩
+    else .error (.inventory (.mismatch "input_snapshot" 0))
+
 def verify (status subject : ByteArray) (src : Source) : Except Error Counts :=
   match Native.parse subject with
   | .error code => .error (.invalid code)
   | .ok v =>
     match project v with
     | none => .error (classify v)
-    | some d =>
-      match check status src d with
-      | .error e => .error (.inventory e)
-      | .ok n =>
-        if bound v d src then .ok ⟨n, d.components.length, d.edges.length⟩
-        else .error (.inventory (.mismatch "input_snapshot" 0))
+    | some d => checkProjected status src d (bound v d src)
 
 end Native

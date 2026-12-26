@@ -81,7 +81,7 @@ private theorem bound_iff (v d src) : bound v d src = true ↔ Bound v d src := 
 theorem verify_iff (b j src) :
     (∃ n, verify b j src = .ok n) ↔ CorrectDocument b j src := by
   simp only [CorrectDocument, ← Native.parse_iff, ← project_iff, ← bound_iff, ← check_iff]
-  unfold verify
+  unfold verify checkProjected
   split <;> try grind
   split <;> try grind
   split <;> try grind

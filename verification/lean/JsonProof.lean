@@ -29,7 +29,7 @@ theorem unique_iff (xs : Fields) :
   simp [Dpkg.distinct_iff]
 
 private theorem started {r t s} (h : startValue r t = some s) : Start r t s := by
-  cases t <;> simp [startValue] at h <;> subst s <;> constructor
+  cases t <;> simp [startValue, share_eq] at h <;> subst s <;> constructor
 
 theorem advance_iff (s : State) (t : Token) (u : State) :
     advance s t = some u ↔ Move s t u := by
@@ -53,7 +53,7 @@ theorem advance_iff (s : State) (t : Token) (u : State) :
     · contradiction
   · intro h
     cases h with
-    | value hs | first hs => cases hs <;> rfl
+    | value hs | first hs => cases hs <;> simp [advance, startValue, share_eq]
     | object hu => simp only [advance, unique_iff, if_pos hu]
     | key => simp [advance, share_eq]
     | _ => simp [advance]

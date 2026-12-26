@@ -6,7 +6,8 @@ open Dpkg Lean
 /-- Bound allocation even if the file changes size between reads. -/
 private def readInput (file : System.FilePath) : IO ByteArray :=
   IO.FS.withFile file .read fun h => do
-    let mut bytes := ByteArray.empty
+    let capacity := min (← file.metadata).byteSize.toNat sourceLimit
+    let mut bytes := ByteArray.emptyWithCapacity capacity
     repeat
       let chunk ← h.read (64 * 1024)
       if chunk.isEmpty then break
