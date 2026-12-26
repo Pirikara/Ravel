@@ -50,7 +50,9 @@ Deno is independent. Check the following conventional inputs separately.
 ## Claims and assumptions
 
 Compare the multiset of manager and primary source paths with coverage inputs,
-or with the single document scope. Read all selected blobs from Git and
+or with the single document scope. Count only listed entrypoint names, including
+unexpected routes for excluded and lower-priority paths. An unlisted legacy
+Gradle lock can coexist with a unified lock. Read all selected blobs from Git and
 validate their object IDs. Require at least one route. Unavailable objects
 and resource limits are inconclusive. Limits are 500,000 entries, depth 128,
 128 MiB of Git objects, 128 MiB of cumulative path bytes and 4,096 route

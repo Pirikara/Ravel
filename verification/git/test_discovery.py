@@ -218,6 +218,26 @@ class Discovery(unittest.TestCase):
         self.scan()
         self.assertEqual(self.verify()['npmLocks'], 0)
 
+    def test_legacy_gradle_alongside_unified(self):
+        self.file('gradle.lockfile', 'example:core:1=compileClasspath\n')
+        self.file('gradle/dependency-locks/runtimeClasspath.lockfile', 'example:core:1\n')
+        doc = self.scan()
+        self.assertEqual(len(doc['coverage']['inputs']), 2)
+        self.assertEqual(self.verify()['selectedInputs'], 1)
+        doc['coverage']['inputs'].append(dict(manager='gradle', source='fixtures/gradle.lockfile'))
+        self.verify('mismatch', doc, code='git_unexpected_route')
+
+    def test_legacy_npm(self):
+        self.file('package-lock.json', {'lockfileVersion': 1, 'dependencies': {'alpha': {'version': '1.0.0'}}})
+        self.scan()
+        self.verify('unsupported', code='lockfile_version')
+
+    def test_wrong_npm_collector(self):
+        self.file('package-lock.json', LOCK)
+        doc = self.scan()
+        doc['components'][0]['evidence'][0]['collector'] = 'npm-lock-v1'
+        self.verify('mismatch', doc)
+
     def test_unsupported_child(self):
         self.file('app/package-lock.json', LOCK)
         self.file('empty/package-lock.json', dict(EMPTY, lockfileVersion=4))

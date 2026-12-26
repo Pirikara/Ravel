@@ -233,6 +233,15 @@ def string(obj, key):
     return value
 
 
+def listed(path):
+    # Consider the filename even in excluded directories and shadowed slots.
+    # Other formats served by the same manager are outside this contract.
+    name = path.rsplit('/', 1)[-1]
+    return direct(name) is not None or any(
+        path == entry or path.endswith('/'+entry)
+        for options in PRIORITY.values() for entry in options)
+
+
 def routes(doc, expected, ignored, companions):
     coverage = doc.get('coverage')
     require(isinstance(coverage, dict), 'invalid_candidate', 'invalid_input')
@@ -245,10 +254,9 @@ def routes(doc, expected, ignored, companions):
         require(not scopes, 'git_scope')
         scopes = [dict(coverage, source=source)]
     actual = Counter()
-    managers = set(DIRECT.values()) | set(PRIORITY) | {'uv', 'bundler', 'requirements'}
     for row in scopes:
         path, manager = string(row, 'source'), string(row, 'manager')
-        if manager in managers or path in expected or path in ignored:
+        if listed(path):
             actual[path, manager] += 1
     wanted = Counter(expected.items())
     for difference, code in ((wanted-actual, 'git_missing_route'), (actual-wanted, 'git_unexpected_route')):
@@ -284,12 +292,15 @@ def check_packages(doc, expected, files, blobs, work, execute, deadline):
         evidence = records(c, 'evidence')
         for e in evidence:
             path = string(e, 'inputPath')
-            if e.get('collector') == 'npm-lock' or path in npm:
-                require(path in npm and e.get('collector') == 'npm-lock', 'git_npm_scope')
-                if c.get('kind') == 'application' and e.get('pointer') == '/packages':
-                    continue
-                require(len(evidence) == 1, 'git_npm_evidence')
-                npm[path].append(c)
+            if path not in npm:
+                require(e.get('collector') != 'npm-lock', 'git_npm_scope')
+                continue
+            if c.get('kind') == 'application' and e.get('pointer') == '/packages' and e.get('collector') == 'npm-lock':
+                continue
+            # Keep the entire original evidence array. The child checks lock
+            # support first, then the collector name and evidence cardinality.
+            npm[path].append(c)
+            break
     placements = 0
     for path, components in npm.items():
         require(time.monotonic() < deadline, 'git_time', 'inconclusive')
