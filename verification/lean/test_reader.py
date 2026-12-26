@@ -6,9 +6,30 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dpkg'))
 from baseline import cases, require, snapshot_rows, unique_object
+
+
+class Failure(NamedTuple):
+    line: int
+    status: str = 'invalid_input'
+
+
+def fixed_inputs():
+    # Physical syntax errors point at the bad line. Stanza errors point at its start.
+    lines = {
+        'empty': 1, 'orphan': 1, 'duplicate': 6, 'duplicate-field': 5,
+        'bad-field': 5, 'bad-field-name': 5, 'non-ascii-separator': 1,
+        'continued-package': 2, 'continued-version': 5, 'continued-arch': 4,
+        'missing-Package': 1, 'missing-Status': 1, 'missing-Architecture': 1,
+        'missing-Version': 1, 'invalid-flag': 1, 'invalid-state': 1,
+        'invalid-selection': 1, 'invalid-short': 1, 'invalid-extra': 1, 'invalid-continued': 3,
+    }
+    for label, data, rows in cases():
+        yield label, data, Failure(lines.pop(label)) if rows is None else rows
+    require(not lines, f'unused error expectations {lines}')
 
 
 def run(cli, source, label, data, rows):
@@ -16,11 +37,9 @@ def run(cli, source, label, data, rows):
         source.write_bytes(data)
     result = subprocess.run([cli, source], capture_output=True, timeout=30)
     doc = json.loads(result.stdout, object_pairs_hook=unique_object)
-    if rows is None or rows == 'inconclusive':
-        status = 'invalid_input' if rows is None else rows
-        require(result.returncode == 1 and doc.get('status') == status
-                and type(doc.get('line')) is int and 'rows' not in doc,
-                f'{label}: expected {status}, got {result.stdout[:200]!r}')
+    if isinstance(rows, Failure):
+        require(result.returncode == 1 and doc == rows._asdict() and type(doc.get('line')) is int,
+                f'{label}: expected {rows}, got {result.stdout[:200]!r}')
     else:
         expected = [dict(name=name, version=version, arch=arch, line=line)
                     for name, version, arch, line in rows]
@@ -32,19 +51,20 @@ def run(cli, source, label, data, rows):
 def boundaries():
     base = b'Package: liba\nStatus: hold ok installed\nVersion: 1\nArchitecture: all\n'
     row = ('liba', '1', 'all', 1)
-    yield 'missing-file', None, 'inconclusive'
+    yield 'missing-file', None, Failure(0, 'inconclusive')
     for bad in (b'\xef\xbb\xbf', b'Note: x\x00y\n', b'Note: \xff\n', b'Note: x\ry\n',
-                b'#bad: x\n', b'-bad: x\n', b'Note: x\nNOte: y\n'):
-        yield repr(bad), bad+base, None
-    yield 'bare-final-cr', base[:-1]+b'\r', None
-    yield 'late-error', base+b'\nStatus: invalid\n', None
-    yield 'nonadjacent-duplicate', base+b'\nStatus: purge ok not-installed\n\n'+base, None
-    yield 'blank-only', b'\t \r\n \n', None
+                b'#bad: x\n', b'-bad: x\n'):
+        yield repr(bad), bad+base, Failure(1)
+    yield 'folded-duplicate', b'Note: x\nNOte: y\n'+base, Failure(2)
+    yield 'bare-final-cr', base[:-1]+b'\r', Failure(4)
+    yield 'late-error', base+b'\nStatus: invalid\n', Failure(6)
+    yield 'nonadjacent-duplicate', base+b'\nStatus: purge ok not-installed\n\n'+base, Failure(8)
+    yield 'blank-only', b'\t \r\n \n', Failure(3)
     yield 'removed-no-identity', b'Status: purge ok config-files', []
     yield 'unknown-field', 'Note: café\n next\n'.encode()+base, [row]
-    yield 'one-letter-name', base.replace(b'liba', b'x'), None
+    yield 'one-letter-name', base.replace(b'liba', b'x'), Failure(1)
     for v in ('2:1:2', '2:', 'a:1', '-1', '1-', 'v2', '1_2', '1-2_3', '2.á'):
-        yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), None
+        yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), Failure(1)
     for v in ('1', '0:1.2.3', '2:1.0-rc1-2+b1', '1.0~beta-3'):
         yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), [('liba', v, 'all', 1)]
     for a, b, c in itertools.product(
@@ -56,10 +76,10 @@ def boundaries():
     limit = 2*1024*1024
     line = b'X:'+b'x'*(limit-4)
     yield 'line-under', base+line+b'\n', [row]
-    yield 'line-at', base+line+b'\r\n', 'inconclusive'
+    yield 'line-at', base+line+b'\r\n', Failure(5, 'inconclusive')
     stanzas = b'Status: purge ok config-files\n\n'*200000
     yield 'stanzas-at', stanzas, []
-    yield 'stanzas-over', stanzas+base, 'inconclusive'
+    yield 'stanzas-over', stanzas+base, Failure(400001, 'inconclusive')
 
 
 def main():
@@ -74,7 +94,7 @@ def main():
     audited = [line.split("'")[1] for line in (here/'axioms.expected').read_text().splitlines()]
     require(profile['inputTheorems'] == audited, 'registry and audited input theorems disagree')
     with tempfile.TemporaryDirectory() as root:
-        for title, tests, total in [('Fixed inputs', cases(), 40), ('Reader boundaries', boundaries(), 112)]:
+        for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 112)]:
             source = Path(root)/title
             count = 0
             for label, data, rows in tests:
