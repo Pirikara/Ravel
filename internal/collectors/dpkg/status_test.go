@@ -50,6 +50,8 @@ func TestStatusFieldBoundaries(t *testing.T) {
 		{"1.0", "2147483648:1"},
 		{"1.0", "1.2.3:4"},
 		{"1.0", "1.0-"},
+		{"1.0", "-1"},
+		{"1.0", "1:-1"},
 		{"1.0", "1.0-1:1"},
 		{"1.0", "1:"},
 		{"1.0", ":1"},
@@ -89,7 +91,7 @@ func TestSingleStatusDigest(t *testing.T) {
 }
 
 func TestVersionWarningsPreserveInventory(t *testing.T) {
-	for _, version := range []string{"v1", "1_2"} {
+	for _, version := range []string{"v1", "1_2", "--1", "1:--1"} {
 		raw := []byte("Package: liba\nArchitecture: amd64\nVersion: " + version + "\nStatus: install ok installed")
 		doc, err := CollectBytes(raw, "status", "example")
 		if err != nil || len(doc.Components) != 1 || doc.Components[0].Version != version {

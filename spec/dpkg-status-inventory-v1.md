@@ -50,7 +50,8 @@ The scanner should diagnose its health separately. Health is outside the claims.
   a digit. It can contain ASCII letters, digits, dots, plus signs, tildes
   and, after an explicit epoch, colons. This last rule follows deb-version(7)
   where the Policy character list differs. Split the optional nonempty revision
-  at the last hyphen. Earlier hyphens belong to the upstream part. The revision
+  at the last hyphen. An empty upstream part
+  (`-1` or `1:-1`) is invalid. Earlier hyphens belong to the upstream part. The revision
   allows ASCII letters, digits, dots, plus signs and tildes. No whitespace.
   Spellings such as `v1` and `1_2` which dpkg reads with a warning are
   `unsupported` in this profile. The same applies to other unsupported

@@ -60,7 +60,9 @@ def versionStatus (v : String) : VersionStatus := Id.run do
   if rest.isEmpty || rest.any hspace then return .invalid
   let rev := rest.takeRightWhile (· != '-')
   let plain := fun (c : Char) => c.isAlphanum || ".+~".contains c
-  if rev.isEmpty then return .invalid
+  -- Only the last hyphen separates a revision. In "--1" the upstream
+  -- is "-" (a warning), whereas in "-1" it is empty (a parse error).
+  if rev.isEmpty || (rest.front == '-' && rest == "-" ++ rev) then return .invalid
   if rev != rest && !rev.all plain then return .unsupported
   if !rest.front.isDigit || !rest.all (fun c => plain c || c == '-' || (hasEpoch && c == ':')) then
     return .unsupported
