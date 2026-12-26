@@ -57,9 +57,10 @@ def unique(pairs):
     return obj
 
 
-def decode(data):
+def decode(data, *, parse_int=int, parse_float=float):
     try:
         doc = json.loads(data.decode('utf-8'), object_pairs_hook=unique,
+                         parse_int=parse_int, parse_float=parse_float,
                          parse_constant=lambda _: invalid('non_json_number'))
         # Reject unpaired surrogate escapes even in unscored fields.
         json.dumps(doc, ensure_ascii=False, allow_nan=False).encode('utf-8')

@@ -25,6 +25,7 @@ var samples = []sample{
 	{"busybox", "linux/amd64", "sha256:aa0fa572d0630601cc88d8f42cd617c4703cef2448bef4a1dbfdcd7c64c39e8a"},
 	{"debian", "linux/arm64/v8", "sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7"},
 	{"debian", "linux/amd64", "sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea"},
+	{"nginx", "linux/arm64/v8", "sha256:63ffc0d1f14e4082b832c6a42e606e9a0384a526f16ddd720af7c1f018f2f7c4"},
 }
 
 func replay(s sample, cli, verifier string) error {

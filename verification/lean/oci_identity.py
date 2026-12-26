@@ -28,6 +28,15 @@ def require(condition, code, status='invalid_input'):
         raise Rejected(status, code)
 
 
+def metadata_number(token):
+    # Only schema versions and byte counts are inspected. Keep other JSON
+    # numbers opaque without rounding or exceeding Python's conversion limits.
+    # A tuple cannot be mistaken for a JSON string, array or integer.
+    if re.fullmatch(r'0|[1-9][0-9]{0,19}', token):
+        return int(token)
+    return (token,)
+
+
 def descriptor(item, supported):
     require(isinstance(item, dict), 'descriptor')
     require(item.get('mediaType') in supported, 'media_type', 'unsupported')
@@ -133,7 +142,7 @@ def prepare(args, source, work, decode, stamp):
         if item is not None:
             require('sha256:' + digest == item['digest'], 'blob_digest')
         source['sha256' if name == 'manifest' else name+'Sha256'] = digest
-        obj = decode(data)
+        obj = decode(data, parse_int=metadata_number, parse_float=metadata_number)
         require(isinstance(obj, dict), 'metadata_object')
         (work/name).write_bytes(data)
         return obj

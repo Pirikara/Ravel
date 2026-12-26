@@ -149,6 +149,54 @@ class Identity(unittest.TestCase):
                 self.sbom.write_bytes(encode(altered))
                 self.verify('mismatch', code='oci_identity')
 
+    def test_reader_measurement_binding(self):
+        # The launcher rejects many inconsistencies before Lean sees them.
+        # Exercise the packaged reader independently with fixed measurements.
+        doc = self.scan()
+        index = json.loads(self.index.read_bytes())
+        manifest = json.loads((self.blobs/self.pin['digest'][7:]).read_bytes())
+        config = json.loads((self.blobs/self.config['digest'][7:]).read_bytes())
+        measured = [self.pin['digest'], 'amd64', '', self.pin['digest'], self.config['digest']]
+        for layer, diff in zip(self.layers, self.diffs, strict=True):
+            measured.extend([layer['mediaType'], layer['digest'], str(layer['size']), diff])
+
+        def check(inputs, params, valid=False):
+            paths = [self.root/name for name in ('index', 'manifest', 'config', 'subject')]
+            for file, value in zip(paths, inputs, strict=True):
+                file.write_bytes(encode(value))
+            proc = subprocess.run([VERIFY.with_name('dpkg-reader'), '--check-oci', *paths, *params],
+                                  cwd=self.root, timeout=30, capture_output=True)
+            self.assertEqual(proc.returncode, 0 if valid else 1, proc)
+            self.assertEqual(json.loads(proc.stdout)['status'], 'accepted' if valid else 'mismatch')
+
+        original = (index, manifest, config, doc)
+        check(original, measured, valid=True)
+        for n, arg in enumerate(measured):
+            with self.subTest(argument=n):
+                changed = measured.copy()
+                changed[n] = arg + '0'
+                check(original, changed)
+        for change in ('layers', 'order', 'platform', 'diffs', 'ambiguity', 'count', 'size', 'snapshot'):
+            with self.subTest(change=change):
+                idx, man, cfg, sbom = deepcopy(original)
+                if change == 'layers':
+                    man['layers'].clear()
+                elif change == 'order':
+                    man['layers'].reverse()
+                elif change == 'platform':
+                    cfg['architecture'] = 'arm64'
+                elif change == 'diffs':
+                    cfg['rootfs']['diff_ids'].reverse()
+                elif change == 'ambiguity':
+                    idx['manifests'].append(idx['manifests'][0])
+                elif change == 'count':
+                    cfg['rootfs']['diff_ids'].append(self.diffs[0])
+                elif change == 'size':
+                    idx['manifests'][0]['size'] += 1
+                else:
+                    sbom['inputSnapshots'].reverse()
+                check((idx, man, cfg, sbom), measured)
+
     def test_exact_platform(self):
         arm = dict(self.image(ARM), platform=ARM, artifactType=IMAGE+'config.v1+json')
         amd = dict(self.pin, platform=AMD)
@@ -179,6 +227,22 @@ class Identity(unittest.TestCase):
         self.write_index(self.pin)
         self.scan()
         self.verify('verified')
+
+    def test_metadata_number_tokens(self):
+        self.scan()
+        original = self.index.read_bytes()
+        self.index.write_bytes(b'{"extension":[1e999,' + b'9'*5000 + b'],' + original[1:])
+        self.verify('verified')
+        for value in (b'NaN', b'Infinity', b'-Infinity'):
+            self.index.write_bytes(b'{"extension":' + value + b',' + original[1:])
+            self.verify('invalid_input', code='non_json_number')
+        self.index.write_bytes(b'{"extension":"\\ud800",' + original[1:])
+        self.verify('invalid_input', code='malformed_json')
+        self.index.write_bytes(original.replace(b'"schemaVersion":2', b'"schemaVersion":2e0'))
+        self.verify('invalid_input', code='index_schema')
+        size = str(self.pin['size']).encode()
+        self.index.write_bytes(original.replace(b'"size":' + size, b'"size":1e999'))
+        self.verify('invalid_input', code='descriptor_size')
 
     def test_input_errors(self):
         self.scan()
