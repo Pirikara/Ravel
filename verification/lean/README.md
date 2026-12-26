@@ -1,4 +1,4 @@
-# Independent dpkg inventory verifier
+# Independent inventory verifier
 
 The offline verifier checks the installed occurrences, record evidence and
 installed edges of a single native Ravel JSON 0.1 document against one
@@ -6,6 +6,10 @@ status database. The [versioned profile](../../spec/dpkg-status-inventory-v1.md)
 covers the recorded inventory only. Verification is a separate command.
 Its version 2 report uses the stage `formal`. Historical pilot reports
 retain their original scope and schema.
+
+For npm, select the [draft v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1.md).
+The launcher and report schema support both profiles. The archive and
+reader retain their existing names for compatibility.
 
 ## Use the workflow artifact
 
@@ -41,10 +45,23 @@ ravel scan status --manager dpkg --format ravel-json --output result.json
   --input status --sbom result.json --report verification.json
 ```
 
+For a supported npm lockfile, run
+
+```sh
+ravel scan package-lock.json --format ravel-json --output result.json
+"$out/ravel-verify" --profile npm-lock-v2v3-inventory-v1 \
+  --input package-lock.json --sbom result.json --report verification.json
+```
+
+The npm report uses stage `draft` and counts logical placements, including
+separate occurrences of the same name and version. It requires a matching
+input snapshot in every case. It leaves dependency edges, the root project
+and installation status unchecked.
+
 Keep `ravel-verify` beside `dpkg-reader`. To check a relocated snapshot,
 pass `--source-path` with the exact original scan argument, including any
 relative path segments. This is a logical name supplied independently of
-the candidate. Only `--input` selects the file to read. For an empty inventory use a scan
+the candidate. Only `--input` selects the file to read. For an empty dpkg inventory use a scan
 that includes `inputSnapshots`. Older nonempty documents still have a
 digest on each package and installed edge. Omit `--report`
 to print JSON to stdout.
@@ -56,10 +73,12 @@ Always check the exit code. Discard previous reports after any failed run.
 Treat missing results as inconclusive.
 
 The [report schema](report.schema.json) includes SHA-256 digests of the
-two snapshots and executable files. The spec revision hashes the concatenated
+two snapshots and executable files. The dpkg spec revision hashes the concatenated
 binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
 JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
-in that order. Digests may be absent when a file cannot
+in that order. For npm the order is JsonLex.lean, JsonGrammar.lean,
+NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
+and the registry. Digests may be absent when a file cannot
 be read. Diagnostics report the first failure with a line hint where
 available (zero otherwise). Reports never reuse an earlier decision.
 On failure the implicated dimension can be marked `mismatch`. The others
@@ -71,6 +90,7 @@ remain `not_checked` without a claim of partial success.
 python3 -B verification/lean/test_reader.py "$out/dpkg-reader"
 python3 -B verification/lean/test_native.py "$(command -v ravel)" "$out/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$(command -v ravel)" "$out/ravel-verify"
+python3 -B verification/npm/test_inventory.py "$(command -v ravel)" "$out/ravel-verify" --mutations
 ```
 
 The reader and verifier tests accept `--snapshots DIRECTORY` to replay
@@ -89,7 +109,25 @@ limit or read failure. A zero error line means no line is available.
 Exit 2 indicates incorrect invocation. Missing output, a crash or any
 unrecognized response gives no result. Only use an immutable input.
 
-## What the proofs cover
+## npm placement proof
+
+[NpmSpec.lean](NpmSpec.lean) defines the path grammar, population and
+evidence relation. [NpmProof.lean](NpmProof.lean) connects these to
+[Npm.lean](Npm.lean). Both JSON inputs pass through the same proved
+byte parser. The independent Python baseline exercises the external
+format interpretation.
+
+- `leaf_iff` covers all ordinary and scoped ancestor steps.
+- `inventory_iff` accounts for every non-root entry and checks the root.
+- `component_iff` connects each component to its ID, name, version and
+  single record pointer with the expected path and digest.
+- `sort_iff` proves that comparing sorted triples is equivalent to
+  permutation, preserving multiplicities regardless of output order.
+- `verify_iff` combines the results and establishes the placement count.
+  It assumes the configured lexical rules and JSON Pointer encoding.
+  It does not prove external format conformance or error classification.
+
+## dpkg inventory proof
 
 [Spec.lean](Spec.lean) defines a relation on a byte array and a list of
 rows. A derivation consumes consecutive spans up to the first LF or EOF.

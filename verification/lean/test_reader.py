@@ -101,7 +101,9 @@ def main():
     profile, = [p for p in registry['profiles'] if p['id'] == 'dpkg-status-inventory-v1']
     audited = [line.split("'")[1] for line in (here/'axioms.expected').read_text().splitlines()]
     require(profile['stage'] == 'formal', 'unexpected dpkg profile stage')
-    require(profile['inputTheorems'] + profile['candidateTheorems'] + profile['formalChecks'] == audited, 'registry and audited input theorems disagree')
+    registered = [t for p in registry['profiles']
+                  for group in ('inputTheorems', 'candidateTheorems', 'formalChecks') for t in p[group]]
+    require(list(dict.fromkeys(registered)) == audited, 'registry and audited theorems disagree')
     with tempfile.TemporaryDirectory() as root:
         for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 163)]:
             source = Path(root)/title

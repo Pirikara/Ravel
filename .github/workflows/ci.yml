@@ -64,15 +64,17 @@ jobs:
           set -euo pipefail
           go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
           python3 verification/dpkg/baseline.py "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/dpkg-baseline.txt"
-      - name: Compare npm lock placements and evidence with the draft test oracle
-        run: python3 -B verification/npm/test_inventory.py "$RUNNER_TEMP/ravel-dpkg"
-      - name: Check native Ravel documents with the independent dpkg verifier
+      - name: Check native Ravel documents with the packaged dpkg and npm verifier
         id: candidate
         shell: bash
         run: |
           set -euo pipefail
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            options+=(--mutations)
+          fi
           bash verification/lean/package.sh "$RUNNER_TEMP/ravel-dpkg" "$RUNNER_TEMP/dpkg-tools" \
-            "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz" | tee "$RUNNER_TEMP/dpkg-verify.txt"
+            "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz" "${options[@]}" | tee "$RUNNER_TEMP/dpkg-verify.txt"
       - uses: ./verification/dpkg
         with:
           cli: ${{ runner.temp }}/ravel-dpkg
@@ -114,13 +116,13 @@ jobs:
           fi
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
-              echo '## dpkg 目録と SBOM の照合（dpkg-status-inventory-v1）'
-              echo 'Lean で元の status と JSON の構文・目録・証拠・所属辺を仕様と照合しました。検証器を展開し、正常例と誤出力も検査しました。依存関係の意味は対象外です。'
+              echo '## 配布用検証器による dpkg と npm の照合'
+              echo 'dpkg はインストール記録と証拠・所属関係、npm v2・v3 は配置と証拠（草案）を照合しました。依存関係の解決は対象外です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo '## dpkg 目録と SBOM の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
+            echo '## dpkg と npm の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
           fi
           if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
             python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"

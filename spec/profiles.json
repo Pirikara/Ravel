@@ -37,9 +37,9 @@
       "input": "npm-lock-file",
       "subject": "ravel-json/0.1",
       "claims": ["locked-package-placements", "occurrence-evidence"],
-      "inputTheorems": [],
-      "candidateTheorems": [],
-      "formalChecks": []
+      "inputTheorems": ["Native.parse_iff", "Npm.leaf_iff", "Npm.inventory_iff"],
+      "candidateTheorems": ["Npm.component_iff", "Npm.sort_iff"],
+      "formalChecks": ["Npm.verify_iff"]
     }
   ]
 }

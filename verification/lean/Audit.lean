@@ -1,4 +1,4 @@
-import ProjectionProof
+import NpmProof
 #print axioms Dpkg.parse_iff
 #print axioms Dpkg.unique_keys
 #print axioms Dpkg.ordered_lines
@@ -12,3 +12,8 @@ import ProjectionProof
 #print axioms Native.parse_iff
 #print axioms Native.project_iff
 #print axioms Native.verify_iff
+#print axioms Npm.leaf_iff
+#print axioms Npm.inventory_iff
+#print axioms Npm.component_iff
+#print axioms Npm.sort_iff
+#print axioms Npm.verify_iff

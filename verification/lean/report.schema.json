@@ -1,19 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Ravel dpkg inventory verification report",
+  "title": "Ravel inventory verification report",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "profile", "stage", "status", "input", "subject", "specRevision", "verifierBuild", "counts", "claims", "limits", "assumptions", "diagnostics"],
   "properties": {
     "schemaVersion": {"const": "2"},
     "profile": {"type": "string"},
-    "stage": {"const": "formal"},
+    "stage": {"enum": ["formal", "draft"]},
     "status": {"enum": ["verified", "mismatch", "invalid_input", "unsupported", "inconclusive"]},
     "input": {
       "type": "object", "additionalProperties": false,
       "required": ["kind", "path", "sha256"],
       "properties": {
-        "kind": {"const": "dpkg-status-file"},
+        "kind": {"enum": ["dpkg-status-file", "npm-lock-file"]},
         "path": {"type": "string"},
         "sha256": {"$ref": "#/$defs/maybeDigest"}
       }
@@ -41,7 +41,8 @@
       "properties": {
         "components": {"$ref": "#/$defs/count"},
         "edges": {"$ref": "#/$defs/count"},
-        "installed": {"$ref": "#/$defs/count"}
+        "installed": {"$ref": "#/$defs/count"},
+        "placements": {"$ref": "#/$defs/count"}
       }
     },
     "claims": {
@@ -57,7 +58,7 @@
     },
     "limits": {
       "type": "object",
-      "required": ["bytesPerFile", "readerSeconds", "stanzas", "exclusiveLineBytes"],
+      "required": ["bytesPerFile", "readerSeconds"],
       "additionalProperties": {"type": "integer", "minimum": 1}
     },
     "assumptions": {"type": "array", "items": {"type": "string"}},
@@ -73,23 +74,52 @@
       }
     }
   },
+  "allOf": [{
+    "if": {"properties": {"profile": {"const": "npm-lock-v2v3-inventory-v1"}}},
+    "then": {
+      "properties": {
+        "stage": {"const": "draft"},
+        "input": {"properties": {"kind": {"const": "npm-lock-file"}}},
+        "counts": {"propertyNames": {"const": "placements"}}
+      }
+    },
+    "else": {
+      "properties": {
+        "stage": {"const": "formal"},
+        "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
+        "counts": {"propertyNames": {"enum": ["installed", "components", "edges"]}},
+        "limits": {"required": ["stanzas", "exclusiveLineBytes"]}
+      }
+    }
+  }],
   "if": {"properties": {"status": {"const": "verified"}}},
   "then": {
     "properties": {
-      "profile": {"const": "dpkg-status-inventory-v1"},
       "input": {"properties": {"sha256": {"$ref": "#/$defs/digest"}}},
       "subject": {"properties": {"sha256": {"$ref": "#/$defs/digest"}}},
       "verifierBuild": {"type": "object"},
-      "counts": {"required": ["installed", "components", "edges"]},
       "diagnostics": {"maxItems": 0},
-      "claims": {
-        "allOf": [
+      "claims": {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}}
+    },
+    "oneOf": [
+      {"properties": {
+        "profile": {"const": "dpkg-status-inventory-v1"},
+        "counts": {"required": ["installed", "components", "edges"]},
+        "claims": {"allOf": [
           {"contains": {"const": {"dimension": "recorded-installed-occurrences", "status": "verified"}}},
-          {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}},
           {"contains": {"const": {"dimension": "installed-membership", "status": "verified"}}}
-        ]
-      }
-    }
+        ]}
+      }},
+      {"properties": {
+        "profile": {"const": "npm-lock-v2v3-inventory-v1"},
+        "counts": {"required": ["placements"]},
+        "claims": {
+          "contains": {"const": {"dimension": "locked-package-placements", "status": "verified"}},
+          "items": {"if": {"properties": {"status": {"const": "verified"}}},
+                    "then": {"properties": {"dimension": {"enum": ["locked-package-placements", "occurrence-evidence"]}}}}
+        }
+      }}
+    ]
   },
   "else": {
     "properties": {

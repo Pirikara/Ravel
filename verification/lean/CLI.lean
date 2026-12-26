@@ -1,4 +1,4 @@
-import Projection
+import Npm
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -41,7 +41,22 @@ private def compareFile (file subject path digest : String) : IO UInt32 := do
       ("components", toJson counts.components), ("edges", toJson counts.edges)]).compress
     return 0
 
+private def checkLock (file subject path digest : String) : IO UInt32 := do
+  let input ← readInput file
+  let data ← readInput subject
+  if input.size > sourceLimit || data.size > sourceLimit then
+    return ← failure "inconclusive" 0
+  match Npm.verify input data ⟨path, digest⟩ with
+  | .error (.invalid code) => diagnostic "invalid_input" code
+  | .error (.unsupported code) => diagnostic "unsupported" code
+  | .error (.mismatch code) => diagnostic "mismatch" code
+  | .ok n =>
+    IO.println (Json.mkObj [("status", toJson "accepted"), ("placements", toJson n)]).compress
+    return 0
+
 def main (args : List String) : IO UInt32 := do
+  if let ["--check-npm", file, subject, path, digest] := args then
+    return ← checkLock file subject path digest
   if let ["--check", file, subject, path, digest] := args then
     return ← compareFile file subject path digest
   let [file] := args | do
