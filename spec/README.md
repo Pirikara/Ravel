@@ -29,6 +29,9 @@ proof is relative to that definition. It cannot establish the correctness
 of the external format interpretation. A successful scan alone conveys
 no verification status.
 
+The [merge and export CI checks](../verification/merge/README.md) exercise
+preservation across outputs separately from these input profiles.
+
 ## Trust boundary
 
 The caller supplies immutable input bytes, their logical path, and the complete

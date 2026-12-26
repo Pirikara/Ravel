@@ -31,7 +31,7 @@ jobs:
       - name: Lint workflows and release script
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
-          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/*.sh verification/npm/replay.sh
+          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/*.sh verification/merge/check.sh verification/npm/replay.sh
       - uses: actions/setup-node@v7.2.0
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -55,6 +55,8 @@ jobs:
           bash verification/lean/build.sh "$RUNNER_TEMP/dpkg-tools"
           python3 -B verification/lean/test_reader.py "$RUNNER_TEMP/dpkg-tools/dpkg-reader" \
             | tee "$RUNNER_TEMP/dpkg-reader.txt"
+          go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
+          bash verification/merge/check.sh "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/merge-check.txt"
       - name: Run Go tests
         id: gotests
         run: |
@@ -71,7 +73,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
           python3 verification/dpkg/baseline.py "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/dpkg-baseline.txt"
       - name: Check native Ravel documents with the packaged dpkg, npm, Git and OCI verifier
         id: candidate
@@ -117,6 +118,11 @@ jobs:
           fi
           if [[ "${{ steps.oracle.outcome }}" == success ]]; then
             {
+              echo '## 結合と出力変換の検証'
+              echo 'Lean の証明対象は正規化したグラフです。JSON の読み取りと形式変換は CLI の実出力でテストしました。'
+              echo
+              cat "$RUNNER_TEMP/merge-check.txt"
+              echo
               echo '## dpkg 入力の独立検証'
               echo 'Lean で目録抽出の仕様との一致、キーの一意性、行番号の順序を証明し、公理を検査しました。'
               echo
