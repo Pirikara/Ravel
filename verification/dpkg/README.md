@@ -119,7 +119,7 @@ can replace unpaired surrogate escapes. The fixed table uses Python's default
 number handling. Neither is an oracle for arbitrary JSON.
 
 Use `--quick` for the six edits run on pull requests and main. A manual
-CI run checks all edits. Both CI modes use synthetic inputs. The report
+CI run checks all edits and the ten pinned status snapshots. The report
 records the selected edits and whether the run completed. Check each row's
 `errors` and the process exit status for success.
 
@@ -128,3 +128,35 @@ To include the pinned status fixture from a local benchmark checkout, add
 `--corpus "$checkout"`. Missing files and digest changes fail the run.
 These checks cover the status file only. Dependency resolution, filesystem
 discovery, image layers and exported formats are outside the profile.
+
+
+## Manual acceptance run
+
+Run the CI workflow manually to replay the ten databases, exercise all
+collector edits and measure scan and verification costs. The ordinary PR
+and push runs stay offline for these tests. The manual run retrieves each
+platform by manifest digest and copies only its status database from a
+stopped container. It checks the database hash, the independent inventory
+hash and count, then compares actual scanner output with both the expected
+rows and the verifier. Missing data and unverified cases fail the job.
+
+The `dpkg-acceptance` artifact records the commit, input digests, verifier
+identity, snapshot results and individual timings. The `dpkg-effectiveness`
+artifact records the separate mutation experiment. A partial run is marked
+incomplete. Use the job conclusion along with the reports.
+
+To repeat the acceptance measurements on Linux with prepared snapshots, run
+
+```sh
+python3 -B verification/dpkg/acceptance.py ./ravel "$out/ravel-verify" \
+  --snapshots "$directory" --output "$out/acceptance.json"
+```
+
+For Docker retrieval add `--fetch` and specify a new snapshot directory.
+The script removes its stopped containers. Downloaded images remain in the
+local Docker cache. The two generated databases are each at most 10 MiB.
+Each scan and verifier pair runs 20 times. The p95 is the 19th sorted time.
+The maximum observed RSS sums the launcher and its children at approximately
+5 ms intervals. Sampling can miss peaks or count shared pages twice.
+The provisional targets of two seconds and 256 MiB produce warnings so
+runner variability remains visible separately from correctness failures.

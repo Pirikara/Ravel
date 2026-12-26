@@ -25,7 +25,7 @@ INVALID = {'malformed_json', 'invalid_candidate', 'status_grammar', 'duplicate_k
            'non_json_number', 'invalid_line', 'invalid_evidence', 'evidence_count',
            'invalid_source', 'invalid_component', 'invalid_components', 'invalid_edge',
            'invalid_edges', 'invalid_manager', 'invalid_schemaVersion'}
-MISMATCH = {'source': EVIDENCE, 'component_ids': INVENTORY,
+MISMATCH = {'source': EVIDENCE, 'input_snapshot': EVIDENCE, 'component_ids': INVENTORY,
             'component_or_evidence': EVIDENCE, 'occurrence_or_line': INVENTORY,
             'installed_membership': MEMBERSHIP, 'edge_endpoints': MEMBERSHIP}
 
@@ -109,7 +109,7 @@ def execute(raw, doc, path, sha):
                 raise Failure(status, code, line)
             if status == 'invalid_input' and isinstance(code, str) and code in INVALID:
                 raise Failure(status, code, line)
-            if status == 'unsupported' and code in ('schema_version', 'manager'):
+            if status == 'unsupported' and code in ('schema_version', 'manager', 'version_syntax'):
                 raise Failure(status, code, line)
             if status == 'inconclusive':
                 raise Failure(status, 'reader_limit_or_io', line)

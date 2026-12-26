@@ -6,7 +6,8 @@ open Dpkg Lean
 /-- Bound allocation even if the file changes size between reads. -/
 private def readInput (file : System.FilePath) : IO ByteArray :=
   IO.FS.withFile file .read fun h => do
-    let mut bytes := ByteArray.empty
+    let capacity := min (← file.metadata).byteSize.toNat sourceLimit
+    let mut bytes := ByteArray.emptyWithCapacity capacity
     repeat
       let chunk ← h.read (64 * 1024)
       if chunk.isEmpty then break
@@ -32,6 +33,7 @@ private def compareFile (file subject path digest : String) : IO UInt32 := do
   | .error (.invalid code) => diagnostic "invalid_input" code
   | .error (.unsupported code) => diagnostic "unsupported" code
   | .error (.inventory (.input (.limit n))) => failure "inconclusive" n
+  | .error (.inventory (.input (.unsupportedVersion n))) => diagnostic "unsupported" "version_syntax" n
   | .error (.inventory (.input (.invalid n))) => diagnostic "invalid_input" "status_grammar" n
   | .error (.inventory (.mismatch code n)) => diagnostic "mismatch" code n
   | .ok counts =>
@@ -48,6 +50,7 @@ def main (args : List String) : IO UInt32 := do
   let input ← try readInput file catch _ => return ← failure "inconclusive" 0
   match Dpkg.parse input with
   | .error (.limit n) => failure "inconclusive" n
+  | .error (.unsupportedVersion n) => failure "unsupported" n
   | .error (.invalid n) => failure "invalid_input" n
   | .ok rows =>
     -- Stream only after the whole input has been accepted.

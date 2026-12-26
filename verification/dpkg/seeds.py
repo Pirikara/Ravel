@@ -37,6 +37,8 @@ SEEDS = {
         'p := &packages[i]; if i > 0 { p.line = packages[i-1].line }'),
     'wrong-path': Seed('multiarch', 'InputPath: p.source,', 'InputPath: p.source + ".old",'),
     'stale-digest': Seed('multiarch', 'hash := sha256.Sum256(data)\n\tdigest :=', 'hash := sha256.Sum256(nil)\n\tdigest :='),
+    'empty-unbound': Seed('only-removed', 'if err == nil && !allowMissingStatus {',
+                          'if err == nil && !allowMissingStatus && len(packages) != 0 {'),
     'missing-membership': Seed('multiarch', EDGE, ''),
     'wrong-endpoint': Seed('multiarch', EDGE, EDGE.replace('To: p.ref', 'To: packages[0].ref')),
     'conditional-membership': Seed('multiarch', EDGE, EDGE.replace('To: p.ref', 'To: p.ref, Condition: "optional"')),

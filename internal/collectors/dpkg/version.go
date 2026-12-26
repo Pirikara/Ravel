@@ -2,6 +2,9 @@ package dpkg
 
 import "strings"
 
+// dpkg stores epochs in the nonnegative signed 32-bit range.
+const maxEpoch = "2147483647"
+
 // CompareVersions implements Debian's epoch, upstream, and revision ordering.
 // It returns false for malformed values instead of guessing a relationship.
 func CompareVersions(a, b string) (int, bool) {
@@ -22,14 +25,16 @@ func CompareVersions(a, b string) (int, bool) {
 	return comparePart(aRevision, bRevision), true
 }
 
-func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
+// versionParts checks structural errors that dpkg rejects. The inventory
+// preserves spellings accepted with warnings, even when comparison is unsafe.
+func versionParts(value string) (epoch, upstream, revision string, ok bool) {
 	if value == "" || strings.ContainsAny(value, " \t\r\n") {
 		return "", "", "", false
 	}
 	epoch = "0"
 	if i := strings.IndexByte(value, ':'); i >= 0 {
 		epoch, value = value[:i], value[i+1:]
-		if epoch == "" || !allDigits(epoch) {
+		if epoch == "" || !allDigits(epoch) || compareNumber(epoch, maxEpoch) > 0 {
 			return "", "", "", false
 		}
 	}
@@ -40,12 +45,17 @@ func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
 			return "", "", "", false
 		}
 	}
-	if value == "" || value[0] < '0' || value[0] > '9' {
+	return epoch, value, revision, value != ""
+}
+
+func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
+	epoch, value, revision, ok = versionParts(value)
+	if !ok || value[0] < '0' || value[0] > '9' {
 		return "", "", "", false
 	}
 	for i := 0; i < len(value); i++ {
 		c := value[i]
-		if !isDigit(c) && !isLetter(c) && c != '.' && c != '+' && c != '~' && c != '-' {
+		if !isDigit(c) && !isLetter(c) && c != '.' && c != '+' && c != '~' && c != '-' && c != ':' {
 			return "", "", "", false
 		}
 	}

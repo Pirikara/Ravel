@@ -36,6 +36,9 @@ def check(data, source, contents, rows):
             'missing inventory arrays')
     expected = collections.Counter(rows)
     sha = 'sha256:' + digest(contents)
+    if 'inputSnapshots' in doc or not doc['components']:
+        require(doc.get('inputSnapshots') == [dict(kind='dpkg-status-file', path=str(source), digest=sha)],
+                'incorrect status snapshot')
     evidence = {}
     for c in doc['components']:
         key = c['id']
@@ -88,7 +91,9 @@ def cases():
     yield 'eof', first, [a]
     for state in ('not-installed', 'half-installed', 'unpacked', 'half-configured',
                   'triggers-awaited', 'triggers-pending'):
-        yield state, first.replace('ok installed', 'ok '+state), []
+        trigger = {'triggers-awaited': '\nTriggers-Awaited: libpeer',
+                   'triggers-pending': '\nTriggers-Pending: example-trigger'}.get(state, '')
+        yield state, first.replace('ok installed', 'ok '+state)+trigger, []
     # None denotes a required input error. An empty list is a valid inventory.
     yield 'empty', '', None
     yield 'orphan', ' extra\n'+first, None

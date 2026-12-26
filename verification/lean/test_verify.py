@@ -132,6 +132,22 @@ def exercise(args, root):
         data = scan(args.ravel, source, sbom)
         check(label, 'verified', len(rows))
         cases_passed += 1
+        if label in ('only-removed', 'multiarch'):
+            candidate = json.loads(data)
+            snapshot = dict(kind='dpkg-status-file', path=str(source), digest='sha256:'+sha(source.read_bytes()))
+            require(candidate.pop('inputSnapshots') == [snapshot], 'missing status snapshot')
+            sbom.write_text(json.dumps(candidate))
+            check('legacy '+label, 'verified' if rows else 'mismatch', len(rows))
+            for bad in (None, [], [snapshot, snapshot], [dict(snapshot, extra=True)],
+                        [dict(snapshot, path='other')], [dict(snapshot, kind='other')],
+                        [dict(snapshot, digest='sha256:'+'0'*64)]):
+                candidate['inputSnapshots'] = bad
+                sbom.write_text(json.dumps(candidate))
+                check('wrong digest '+label, 'mismatch')
+            sbom.write_bytes(data)
+            source.write_bytes(text.encode()+b'\n')
+            check('changed bytes '+label, 'mismatch')
+            source.write_bytes(text.encode())
         if label == 'multiarch':
             original = source.read_bytes()
             good = data
@@ -156,7 +172,13 @@ def exercise(args, root):
     check('changed snapshot', 'mismatch')
     source.write_bytes(original+b'\n\nStatus: unknown')
     check('bad last stanza', 'invalid_input')
+    for version, expected in [('1:2:3', 'verified'), ('2147483647:1', 'verified'),
+                              ('v1', 'unsupported'), ('1_2', 'unsupported')]:
+        source.write_bytes(original.replace(b'Version: 1.0', ('Version: '+version).encode()))
+        scan(args.ravel, source, sbom)
+        check('version '+version, expected, 2)
     source.write_bytes(original)
+    sbom.write_bytes(good)
     check('incorrect source binding', 'mismatch', extra=['--source-path', 'other'])
     source.unlink()
     check('absent input', 'inconclusive')

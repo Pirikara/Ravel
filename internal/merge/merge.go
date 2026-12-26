@@ -75,6 +75,7 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 				doc.Sources = append(doc.Sources, source)
 			}
 		}
+		doc.InputSnapshots = append(doc.InputSnapshots, input.InputSnapshots...)
 		doc.Git = append(doc.Git, input.Git...)
 		if input.Coverage.GraphState != "complete_for_scope" {
 			allGraphComplete = false

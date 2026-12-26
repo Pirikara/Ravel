@@ -18,8 +18,8 @@ theorem status_iff (fs : Fields) (w : String) :
           exact ⟨text, a, b, ht, hw, h.1, h.2⟩
         · simp
       · simp
-  · rintro ⟨text, a, b, ht, hw, ha, hb⟩
-    simp [statusWord, ht, hw, ha, hb]
+  · rintro ⟨text, a, b, ht, hw, ha, hb, trigger⟩
+    simp [statusWord, ht, hw, ha, hb, trigger]
 
 theorem identity_iff (s : State) (r : Row) :
     identityRow s = some r ↔ Identity s r := by

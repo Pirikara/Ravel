@@ -71,10 +71,18 @@ theorem project_iff (v d) : project v = some d ↔ Projects v d := by
     each_iff component_iff, each_iff edge_iff]
   grind
 
+private theorem bound_iff (v d src) : bound v d src = true ↔ Bound v d src := by
+  unfold bound Bound
+  split
+  · cases d.components <;> simp_all
+  · simp_all [text_iff, and_assoc]
+  · grind
+
 theorem verify_iff (b j src) :
     (∃ n, verify b j src = .ok n) ↔ CorrectDocument b j src := by
-  simp only [CorrectDocument, ← Native.parse_iff, ← project_iff, ← check_iff]
-  unfold verify
+  simp only [CorrectDocument, ← Native.parse_iff, ← project_iff, ← bound_iff, ← check_iff]
+  unfold verify checkProjected
+  split <;> try grind
   split <;> try grind
   split <;> try grind
   split <;> grind

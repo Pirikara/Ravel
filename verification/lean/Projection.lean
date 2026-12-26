@@ -102,15 +102,29 @@ structure Counts where
   components : Nat
   edges : Nat
 
+def bound (v : Value) (d : Candidate) (src : Source) : Bool :=
+  match field v "inputSnapshots" with
+  | none => !d.components.isEmpty
+  | some (.arr [.obj fs]) =>
+    fs.length == 3 && text (.obj fs) "kind" == some "dpkg-status-file" &&
+      text (.obj fs) "path" == some src.path && text (.obj fs) "digest" == some src.digest
+  | _ => false
+
+/-- Release the JSON tree before checking rows, preserving diagnostic order. -/
+@[noinline] def checkProjected (status : ByteArray) (src : Source)
+    (d : Candidate) (snapshotOK : Bool) : Except Error Counts :=
+  match check status src d with
+  | .error e => .error (.inventory e)
+  | .ok n =>
+    if snapshotOK then .ok ⟨n, d.components.length, d.edges.length⟩
+    else .error (.inventory (.mismatch "input_snapshot" 0))
+
 def verify (status subject : ByteArray) (src : Source) : Except Error Counts :=
   match Native.parse subject with
   | .error code => .error (.invalid code)
   | .ok v =>
     match project v with
     | none => .error (classify v)
-    | some d =>
-      match check status src d with
-      | .error e => .error (.inventory e)
-      | .ok n => .ok ⟨n, d.components.length, d.edges.length⟩
+    | some d => checkProjected status src d (bound v d src)
 
 end Native

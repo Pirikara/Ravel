@@ -3,10 +3,11 @@ import Checker
 
 namespace Native
 
-/-- Reuse common field names without retaining arbitrary input in a global pool. -/
+/-- Reuse common field names and enum values without retaining arbitrary input in a global pool. -/
 private def names : Std.HashSet String := Std.HashSet.ofList
   ["id", "kind", "name", "version", "context", "platform", "evidence", "collector",
-   "inputPath", "inputDigest", "method", "line", "from", "to", "condition", "sourcePackage"]
+   "inputPath", "inputDigest", "method", "line", "from", "to", "condition", "sourcePackage",
+   "package", "dpkg-status", "installed-database", "status=installed", "root", "installed"]
 
 def share (s : String) := names.getD s s
 
@@ -19,7 +20,7 @@ theorem share_eq (s : String) : share s = s := by
 def startValue (r : Stack) : Token → Option State
   | .lbrace => some (.key r [] true)
   | .lbracket => some (.first r)
-  | .str s => some (.done r (.str s))
+  | .str s => some (.done r (.str (share s)))
   | .num s => some (.done r (.num s))
   | .literal => some (.done r .literal)
   | _ => none
