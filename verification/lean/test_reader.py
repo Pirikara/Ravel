@@ -63,9 +63,9 @@ def boundaries():
     yield 'removed-no-identity', b'Status: purge ok config-files', []
     yield 'unknown-field', 'Note: café\n next\n'.encode()+base, [row]
     yield 'one-letter-name', base.replace(b'liba', b'x'), Failure(1)
-    for v in ('2147483648:1', '0002147483648:1', '2:', 'a:1', '1-', '1 2'):
+    for v in ('2147483648:1', '0002147483648:1', '2:', 'a:1', '1-', '-1', '1:-1', '1 2'):
         yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), Failure(1)
-    for v in ('1:2-3:4', '1::2', '-1', 'v2', '1_2', '1-2_3', '2.á'):
+    for v in ('1:2-3:4', '1::2', '--1', '1:--1', 'v2', '1_2', '1-2_3', '2.á'):
         yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), Failure(1, 'unsupported')
     for v in ('1', '2:1:2', '2147483647:1', '00000000000001:2:3-4', '0:1.2.3', '2:1.0-rc1-2+b1', '1.0~beta-3'):
         yield v, base.replace(b'Version: 1', ('Version: '+v).encode()), [('liba', v, 'all', 1)]
@@ -102,7 +102,7 @@ def main():
     audited = [line.split("'")[1] for line in (here/'axioms.expected').read_text().splitlines()]
     require(profile['inputTheorems'] + profile['candidateTheorems'] + profile['formalChecks'] == audited, 'registry and audited input theorems disagree')
     with tempfile.TemporaryDirectory() as root:
-        for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 160)]:
+        for title, tests, total in [('Fixed inputs', fixed_inputs(), 40), ('Reader boundaries', boundaries(), 163)]:
             source = Path(root)/title
             count = 0
             for label, data, rows in tests:
