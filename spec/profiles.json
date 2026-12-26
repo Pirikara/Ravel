@@ -12,6 +12,11 @@
         "occurrence-evidence",
         "installed-membership"
       ],
+      "inputTheorems": [
+        "Dpkg.parse_iff",
+        "Dpkg.unique_keys",
+        "Dpkg.ordered_lines"
+      ],
       "formalChecks": []
     }
   ]
