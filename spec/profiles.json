@@ -76,6 +76,18 @@
       ],
       "candidateTheorems": ["Oci.subject_iff"],
       "formalChecks": ["Oci.verify_iff", "Tar.inventory_iff", "ImageFS.inventory_iff"]
+    },
+    {
+      "id": "oci-dpkg-status-inventory-v1",
+      "stage": "draft",
+      "contract": "oci-dpkg-status-inventory-v1.md",
+      "input": "oci-image-layout",
+      "subject": "ravel-json/0.1",
+      "claims": ["selected-manifest", "ordered-layer-identity", "tar-inventory", "final-filesystem",
+                 "oci-dpkg-occurrences", "oci-dpkg-evidence", "oci-dpkg-membership"],
+      "inputTheorems": ["ImageDpkg.contains_iff"],
+      "candidateTheorems": ["ImageDpkg.package_iff", "ImageDpkg.project_iff"],
+      "formalChecks": ["Dpkg.check_iff", "ImageDpkg.verify_iff", "ImageDpkg.chain_iff"]
     }
   ]
 }

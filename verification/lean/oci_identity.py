@@ -168,14 +168,16 @@ class Filesystem:
         self.files = []
         self.total = 0
         self.sources = {}
+        self.blobs = []
 
-    def keep(self, spool, size, rows):
+    def keep(self, spool, size, rows, blob):
         self.total += size
         require(self.total <= FS_BYTES, 'fs_limit', 'inconclusive')
         layer = len(self.files)
         path = spool.with_name(f'layer-{layer}.tar')
         spool.rename(path)
         self.files.append(path)
+        self.blobs.append(blob)
         with path.open('rb') as stream:
             for row in rows:
                 if row['kind'] != 'file':
@@ -190,6 +192,19 @@ class Filesystem:
                     left -= len(part)
                 self.sources[layer, row['header']] = dict(
                     data=row['data'], size=row['size'], sha256=digest.hexdigest())
+
+    def database(self, entries, inventories):
+        target = '/var/lib/dpkg/status'
+        row = next((e for e in entries if e['path'] == target), None)
+        if any((e['path'].startswith(target+'.d/') and not e['path'].endswith('.md5sums'))
+               or (e['path'] == target+'.d' and e['kind'] != 'directory') for e in entries):
+            raise Rejected('unsupported', 'dpkg_mixed' if row else 'dpkg_fragments')
+        if row is None:
+            existed = any(m['name'] == target[1:] and m['kind'] == 'file'
+                          for layer in inventories for m in layer['members'])
+            raise Rejected('unsupported', 'dpkg_removed' if existed else 'dpkg_missing')
+        require(row['kind'] == 'file', 'dpkg_not_regular', 'unsupported')
+        return dict(row, blob=self.blobs[row['layer']])
 
     def project(self, entries):
         require(isinstance(entries, list) and len(entries) <= FS_PATHS, 'reader_failure', 'inconclusive')
@@ -290,6 +305,6 @@ def prepare(args, source, work, decode, stamp, inspect=None):
         expanded -= size
         require(observation[-1] == diff, 'diff_id')
         if inspect:
-            inspect(spool, diff, size)
+            inspect(spool, diff, size, item['digest'])
         args_lean.extend(observation)
     return args_lean, len(layers), files

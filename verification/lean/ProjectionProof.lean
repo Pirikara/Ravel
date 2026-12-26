@@ -24,7 +24,7 @@ private theorem line_iff (v n) : lineNumber v = some n ↔
   · simp [bind, Option.bind_eq_some_iff]; grind
   · grind
 
-private theorem evidence_iff (v e) : evidence v = some e ↔ EvidenceAt v e := by
+theorem evidence_iff (v e) : evidence v = some e ↔ EvidenceAt v e := by
   rcases e with ⟨_,_,⟨_,_⟩,_⟩
   simp [evidence, EvidenceAt, bind, pure, Option.bind_eq_some_iff, text_iff, line_iff, ← five_iff]
   grind
@@ -51,13 +51,13 @@ private theorem edgeEvidence_iff (v k e) : edgeEvidence v k = some e ↔
   unfold edgeEvidence
   split <;> simp [Option.map_eq_some_iff, Option.bind_eq_some_iff, evidence_iff] <;> grind
 
-private theorem edge_iff (v e) : edge v = some e ↔ EdgeAt v e := by
+theorem edge_iff (v e) : edge v = some e ↔ EdgeAt v e := by
   cases e
   simp only [EdgeAt, ← condition_iff, ← edgeEvidence_iff]
   simp [edge, bind, pure, Option.bind_eq_some_iff, text_iff]
   grind
 
-private theorem each_iff {f : Value → Option α} {rel : Value → α → Prop}
+theorem each_iff {f : Value → Option α} {rel : Value → α → Prop}
     (h : ∀ v x, f v = some x ↔ rel v x) (vs xs) :
     vs.mapM f = some xs ↔ Each rel vs xs := by
   induction vs generalizing xs with
