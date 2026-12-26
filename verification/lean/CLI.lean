@@ -1,4 +1,4 @@
-import Parser
+import Checker
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -18,7 +18,29 @@ private def failure (status : String) (line : Nat) : IO UInt32 := do
   IO.println (Json.mkObj [("status", toJson status), ("line", toJson line)]).compress
   return 1
 
+-- Internal transport from the strict decoder. This is never the user's report.
+deriving instance FromJson for Source, Evidence, Component, Edge, Candidate
+
+private def compareFile (file projected path digest : String) : IO UInt32 := do
+  let input ← readInput file
+  let data ← IO.FS.readFile projected
+  match Json.parse data >>= (fromJson? (α := Candidate)) with
+  | .error _ => failure "inconclusive" 0
+  | .ok doc =>
+    match Dpkg.check input ⟨path, digest⟩ doc with
+    | .error (.input (.limit n)) => failure "inconclusive" n
+    | .error (.input (.invalid n)) => failure "invalid_input" n
+    | .error (.mismatch code n) =>
+      IO.println (Json.mkObj [("status", toJson "mismatch"), ("code", toJson code),
+                              ("line", toJson n)]).compress
+      return 1
+    | .ok count =>
+      IO.println (Json.mkObj [("status", toJson "accepted"), ("count", toJson count)]).compress
+      return 0
+
 def main (args : List String) : IO UInt32 := do
+  if let ["--check", file, projected, path, digest] := args then
+    return ← compareFile file projected path digest
   let [file] := args | do
     IO.eprintln "usage: dpkg-reader STATUS"
     return 2

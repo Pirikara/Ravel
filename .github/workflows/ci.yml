@@ -48,8 +48,8 @@ jobs:
           export PATH="$lean_dir/bin:$PATH"
           bash scripts/graphmodel/oracle.sh
           bash scripts/imagemodel/oracle.sh
-          bash verification/lean/build.sh "$lean_dir/dpkg"
-          python3 -B verification/lean/test_reader.py "$lean_dir/dpkg/dpkg-reader" \
+          bash verification/lean/build.sh "$RUNNER_TEMP/dpkg-tools"
+          python3 -B verification/lean/test_reader.py "$RUNNER_TEMP/dpkg-tools/dpkg-reader" \
             | tee "$RUNNER_TEMP/dpkg-reader.txt"
       - name: Run Go tests
         id: gotests
@@ -69,6 +69,13 @@ jobs:
           set -euo pipefail
           go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
           python3 verification/dpkg/baseline.py "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/dpkg-baseline.txt"
+      - name: Check native Ravel documents with the independent dpkg verifier
+        id: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B verification/lean/test_verify.py "$RUNNER_TEMP/ravel-dpkg" \
+            "$RUNNER_TEMP/dpkg-tools/ravel-verify" | tee "$RUNNER_TEMP/dpkg-verify.txt"
       - name: Summarize SBOM checks
         if: always()
         run: |
@@ -86,7 +93,7 @@ jobs:
           if [[ "${{ steps.oracle.outcome }}" == success ]]; then
             {
               echo '## dpkg 入力の独立検証'
-              echo 'Lean で目録抽出の仕様との一致、キーの一意性、行番号の順序を証明し、公理を検査しました。SBOM 出力との対応は証明対象外です。'
+              echo 'Lean で目録抽出の仕様との一致、キーの一意性、行番号の順序を証明し、公理を検査しました。'
               echo
               cat "$RUNNER_TEMP/dpkg-reader.txt"
             } >> "$GITHUB_STEP_SUMMARY"
@@ -96,6 +103,16 @@ jobs:
             cat "$RUNNER_TEMP/dpkg-baseline.txt" >> "$GITHUB_STEP_SUMMARY"
           else
             echo '## dpkg 目録の回帰検証は未完了です。実行ステップのログを確認してください。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "${{ steps.candidate.outcome }}" == success ]]; then
+            {
+              echo '## dpkg 目録と SBOM の照合（試作）'
+              echo 'Lean で型付き候補と入力目録の対応を証明しました。JSON の読み取りと変換はテストで確認しています。'
+              echo
+              cat "$RUNNER_TEMP/dpkg-verify.txt"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## dpkg 目録と SBOM の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
           fi
           if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
             python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
