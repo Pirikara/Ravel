@@ -37,6 +37,7 @@ class ImageDpkgCases:
             ([layer((STATUS, sym('/db')), ('db', RECORD))], 'dpkg_not_regular'),
             ([layer(('db', RECORD), (STATUS, hard('db')))], 'dpkg_not_regular'),
             ([layer((STATUS, None))], 'dpkg_not_regular'),
+            ([layer(('var/lib/dpkg', sym('/db')), ('db/status', RECORD))], 'dpkg_indirect'),
             ([layer((STATUS+'.d/demo', RECORD))], 'dpkg_fragments'),
             ([self.data, layer((STATUS+'.d/demo', RECORD))], 'dpkg_mixed'),
         ]:

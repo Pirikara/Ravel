@@ -109,12 +109,15 @@ private def filesystem (files : List String)
     (request : Option (String × ImageDpkg.Witness) := none) : IO UInt32 := do
   if files.length > 128 then return ← fsError .limit
   let mut plans := #[]
+  let mut database := none
   let mut paths := 0
   let mut bytes := 0
   for file in files do
     let b ← readInput file
     bytes := bytes + b.size
     if b.size > sourceLimit || bytes > 512 * 1024 * 1024 then return ← fsError .limit
+    if let some (_, w) := request then
+      if plans.size == w.payload.layer then database := ImageDpkg.capture b w
     match ImageFS.parseLayer plans.size b with
     | .error e => return ← fsError e
     | .ok l =>
@@ -125,11 +128,9 @@ private def filesystem (files : List String)
   | .error e => fsError e
   | .ok tree =>
     if let some (doc, w) := request then
-      let some file := files[w.payload.layer]? | return ← diagnostic "invalid_input" "status_binding"
-      let b ← readInput file
       let j ← readInput doc
-      if b.size > sourceLimit || j.size > sourceLimit then return ← failure "inconclusive" 0
-      return ← inventoryResult (ImageDpkg.verify tree b j w)
+      if j.size > sourceLimit then return ← failure "inconclusive" 0
+      return ← inventoryResult (ImageDpkg.verify tree database j w)
     let mut entries := #[]
     let mut size := 0
     for (p,n) in tree.toList do

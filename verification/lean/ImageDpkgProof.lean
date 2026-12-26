@@ -45,15 +45,19 @@ private theorem owns_iff {ls t} (assembled : ImageFS.assemble {} ls = .ok t) (w)
   split <;> grind
 
 theorem verify_iff {ls t} (assembled : ImageFS.assemble {} ls = .ok t) (b j w) :
-    (∃ n, verify t b j w = .ok n) ↔
+    (∃ n, verify t (capture b w) j w = .ok n) ↔
     ImageFS.Visible path (.file w.payload) ls.reverse ∧ Contains b w ∧ Correct b j w := by
   simp only [← owns_iff assembled, ← contains_iff, Correct, ← Native.parse_iff,
     ← project_iff, ← Dpkg.check_iff]
-  unfold verify checkProjected
-  split <;> try grind
-  split <;> try grind
-  split <;> try grind
-  split <;> simp <;> grind
+  cases h : containsStatus b w with
+  | false => simp [verify, capture, h]
+  | true =>
+    simp only [verify, capture, h, if_true, true_and]
+    unfold checkProjected
+    split <;> try grind
+    split <;> try grind
+    split <;> try grind
+    split <;> simp <;> grind
 
 /-- I/O binds each measured layer to its expanded bytes, and the file digest
     to its span. Both commands read the same private snapshots. -/
@@ -66,7 +70,7 @@ theorem chain_iff (m : Oci.Measurements) (i a c j : ByteArray)
     (blob : (m.layers[w.payload.layer]?).map Oci.Layer.blob = some w.blob) :
     (Oci.verify m i a c j = true ∧ layers.length = m.layers.length ∧ plans.length = layers.length ∧
       (∀ k raw, layers[k]? = some raw → ∃ l, plans[k]? = some l ∧ ImageFS.parseLayer k raw = .ok l) ∧
-      ∃ n, verify tree b j w = .ok n) ↔
+      ∃ n, verify tree (capture b w) j w = .ok n) ↔
     (Oci.CorrectIdentity m i a c j ∧ layers.length = m.layers.length ∧ plans.length = layers.length ∧
       (∀ k raw, layers[k]? = some raw → ∃ l, plans[k]? = some l ∧
         ∃ rows, Tar.Covers raw 0 rows ∧ rows.length ≤ 16384 ∧ ImageFS.plan k rows = .ok l) ∧

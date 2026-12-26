@@ -34,13 +34,21 @@ def projectStatus (w : Witness) (v : Value) : Option Candidate := do
   else return ⟨(source w).path, ← (cs.filter inScope).mapM (package w.platform),
                ← ((← array v "edges").filter membership).mapM edge⟩
 
-def verify (tree : ImageFS.Tree) (b j : ByteArray) (w : Witness) : Except Native.Error Counts :=
-  if !owns tree w || !containsStatus b w then .error (.invalid "status_binding")
-  else match Native.parse j with
-  | .error code => .error (.invalid code)
-  | .ok v =>
-    match projectStatus w v with
-    | none => .error (.inventory (.mismatch "dpkg_projection" 0))
-    | some d => checkProjected (content b w) (source w) d true
+/-- Keep only the database span from the same read used to build the plan. -/
+def capture (b : ByteArray) (w : Witness) : Option ByteArray :=
+  if containsStatus b w then some (content b w) else none
+
+def verify (tree : ImageFS.Tree) (db : Option ByteArray) (j : ByteArray) (w : Witness) :
+    Except Native.Error Counts :=
+  match db with
+  | none => .error (.invalid "status_binding")
+  | some bytes =>
+    if !owns tree w then .error (.invalid "status_binding")
+    else match Native.parse j with
+    | .error code => .error (.invalid code)
+    | .ok v =>
+      match projectStatus w v with
+      | none => .error (.inventory (.mismatch "dpkg_projection" 0))
+      | some d => checkProjected bytes (source w) d true
 
 end ImageDpkg

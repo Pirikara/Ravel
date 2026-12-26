@@ -200,6 +200,10 @@ class Filesystem:
                or (e['path'] == target+'.d' and e['kind'] != 'directory') for e in entries):
             raise Rejected('unsupported', 'dpkg_mixed' if row else 'dpkg_fragments')
         if row is None:
+            # A lexical miss below a directory alias says nothing about
+            # whether dpkg could reach the database at runtime.
+            if any(e['kind'] == 'symlink' and target.startswith(e['path']+'/') for e in entries):
+                raise Rejected('unsupported', 'dpkg_indirect')
             existed = any(m['name'] == target[1:] and m['kind'] == 'file'
                           for layer in inventories for m in layer['members'])
             raise Rejected('unsupported', 'dpkg_removed' if existed else 'dpkg_missing')
