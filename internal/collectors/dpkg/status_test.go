@@ -48,6 +48,11 @@ func TestStatusFieldBoundaries(t *testing.T) {
 	const record = "Package: alpha\nVersion: 1.0\nArchitecture: amd64\nStatus: install ok installed\n"
 	for _, invalid := range []struct{ original, replacement string }{
 		{"1.0", "2147483648:1"},
+		{"1.0", "1.2.3:4"},
+		{"1.0", "1.0-"},
+		{"1.0", "1.0-1:1"},
+		{"1.0", "1:"},
+		{"1.0", ":1"},
 		{"alpha", "alpha\n continued"},
 		{"1.0", "1.0\n\tcontinued"},
 		{"amd64", "amd64\n continued"},
@@ -79,6 +84,19 @@ func TestSingleStatusDigest(t *testing.T) {
 		if err != nil || len(doc.InputSnapshots) != 1 || doc.InputSnapshots[0].Kind != "dpkg-status-file" ||
 			doc.InputSnapshots[0].Path != "status" || doc.InputSnapshots[0].Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) {
 			t.Fatalf("%s: snapshots=%v err=%v", state, doc.InputSnapshots, err)
+		}
+	}
+}
+
+func TestVersionWarningsPreserveInventory(t *testing.T) {
+	for _, version := range []string{"v1", "1_2"} {
+		raw := []byte("Package: liba\nArchitecture: amd64\nVersion: " + version + "\nStatus: install ok installed")
+		doc, err := CollectBytes(raw, "status", "example")
+		if err != nil || len(doc.Components) != 1 || doc.Components[0].Version != version {
+			t.Fatalf("%s: %v, %v", version, doc.Components, err)
+		}
+		if _, ok := CompareVersions(version, "1"); ok {
+			t.Errorf("unexpected comparison for %q", version)
 		}
 	}
 }

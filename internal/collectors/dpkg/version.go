@@ -25,7 +25,9 @@ func CompareVersions(a, b string) (int, bool) {
 	return comparePart(aRevision, bRevision), true
 }
 
-func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
+// versionParts checks structural errors that dpkg rejects. The inventory
+// preserves spellings accepted with warnings, even when comparison is unsafe.
+func versionParts(value string) (epoch, upstream, revision string, ok bool) {
 	if value == "" || strings.ContainsAny(value, " \t\r\n") {
 		return "", "", "", false
 	}
@@ -43,7 +45,12 @@ func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
 			return "", "", "", false
 		}
 	}
-	if value == "" || value[0] < '0' || value[0] > '9' {
+	return epoch, value, revision, value != ""
+}
+
+func splitVersion(value string) (epoch, upstream, revision string, ok bool) {
+	epoch, value, revision, ok = versionParts(value)
+	if !ok || value[0] < '0' || value[0] > '9' {
 		return "", "", "", false
 	}
 	for i := 0; i < len(value); i++ {

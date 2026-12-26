@@ -350,10 +350,8 @@ func readStatusMode(data []byte, allowMissingStatus bool) ([]statusPackage, erro
 			return fmt.Errorf("missing dpkg %s field near line %d", state[2], current.line)
 		}
 		if missingState || state[2] == "installed" {
-			if epoch, _, found := strings.Cut(current.version, ":"); found && allDigits(epoch) && compareNumber(epoch, maxEpoch) > 0 {
-				return fmt.Errorf("dpkg epoch out of range near line %d", current.line)
-			}
-			if !packageName.MatchString(current.name) || !architecture.MatchString(current.arch) || current.version == "" || strings.ContainsAny(current.version, " \t\r\n") {
+			_, _, _, valid := versionParts(current.version)
+			if !packageName.MatchString(current.name) || !architecture.MatchString(current.arch) || !valid {
 				return fmt.Errorf("installed dpkg package has invalid identity near line %d", current.line)
 			}
 			packages = append(packages, current)
