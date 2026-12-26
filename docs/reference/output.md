@@ -13,6 +13,11 @@
 - `partial`: Ravel found packages or relationships but also recorded a known gap.
 - `unknown`: The input did not establish a graph or origin for that dimension.
 
+A merge combines graph and origin coverage independently. All unknown inputs
+remain unknown. A mixture of unknown and complete inputs, a partial input,
+or a gap in a nested scope prevents a complete result. New diagnostics during
+the merge can also downgrade an otherwise complete result.
+
 `--strict` writes the requested output and then exits with code **3** if any scan coverage issue remains. A normal successful scan exits **0**; scan or input failures exit **1**, and invalid usage exits **2**. `outputLosses` describe conversion to the chosen format and do not by themselves trigger strict mode.
 
 ## Conditional relationships

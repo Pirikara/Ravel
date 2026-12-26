@@ -32,10 +32,10 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 	doc := common.NewDocument("merged", project, "multi", nil)
 	doc.Sources = []string{}
 	doc.Coverage.Inputs = []model.InputCoverage{}
-	seenScopes := map[string]bool{}
+	seenScopes := map[[3]string]bool{}
 	seenSources := map[string]bool{}
 	seenIDs := map[string]bool{"root": true}
-	allGraphComplete, allGraphUnknown, allOriginComplete := true, true, true
+	var graph, origins coverageSummary
 	for index, input := range inputs {
 		if doc.Metadata == nil {
 			doc.Metadata = &model.Metadata{}
@@ -58,7 +58,9 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 		hasGitHubActions := false
 		for _, item := range scopes {
 			hasGitHubActions = hasGitHubActions || item.Manager == "github-actions"
-			scope := item.Manager + "\x00" + item.Project + "\x00" + item.Source
+			scope := [3]string{item.Manager, item.Project, item.Source}
+			graph.include(item.GraphState)
+			origins.include(item.OriginState)
 			if seenScopes[scope] {
 				return model.Document{}, fmt.Errorf("duplicate input scope: %s (%s)", item.Project, item.Manager)
 			}
@@ -77,15 +79,9 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 		}
 		doc.InputSnapshots = append(doc.InputSnapshots, input.InputSnapshots...)
 		doc.Git = append(doc.Git, input.Git...)
-		if input.Coverage.GraphState != "complete_for_scope" {
-			allGraphComplete = false
-		}
-		if input.Coverage.GraphState != "unknown" {
-			allGraphUnknown = false
-		}
-		if input.Coverage.OriginState != "complete_for_scope" {
-			allOriginComplete = false
-		}
+		// Nested inputs can report a gap either in a leaf or at the merge itself.
+		graph.include(input.Coverage.GraphState)
+		origins.include(input.Coverage.OriginState)
 		ids := map[string]string{"root": "root"}
 		if input.Root != nil && input.Root.Name != "" {
 			id := occurrenceID(input, "root")
@@ -188,19 +184,29 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 		slices.Sort(doc.Metadata.Lifecycles)
 		doc.Metadata.Lifecycles = slices.Compact(doc.Metadata.Lifecycles)
 	}
-	if allGraphComplete {
-		doc.Coverage.GraphState = "complete_for_scope"
-	} else if allGraphUnknown {
-		doc.Coverage.GraphState = "unknown"
-	} else {
-		doc.Coverage.GraphState = "partial"
-	}
-	if allOriginComplete {
-		doc.Coverage.OriginState = "complete_for_scope"
-	} else {
-		doc.Coverage.OriginState = "partial"
-	}
+	// Finalize can discover new gaps, including conflicting PURL sources.
+	doc.Coverage.GraphState = graph.state(doc.Coverage.GraphState)
+	doc.Coverage.OriginState = origins.state(doc.Coverage.OriginState)
 	return doc, nil
+}
+
+type coverageSummary struct {
+	anyKnown, anyIncomplete bool
+}
+
+func (s *coverageSummary) include(state string) {
+	s.anyKnown = s.anyKnown || state != "unknown"
+	s.anyIncomplete = s.anyIncomplete || state != "complete_for_scope"
+}
+
+func (s coverageSummary) state(finalized string) string {
+	if !s.anyKnown {
+		return "unknown"
+	}
+	if s.anyIncomplete {
+		return "partial"
+	}
+	return finalized
 }
 
 // An occurrence belongs to an input scope, not to its position in the merge.

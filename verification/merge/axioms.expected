@@ -1,0 +1,7 @@
+'Merge.fresh_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Merge.verify_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Merge.binding_resolved' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Merge.endpoint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Merge.relation_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Merge.output_closed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Merge.unique_outputs' depends on axioms: [propext, Classical.choice, Quot.sound]

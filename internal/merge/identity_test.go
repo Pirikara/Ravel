@@ -123,3 +123,50 @@ func TestMergeDeclarationSourceValidation(t *testing.T) {
 		mergedInput(t, doc, scopedInput("other"))
 	}
 }
+
+func TestMergeCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second, want string
+	}{
+		{"unknown", "unknown", "unknown", "unknown"},
+		{"mixed", "complete_for_scope", "unknown", "partial"},
+		{"partial", "partial", "complete_for_scope", "partial"},
+		{"complete", "complete_for_scope", "complete_for_scope", "complete_for_scope"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := scopedInput("a"), scopedInput("b")
+			a.Coverage.GraphState, a.Coverage.OriginState = tc.first, tc.first
+			b.Coverage.GraphState, b.Coverage.OriginState = tc.second, tc.second
+			got := mergedInput(t, a, b).Coverage
+			if got.GraphState != tc.want || got.OriginState != tc.want {
+				t.Fatalf("graph=%q origin=%q, want both %q", got.GraphState, got.OriginState, tc.want)
+			}
+		})
+	}
+	t.Run("finalizer", func(t *testing.T) {
+		a, b := scopedInput("a"), scopedInput("b")
+		a.Coverage.Issues = append(a.Coverage.Issues, model.Issue{Code: "python_dependency_graph_limited"})
+		other := b.Origins[0]
+		other.SafeURL = "https://other.example.test"
+		b.Origins = append(b.Origins, other)
+		got := mergedInput(t, a, b).Coverage
+		if got.GraphState != "partial" || got.OriginState != "partial" || len(got.Issues) != 2 {
+			t.Fatalf("final diagnostics lost: %+v", got)
+		}
+	})
+	t.Run("nested", func(t *testing.T) {
+		ab := mergedInput(t, scopedInput("a"), scopedInput("b"))
+		ab.Coverage.Inputs[0].GraphState = "partial"
+		got := mergedInput(t, ab, scopedInput("c")).Coverage
+		if got.GraphState != "partial" || got.OriginState != "complete_for_scope" {
+			t.Fatalf("leaf gap lost: %+v", got)
+		}
+	})
+}
+
+func TestMergeScopeUsesTuple(t *testing.T) {
+	a, b := scopedInput("a"), scopedInput("b")
+	a.Project, a.Source = "x\x00y", "z"
+	b.Project, b.Source = "x", "y\x00z"
+	mergedInput(t, a, b)
+}
