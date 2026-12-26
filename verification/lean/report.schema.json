@@ -7,7 +7,7 @@
   "properties": {
     "schemaVersion": {"const": "2"},
     "profile": {"type": "string"},
-    "stage": {"enum": ["formal", "draft"]},
+    "stage": {"const": "formal"},
     "status": {"enum": ["verified", "mismatch", "invalid_input", "unsupported", "inconclusive"]},
     "input": {
       "type": "object", "additionalProperties": false,
@@ -78,14 +78,12 @@
     "if": {"properties": {"profile": {"const": "npm-lock-v2v3-inventory-v1"}}},
     "then": {
       "properties": {
-        "stage": {"const": "draft"},
         "input": {"properties": {"kind": {"const": "npm-lock-file"}}},
         "counts": {"propertyNames": {"const": "placements"}}
       }
     },
     "else": {
       "properties": {
-        "stage": {"const": "formal"},
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
         "counts": {"propertyNames": {"enum": ["installed", "components", "edges"]}},
         "limits": {"required": ["stanzas", "exclusiveLineBytes"]}

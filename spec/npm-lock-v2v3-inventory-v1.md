@@ -1,6 +1,6 @@
 # npm-lock-v2v3-inventory-v1
 
-**Draft for semantic review.** The [offline verifier](../verification/lean/README.md)
+**Formal.** The [offline verifier](../verification/lean/README.md)
 checks one immutable `package-lock.json` and one native Ravel JSON 0.1
 result. It counts placements recorded by the lock.
 It makes no claim about installed files, graph resolution, roots, metadata
@@ -24,9 +24,14 @@ The profile does not validate the resource behind that address.
 One unsupported entry excludes the entire case. This includes workspaces,
 link records, bundled or patched records, aliases, Git and local resolutions,
 other placements, version spellings and other lockfile generations.
-For dependency selectors in the packages map, a colon, slash or leading
-`git@` puts the whole lock outside the subset. Version ranges in these
-declarations are never resolved or used to infer a package version.
+Check dependency selectors in dependencies, optionalDependencies,
+devDependencies and peerDependencies on every entry, including the root.
+Remove surrounding spaces, tabs, CR and LF. Exclude selectors containing
+a colon, slash or backslash, starting with a dot or `git@`, or ending
+with `.tgz`, `.tar` or `.tar.gz` (ASCII case insensitive). npm recognizes
+local files and directories even without a protocol. This conservative
+filter does not validate range or tag syntax. Never resolve declarations
+or use them to infer a version.
 Missing required structures, non-object records and missing versions are
 invalid. Require complete UTF-8 JSON with unique decoded keys throughout
 both files. Reject unpaired surrogates, non-finite numbers and a BOM.
@@ -52,9 +57,32 @@ not establish that these rules capture every convention in npm. Rejection
 diagnostics are tested separately. The launcher handles hashing and I/O.
 Each file is limited to 128 MiB and the reader timeout is 30 seconds.
 
-A report with stage `draft` and status `verified` covers only the two
-registered claims. An unsupported lock, missing data or an execution
-failure cannot establish those claims.
+A report with stage `formal` and status `verified` covers only the two
+registered claims. Use the schema and specification revision shipped with
+the verifier. Earlier draft reports retain their original status and scope.
+An unsupported lock, missing data or an execution failure cannot establish
+these claims.
+
+## Independent observations
+
+The [fixed npm observations](../verification/npm/fixtures/npm12.json)
+bind the input bytes to location, package name and version reported by
+Arborist's virtual tree. The two nested locks include two occurrences of
+`@demo/shared@1.0.0`, one below a scoped parent, plus a top-level
+`@demo/shared@2.0.0`. Both dev and optional placements count. Replacing
+the entire legacy v2 tree with a fictitious dependency leaves these rows
+unchanged. The checks also compare npm's classification of selectors with
+the inclusion boundary. They do not install packages.
+
+Every packaged check compares these observations with the independent
+Python projection and the scanner output, then runs the compiled verifier.
+Manual CI additionally replays npm itself. Run
+`bash verification/npm/replay.sh` with Node 24.18.0 to repeat this step.
+It downloads the SHA-512 pinned npm 12.0.2 archive. npm rewrites each v3
+seed as both v2 and v3 in a temporary directory with an empty cache,
+network access disabled and scripts disabled. The seeds are fixed inputs.
+This checks serialization and interpretation without claiming an
+independent resolution from a live registry.
 
 ## Reproduce
 

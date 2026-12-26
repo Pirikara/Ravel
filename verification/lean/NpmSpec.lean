@@ -47,9 +47,17 @@ def declarations (record : Value) (allowed : String → Bool) : Bool :=
       | _ => false
     | _ => false
 
+/-- Local directories and tarballs may have no protocol or slash. -/
+def ordinarySelector (s : String) : Bool :=
+  let t := s.toSlice.trimAscii.copy
+  let lower := t.toLower
+  !t.contains ':' && !t.contains '/' && !t.contains '\\' &&
+    !t.startsWith "git@" && !t.startsWith "." &&
+    ![".tgz", ".tar", ".tar.gz"].any (fun suffix => lower.endsWith suffix)
+
 def ordinary (v : Value) : Bool :=
   ["link", "workspaces", "patched", "inBundle"].all (fun k => (field v k).isNone) &&
-    declarations v (fun s => !s.contains ':' && !s.contains '/' && !s.startsWith "git@")
+    declarations v ordinarySelector
 
 def resolution (v : Value) : Bool :=
   match field v "resolved" with

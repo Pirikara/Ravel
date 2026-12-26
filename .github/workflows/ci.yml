@@ -31,7 +31,16 @@ jobs:
       - name: Lint workflows and release script
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
-          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/*.sh
+          docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/*.sh verification/npm/replay.sh
+      - uses: actions/setup-node@v7.2.0
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          node-version: '24.18.0'
+          package-manager-cache: false
+      - name: Replay pinned lockfiles with npm
+        if: github.event_name == 'workflow_dispatch'
+        run: bash verification/npm/replay.sh | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
       - name: Verify Lean proofs and generated graph and image expectations
         id: oracle
         shell: bash
@@ -117,7 +126,7 @@ jobs:
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
               echo '## 配布用検証器による dpkg と npm の照合'
-              echo 'dpkg はインストール記録と証拠・所属関係、npm v2・v3 は配置と証拠（草案）を照合しました。依存関係の解決は対象外です。'
+              echo 'dpkg はインストール記録と証拠・所属関係、npm v2・v3 は通常の配置と証拠を照合しました。依存関係の解決は対象外です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"
             } >> "$GITHUB_STEP_SUMMARY"

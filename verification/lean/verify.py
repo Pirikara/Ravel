@@ -143,7 +143,7 @@ def verify(args):
         limits.update(stanzas=200000, exclusiveLineBytes=2097152)
     source = dict(kind='npm-lock-file' if npm else 'dpkg-status-file', path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
-    report = dict(schemaVersion='2', profile=args.profile, stage='draft' if npm else 'formal', input=source,
+    report = dict(schemaVersion='2', profile=args.profile, stage='formal', input=source,
                   subject=subject, specRevision=NPM_REVISION if npm else REVISION, verifierBuild=None,
                   counts={}, limits=limits,
                   assumptions=['Caller supplies the intended immutable input file and logical path.',

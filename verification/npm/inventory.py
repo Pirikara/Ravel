@@ -31,8 +31,10 @@ def decode(raw):
 
     try:
         value = json.loads(raw.decode('utf-8'), object_pairs_hook=unique, parse_constant=bad_number)
-        # Include escaped lone surrogates in metadata outside the projection.
-        json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+        # This pass checks escaped surrogates only. parse_constant already
+        # rejects NaN and Infinity. A legal exponent in unscored metadata
+        # can overflow Python's float without making the JSON malformed.
+        json.dumps(value, ensure_ascii=False).encode()
     except ValueError as exc:
         raise Invalid('malformed JSON') from exc
     if not isinstance(value, dict):
@@ -78,7 +80,9 @@ def inventory(raw):
             for selector in declarations.values():
                 if not isinstance(selector, str):
                     raise Invalid('malformed dependency selector')
-                if ':' in selector or '/' in selector or selector.startswith('git@'):
+                selector = selector.strip(' \t\n\r')
+                if (any(c in selector for c in ':/\\') or selector.startswith(('git@', '.'))
+                        or selector.lower().endswith(('.tgz', '.tar', '.tar.gz'))):
                     raise Unsupported('dependency protocol, alias or path')
         if location == '':
             continue
