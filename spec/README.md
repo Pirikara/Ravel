@@ -13,6 +13,7 @@ semantic change.
 | [npm-lock-v2v3-inventory-v1](npm-lock-v2v3-inventory-v1.md) | Logical placements and evidence in ordinary v2 and v3 locks | Formal, [offline verifier](../verification/lean/README.md) and [npm replay](../verification/npm/observe.cjs) |
 | [oci-layout-identity-v1](oci-layout-identity-v1.md) | Pinned manifest, platform, config and ordered layer identities | Draft, [offline verifier](../verification/lean/README.md) and [layout tests](../verification/oci/test_identity.py) |
 | [oci-tar-inventory-v1](oci-tar-inventory-v1.md) | Complete ordered member spans in each supported image layer | Draft, [offline verifier](../verification/lean/README.md) |
+| [oci-final-filesystem-v1](oci-final-filesystem-v1.md) | Final paths, links, payload locations and digests after applying layers | Draft, [offline verifier](../verification/lean/README.md) |
 
 The registry lists the input and candidate theorems. Its `formalChecks`
 entry names the theorem connecting both byte sequences to the profile.

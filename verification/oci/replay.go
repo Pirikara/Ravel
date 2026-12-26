@@ -73,7 +73,7 @@ func replay(s sample, cli, verifier string) error {
 	if err != nil {
 		return err
 	}
-	for _, profile := range []string{"oci-layout-identity-v1", "oci-tar-inventory-v1"} {
+	for _, profile := range []string{"oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1"} {
 		if err := compareReport(ctx, s, verifier, profile, root, doc, local); err != nil {
 			return fmt.Errorf("%s: %w", profile, err)
 		}
@@ -92,7 +92,8 @@ func compareReport(ctx context.Context, s sample, verifier, profile, root, doc s
 	var report struct {
 		Status, Profile string
 		TarInventory    []inventory
-		Counts          struct{ Layers, Members int }
+		FinalFilesystem []fsEntry
+		Counts          struct{ Layers, Members, Paths int }
 		Input           struct{ ManifestDigest, Platform string }
 	}
 	if err := json.Unmarshal(data, &report); err != nil {
@@ -113,6 +114,16 @@ func compareReport(ctx context.Context, s sample, verifier, profile, root, doc s
 	}
 	if report.Counts.Layers != len(report.TarInventory) || report.Counts.Members != members {
 		return fmt.Errorf("inconsistent report counts")
+	}
+	if profile == "oci-final-filesystem-v1" {
+		if report.Counts.Paths != len(report.FinalFilesystem) {
+			return fmt.Errorf("inconsistent filesystem count")
+		}
+		if err := compareFilesystem(local, report.FinalFilesystem); err != nil {
+			return err
+		}
+		fmt.Printf("- %s %s の最終ファイル構成が一致（%d パス）\n", s.repo, s.platform, report.Counts.Paths)
+		return nil
 	}
 	fmt.Printf("- %s %s の入力同一性と tar 目録が一致（%d 層、%d 件）\n", s.repo, s.platform, len(report.TarInventory), members)
 	return nil

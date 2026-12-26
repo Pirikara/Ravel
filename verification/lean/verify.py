@@ -18,6 +18,8 @@ OCI = 'oci-layout-identity-v1'
 OCI_REVISION = '@OCI_SHA256@'
 TAR = 'oci-tar-inventory-v1'
 TAR_REVISION = '@TAR_SHA256@'
+FS = 'oci-final-filesystem-v1'
+FS_REVISION = '@FS_SHA256@'
 PLACEMENTS = 'locked-package-placements'
 READER = Path(__file__).resolve().with_name('dpkg-reader')
 LIMIT = 128 * 1024 * 1024
@@ -137,36 +139,42 @@ def execute(raw, doc, path, sha, npm):
     raise Failure('inconclusive', 'reader_failure')
 
 
-def tar_members(path):
-    proc = subprocess.run([READER, '--tar-inventory', path], capture_output=True, timeout=TIMEOUT)
+def read_archive(mode, files, field):
+    proc = subprocess.run([READER, mode, *files], capture_output=True, timeout=TIMEOUT)
     try:
         reply = decode(proc.stdout)
     except Failure as error:
         raise Failure('inconclusive', 'reader_failure') from error
     if proc.returncode == 1:
         for status, code in [('inconclusive', 'tar_limit'), ('unsupported', 'tar_feature'),
-                             ('invalid_input', 'tar_structure')]:
+                             ('invalid_input', 'tar_structure'), ('unsupported', 'fs_feature'),
+                             ('invalid_input', 'fs_marker'), ('inconclusive', 'fs_limit')]:
             if reply == dict(status=status, code=code, line=0):
                 raise Failure(status, code)
     if (proc.returncode != 0 or not isinstance(reply, dict) or reply.get('status') != 'accepted'
-            or not isinstance(reply.get('members'), list)):
+            or not isinstance(reply.get(field), list)):
         raise Failure('inconclusive', 'reader_failure')
-    return reply['members']
+    return reply[field]
 
 
 def verify_oci(args):
     import oci_identity as oci
-    tar = args.profile == TAR
+    tar = args.profile in (TAR, FS)
+    fs = oci.Filesystem() if args.profile == FS else None
     inventory = oci.Inventory()
 
     def inspect(path, diff, size):
-        inventory.add(diff, size, tar_members(path))
+        rows = read_archive('--tar-inventory', [path], 'members')
+        inventory.add(diff, size, rows)
+        if fs:
+            fs.keep(path, size, rows)
 
     source = dict(kind='oci-image-layout', path=args.input, sha256=None,
                   manifestDigest=args.manifest_digest, platform=args.platform)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
     report = dict(schemaVersion='2', profile=args.profile, stage='draft', input=source, subject=subject,
-                  specRevision=TAR_REVISION if tar else OCI_REVISION, verifierBuild=None, counts={}, diagnostics=[],
+                  specRevision={OCI: OCI_REVISION, TAR: TAR_REVISION, FS: FS_REVISION}[args.profile],
+                  verifierBuild=None, counts={}, diagnostics=[],
                   limits=dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT, metadataBytes=oci.METADATA,
                               layers=oci.LAYERS, storedBytes=oci.BUDGET, expandedBytes=oci.BUDGET),
                   assumptions=['Caller supplies an immutable layout, platform and independent manifest pin.',
@@ -174,6 +182,10 @@ def verify_oci(args):
     if tar:
         report['limits'].update(tarBytesPerLayer=oci.TAR_BYTES, members=oci.MEMBERS, nameBytes=oci.NAMES)
         report['assumptions'].append('Layer-local conflict checks and report serialization are trusted.')
+    if fs:
+        report['limits'].update(filesystemBytes=oci.FS_BYTES, filesystemPaths=oci.FS_PATHS,
+                                plannedPaths=65536, filesystemRowBytes=8 << 20)
+        report['assumptions'].append('Private layer storage and per-file byte hashing are trusted.')
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER),
                                        ociSha256=file_hash(oci.__file__))
@@ -181,9 +193,13 @@ def verify_oci(args):
             work = Path(tmp)
             original = copy_snapshot(args.sbom, subject, work/'subject')
             params, count, files = oci.prepare(args, source, work, decode, stamp, inspect if tar else None)
+
+            def check_snapshot():
+                if original != stamp(os.stat(args.sbom)) or any(stamp(p.lstat()) != s for p, s in files.items()):
+                    raise Failure('inconclusive', 'snapshot_changed')
+
             result = subprocess.run([READER, '--check-oci', *params], capture_output=True, timeout=TIMEOUT)
-            if original != stamp(os.stat(args.sbom)) or any(stamp(p.lstat()) != s for p, s in files.items()):
-                raise Failure('inconclusive', 'snapshot_changed')
+            check_snapshot()
             try:
                 reply = decode(result.stdout)
             except Failure as error:
@@ -197,6 +213,9 @@ def verify_oci(args):
             if (result.returncode != 0 or reply != dict(status='accepted', layers=count)
                     or type(reply['layers']) is not int):
                 raise Failure('inconclusive', 'reader_failure')
+            if fs:
+                entries = fs.project(read_archive('--filesystem', fs.files, 'entries'))
+                check_snapshot()
     except (Failure, oci.Rejected) as exc:
         status, code = exc.status, exc.code
     except (OSError, RecursionError, MemoryError, subprocess.TimeoutExpired) as exc:
@@ -207,6 +226,9 @@ def verify_oci(args):
         if tar:
             report['counts']['members'] = inventory.count
             report['tarInventory'] = inventory.layers
+        if fs:
+            report['counts']['paths'] = len(entries)
+            report['finalFilesystem'] = entries
     if code:
         report['diagnostics'].append(dict(code=code, line=0))
     report['status'] = status
@@ -214,8 +236,10 @@ def verify_oci(args):
                         for k in ('selected-manifest', 'ordered-layer-identity')]
     report['claims'].append(dict(dimension='tar-inventory',
                                  status='verified' if tar and status == 'verified' else 'not_checked'))
+    report['claims'].append(dict(dimension='final-filesystem',
+                                 status='verified' if fs and status == 'verified' else 'not_checked'))
     report['claims'].extend(dict(dimension=k, status='not_checked') for k in
-                            ('final-filesystem', INVENTORY, EVIDENCE, MEMBERSHIP, *EXCLUDED))
+                            (INVENTORY, EVIDENCE, MEMBERSHIP, *EXCLUDED))
     return report
 
 
@@ -276,7 +300,7 @@ def main():
     args = parser.parse_args()
     if not args.input or args.source_path == '':
         parser.error('a source path is required')
-    if args.profile in (OCI, TAR):
+    if args.profile in (OCI, TAR, FS):
         if not args.manifest_digest or not args.platform or args.source_path is not None:
             parser.error('OCI requires --manifest-digest and --platform and excludes --source-path')
     elif args.manifest_digest is not None or args.platform is not None:
@@ -284,13 +308,13 @@ def main():
     try:
         if args.report:
             dest = Path(args.report)
-            if args.profile in (OCI, TAR) and dest.resolve().is_relative_to(Path(args.input).resolve()):
+            if args.profile in (OCI, TAR, FS) and dest.resolve().is_relative_to(Path(args.input).resolve()):
                 parser.error('report must be outside the input layout')
             for path in [args.input, args.sbom, __file__, READER, READER.with_name('oci_identity.py')]:
                 if dest.resolve() == Path(path).resolve() or (dest.exists() and Path(path).exists()
                                                              and dest.samefile(path)):
                     parser.error('report must be separate from the inputs and verifier')
-        report = verify_oci(args) if args.profile in (OCI, TAR) else verify(args)
+        report = verify_oci(args) if args.profile in (OCI, TAR, FS) else verify(args)
         text = json.dumps(report, indent=2)+'\n'
         if args.report:
             with tempfile.TemporaryDirectory(dir=dest.parent) as temp:

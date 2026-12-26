@@ -1,6 +1,6 @@
 import NpmProof
 import OciProof
-import TarProof
+import FsProof
 #print axioms Dpkg.parse_iff
 #print axioms Dpkg.unique_keys
 #print axioms Dpkg.ordered_lines
@@ -30,3 +30,13 @@ import TarProof
 #print axioms Tar.ordered
 #print axioms Tar.unique
 #print axioms Tar.inventory_iff
+#print axioms ImageFS.layer_iff
+#print axioms ImageFS.hidden_iff
+#print axioms ImageFS.overlay_iff
+#print axioms ImageFS.same_layer
+#print axioms ImageFS.deleted
+#print axioms ImageFS.subtree
+#print axioms ImageFS.push_iff
+#print axioms ImageFS.hard_iff
+#print axioms ImageFS.resolve_iff
+#print axioms ImageFS.inventory_iff
