@@ -149,7 +149,7 @@ func combine(project string, inputs []model.Document, fromCollectors bool) (mode
 			if !ok || id == "root" {
 				return model.Document{}, fmt.Errorf("input %d has dangling origin", index)
 			}
-			if origin.SafeURL != "" && safeurl.Clean(origin.SafeURL) != origin.SafeURL &&
+			if origin.SafeURL != "" && common.CleanOriginURL(origin, model.Component{}) != origin.SafeURL &&
 				!(hasGitHubActions && safeurl.IsGitHubActionsRepository(origin.SafeURL, componentNames[origin.Occurrence])) &&
 				safeurl.CleanNpmTarball(origin.SafeURL, componentNames[origin.Occurrence], componentVersions[origin.Occurrence]) != origin.SafeURL &&
 				!(fromCollectors && input.Coverage.Manager == "npm" && origin.Kind == "download_url" &&

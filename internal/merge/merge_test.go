@@ -94,3 +94,22 @@ func TestSnapshotsSurviveMerge(t *testing.T) {
 		t.Fatalf("unexpected snapshots: %v %v", doc.InputSnapshots, err)
 	}
 }
+
+func TestChartRegistrySurvivesRepositoryMerge(t *testing.T) {
+	chart := common.NewDocument("Chart.lock", "chart", "helm", nil)
+	chart.Components = []model.Component{{ID: "pear", Kind: "package", Name: "pear", Version: "1.2.3"}}
+	const registry = "oci://charts.example/orchard"
+	chart.Origins = []model.Origin{{Occurrence: "pear", Kind: "declared_registry", SafeURL: registry}}
+	other := common.NewDocument("go.mod", "app", "go", nil)
+	for _, merge := range []func(string, []model.Document) (model.Document, error){Documents, Snapshot} {
+		doc, err := merge("repo", []model.Document{chart, other})
+		if err != nil || len(doc.Origins) != 1 || doc.Origins[0].SafeURL != registry ||
+			doc.Origins[0].Occurrence != doc.Components[0].ID {
+			t.Fatalf("chart registry lost: %+v %v", doc.Origins, err)
+		}
+	}
+	chart.Origins[0].Kind = "download_url"
+	if _, err := Snapshot("repo", []model.Document{chart, other}); err == nil {
+		t.Fatal("accepted a registry as a download origin")
+	}
+}

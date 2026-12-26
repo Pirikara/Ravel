@@ -102,6 +102,17 @@
       "candidateTheorems": ["Correlation.verify_iff"],
       "formalChecks": ["Correlation.accepted_inventory", "Correlation.accepted_correlation",
                        "Correlation.accepted_edge", "Correlation.accepted_origin"]
+    },
+    {
+      "id": "git-tree-discovery-v1",
+      "stage": "draft",
+      "contract": "git-tree-discovery-v1.md",
+      "input": "git-commit",
+      "subject": "ravel-json/0.1",
+      "claims": ["tracked-input-routing", "tracked-npm-placements"],
+      "inputTheorems": [],
+      "candidateTheorems": [],
+      "formalChecks": []
     }
   ]
 }

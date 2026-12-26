@@ -469,3 +469,36 @@ func TestSkippedRequirementsProtectIncludedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestScanAllRecursiveNuGetAssetsStandalone(t *testing.T) {
+	for _, dir := range []string{"eng/nu", "eng/nu/obj"} {
+		t.Run(dir, func(t *testing.T) {
+			root := t.TempDir()
+			file := filepath.Join(root, dir, "project.assets.json")
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const data = `{"version":3,"targets":{"net8.0":{"Leaf/1.2.3":{"type":"package"}}},"libraries":{"Leaf/1.2.3":{"type":"package"}}}`
+			if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(t.TempDir(), "result.json")
+			cmd := exec.Command(executable, "scan", root, "--all", "--recursive", "--format", "ravel-json", "--output", output)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("recursive scan failed: %v %s", err, out)
+			}
+			raw, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc model.Document
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if doc.Source != file || doc.Coverage.Manager != "nuget" || len(doc.Components) != 1 ||
+				doc.Components[0].Name != "Leaf" || doc.Components[0].Version != "1.2.3" {
+				t.Fatalf("unexpected result: %s", raw)
+			}
+		})
+	}
+}

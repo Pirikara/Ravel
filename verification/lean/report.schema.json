@@ -13,7 +13,9 @@
       "type": "object", "additionalProperties": false,
       "required": ["kind", "path", "sha256"],
       "properties": {
-        "kind": {"enum": ["dpkg-status-file", "npm-lock-file", "oci-image-layout"]},
+        "kind": {"enum": ["dpkg-status-file", "npm-lock-file", "oci-image-layout", "git-commit"]},
+        "commit": {"type": "string"},
+        "tree": {"$ref": "#/$defs/gitOid"},
         "manifestDigest": {"type": "string"},
         "platform": {"type": "string"},
         "layoutSha256": {"$ref": "#/$defs/digest"},
@@ -39,6 +41,7 @@
       "properties": {
         "launcherSha256": {"$ref": "#/$defs/digest"},
         "readerSha256": {"$ref": "#/$defs/digest"},
+        "discoverySha256": {"$ref": "#/$defs/digest"},
         "correlationSha256": {"$ref": "#/$defs/digest"},
         "ociSha256": {"$ref": "#/$defs/digest"}
       }
@@ -75,6 +78,10 @@
         "components": {"$ref": "#/$defs/count"},
         "edges": {"$ref": "#/$defs/count"},
         "installed": {"$ref": "#/$defs/count"},
+        "treeEntries": {"$ref": "#/$defs/count"},
+        "selectedInputs": {"$ref": "#/$defs/count"},
+        "requirementCompanions": {"$ref": "#/$defs/count"},
+        "npmLocks": {"$ref": "#/$defs/count"},
         "placements": {"$ref": "#/$defs/count"},
         "observations": {"$ref": "#/$defs/count"},
         "declarations": {"$ref": "#/$defs/count"},
@@ -108,6 +115,8 @@
         "required": ["code", "line"],
         "properties": {
           "code": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "manager": {"type": "string", "minLength": 1},
           "line": {"$ref": "#/$defs/count"}
         }
       }
@@ -195,11 +204,20 @@
         "counts": {"propertyNames": {"enum": ["layers", "members", "paths", "observations", "declarations", "correlations", "installed", "components", "edges"]}}
       }
     },
-    "else": {"properties": {
-      "stage": {"const": "formal"},
-      "input": {"maxProperties": 3},
-      "verifierBuild": {"maxProperties": 2}
-    }}
+    "else": {
+      "if": {"properties": {"profile": {"const": "git-tree-discovery-v1"}}},
+      "then": {"properties": {
+        "stage": {"const": "draft"},
+        "input": {"required": ["commit"], "properties": {"kind": {"const": "git-commit"}}},
+        "limits": {"required": ["gitEntries", "gitBytes", "gitDepth", "gitRoutes", "gitSeconds"]},
+        "counts": {"propertyNames": {"enum": ["treeEntries", "selectedInputs", "requirementCompanions", "npmLocks", "placements"]}}
+      }},
+      "else": {"properties": {
+        "stage": {"const": "formal"},
+        "input": {"maxProperties": 3},
+        "verifierBuild": {"maxProperties": 2}
+      }}
+    }
   }, {
     "if": {"properties": {"profile": {"const": "npm-lock-v2v3-inventory-v1"}}},
     "then": {
@@ -209,7 +227,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"not": {"enum": ["npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
+    "if": {"properties": {"profile": {"not": {"enum": ["git-tree-discovery-v1", "npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
@@ -227,6 +245,24 @@
       "diagnostics": {"maxItems": 0}
     },
     "oneOf": [
+      {"properties": {
+        "profile": {"const": "git-tree-discovery-v1"},
+        "input": {"required": ["tree"], "properties": {"commit": {"$ref": "#/$defs/gitOid"}}},
+        "verifierBuild": {"required": ["discoverySha256"]},
+        "counts": {"required": ["treeEntries", "selectedInputs", "requirementCompanions", "npmLocks", "placements"],
+                   "properties": {"selectedInputs": {"minimum": 1}}},
+        "claims": {
+          "contains": {"const": {"dimension": "tracked-input-routing", "status": "verified"}},
+          "items": {"if": {"properties": {"status": {"const": "verified"}}},
+                    "then": {"properties": {"dimension": {"enum": ["tracked-input-routing", "tracked-npm-placements"]}}}}
+        }
+      },
+      "if": {"properties": {"counts": {"properties": {"npmLocks": {"minimum": 1}}}}},
+      "then": {"properties": {"claims": {"contains": {"const": {"dimension": "tracked-npm-placements", "status": "verified"}}}}},
+      "else": {"properties": {
+        "counts": {"properties": {"placements": {"const": 0}}},
+        "claims": {"not": {"contains": {"const": {"dimension": "tracked-npm-placements", "status": "verified"}}}}
+      }}},
       {"properties": {
         "profile": {"enum": ["oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]},
         "input": {"required": ["layoutSha256", "indexSha256", "configSha256"],
@@ -274,6 +310,7 @@
     }
   },
   "$defs": {
+    "gitOid": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
     "entry": {
       "type": "object", "unevaluatedProperties": false,
       "required": ["path", "kind"],
