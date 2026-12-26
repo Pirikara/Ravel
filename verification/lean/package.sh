@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble the pilot companion, then test only the unpacked files.
+# Assemble the verifier companion, then test only the unpacked files.
 set -euo pipefail
 cli=${1:?provide the Ravel CLI path}
 tools=${2:?provide the verifier build directory}
@@ -12,7 +12,7 @@ mkdir -p "$root/spec" "$root/verification/lean" "$root/licenses" "$work/extracte
 cp "$tools"/{dpkg-reader,ravel-verify,axioms.txt} "$root/"
 cp LICENSE "$root/"
 cp "$tools"/{Lean-LICENSE,Lean-LICENSES} "$root/licenses/"
-cp spec/{profiles.json,dpkg-status-inventory-v1.md} "$root/spec/"
+cp spec/profiles.json spec/*-inventory-v*.md "$root/spec/"
 cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py} "$root/verification/lean/"
 git rev-parse HEAD > "$root/COMMIT"
 (

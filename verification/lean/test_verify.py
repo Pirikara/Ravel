@@ -1,4 +1,4 @@
-"""Black-box tests of the pilot verifier against real CLI output and changed files."""
+"""Black-box tests of the offline verifier against real CLI output and changed files."""
 import argparse
 import copy
 import hashlib
@@ -110,7 +110,7 @@ def exercise(args, root):
         doc = json.loads(report.read_bytes(), object_pairs_hook=unique_object)
         if args.validator is not None:
             args.validator.validate(doc)
-        require(doc['status'] == status and doc['stage'] == 'pilot', (label, doc))
+        require(doc['status'] == status and doc['stage'] == 'formal' and doc['schemaVersion'] == '2', (label, doc))
         require(doc['specRevision'] == args.revision and
                 doc['verifierBuild'] == dict(readerSha256=args.reader_hash, launcherSha256=args.launcher_hash),
                 'missing build binding')

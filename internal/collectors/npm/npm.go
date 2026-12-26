@@ -79,6 +79,9 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "npm", data)
 	lockEvidence := common.NewEvidenceSource(file, "npm-lock", data)
+	if lock.LockfileVersion == 2 || lock.LockfileVersion == 3 {
+		doc.InputSnapshots = []model.InputSnapshot{lockEvidence.Snapshot("npm-lock-file")}
+	}
 	var rootEngines map[string]any
 	if raw := lock.Packages[""].Engines; len(raw) > 0 {
 		_ = json.Unmarshal(raw, &rootEngines)

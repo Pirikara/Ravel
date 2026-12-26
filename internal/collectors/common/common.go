@@ -36,6 +36,11 @@ func NewEvidenceSource(path, collector string, data []byte) EvidenceSource {
 	return EvidenceSource{base: model.Evidence{Collector: collector, InputPath: path, InputDigest: "sha256:" + hex.EncodeToString(h[:]), Method: "lockfile-analysis"}}
 }
 
+// Snapshot keeps the input binding even when there are no package occurrences.
+func (source EvidenceSource) Snapshot(kind string) model.InputSnapshot {
+	return model.InputSnapshot{Kind: kind, Path: source.base.InputPath, Digest: source.base.InputDigest}
+}
+
 func (source EvidenceSource) At(pointer string) model.Evidence {
 	evidence := source.base
 	evidence.Pointer = pointer

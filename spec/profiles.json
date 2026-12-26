@@ -3,7 +3,7 @@
   "profiles": [
     {
       "id": "dpkg-status-inventory-v1",
-      "stage": "draft",
+      "stage": "formal",
       "contract": "dpkg-status-inventory-v1.md",
       "input": "dpkg-status-file",
       "subject": "ravel-json/0.1",
@@ -29,6 +29,17 @@
         "Native.project_iff"
       ],
       "formalChecks": ["Native.verify_iff"]
+    },
+    {
+      "id": "npm-lock-v2v3-inventory-v1",
+      "stage": "draft",
+      "contract": "npm-lock-v2v3-inventory-v1.md",
+      "input": "npm-lock-file",
+      "subject": "ravel-json/0.1",
+      "claims": ["locked-package-placements", "occurrence-evidence"],
+      "inputTheorems": [],
+      "candidateTheorems": [],
+      "formalChecks": []
     }
   ]
 }

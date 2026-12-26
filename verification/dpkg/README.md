@@ -1,6 +1,6 @@
 # dpkg inventory baseline
 
-This regression suite tests the [draft profile](../../spec/dpkg-status-inventory-v1.md)
+This regression suite tests the [versioned profile](../../spec/dpkg-status-inventory-v1.md)
 against real CLI output. It does not implement a general verifier or certify a
 new input. It trusts the hand-authored examples and the recorded dpkg-query
 inventories. No Lean theorem applies to these checks.
@@ -78,7 +78,7 @@ original file. Review changes to either digest independently of scanner changes.
 
 ## Collector fault experiment
 
-Build the [pilot verifier](../lean/README.md) in a temporary directory
+Build the [offline verifier](../lean/README.md) in a temporary directory
 named by `out`. With Go, Git and Python 3.11 or later on PATH, run
 
 ```sh
@@ -103,14 +103,14 @@ The report separates four measurements.
 - `fixed` lists failures on the 20 original positive examples. A scan error
   is recorded separately and earns no credit for detecting an incorrect SBOM.
 - `documents` records the explicit row comparison, Go reference result and
-  pilot result for the **same bytes**. The control covers every input. Each
+  verifier result for the **same bytes**. The control covers every input. Each
   edit runs on its designated input and every requested external input.
   An unaffected input must still pass. The mixed example adds an architecture
   independent package and a name with plus signs. Compare all three columns
   before attributing a gain to the verifier instead of the new input.
 - `altered` compares the existing document mutations and an equivalent
   reordered document in full mode. Invalid JSON and unsupported documents
-  have separate expected pilot statuses. The reference and table results for
+  have separate expected verifier statuses. The reference and table results for
   those cases are observations, outside their semantic comparison contract.
 
 The Go reference uses only the standard library. It assumes prevalidated
@@ -130,15 +130,20 @@ These checks cover the status file only. Dependency resolution, filesystem
 discovery, image layers and exported formats are outside the profile.
 
 
-## Manual acceptance run
+## Acceptance runs
 
 Run the CI workflow manually to replay the ten databases, exercise all
-collector edits and measure scan and verification costs. The ordinary PR
-and push runs stay offline for these tests. The manual run retrieves each
+collector edits and measure scan and verification costs. The same checks run before release publication on Linux amd64. The ordinary PR
+and push runs stay offline for these tests. The full run retrieves each
 platform by manifest digest and copies only its status database from a
 stopped container. It checks the database hash, the independent inventory
 hash and count, then compares actual scanner output with both the expected
 rows and the verifier. Missing data and unverified cases fail the job.
+
+Both modes check the extracted verifier archive against its checksums,
+commit and registry. The release run scans the fixed and real inputs
+with the extracted release CLI. The fault experiment rebuilds the CLI
+from the same commit with isolated Go overlays for individual edits.
 
 The `dpkg-acceptance` artifact records the commit, input digests, verifier
 identity, snapshot results and individual timings. The `dpkg-effectiveness`

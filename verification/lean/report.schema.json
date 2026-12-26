@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Ravel dpkg pilot verification report",
+  "title": "Ravel dpkg inventory verification report",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "profile", "stage", "status", "input", "subject", "specRevision", "verifierBuild", "counts", "claims", "limits", "assumptions", "diagnostics"],
   "properties": {
-    "schemaVersion": {"const": "1"},
+    "schemaVersion": {"const": "2"},
     "profile": {"type": "string"},
-    "stage": {"const": "pilot"},
+    "stage": {"const": "formal"},
     "status": {"enum": ["verified", "mismatch", "invalid_input", "unsupported", "inconclusive"]},
     "input": {
       "type": "object", "additionalProperties": false,

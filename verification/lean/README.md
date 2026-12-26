@@ -1,9 +1,11 @@
 # Independent dpkg inventory verifier
 
-The offline pilot checks the installed occurrences, record evidence and
+The offline verifier checks the installed occurrences, record evidence and
 installed edges of a single native Ravel JSON 0.1 document against one
-status database. The [profile](../../spec/dpkg-status-inventory-v1.md)
-remains a draft. The verifier is a separate development tool.
+status database. The [versioned profile](../../spec/dpkg-status-inventory-v1.md)
+covers the recorded inventory only. Verification is a separate command.
+Its version 2 report uses the stage `formal`. Historical pilot reports
+retain their original scope and schema.
 
 ## Use the workflow artifact
 
@@ -22,7 +24,7 @@ tar -xzf dpkg-verifier-linux-amd64.tar.gz
 The archive contains the two executables, audited theorem list, profile,
 schema, proof sources and build instructions. Its manifest detects changes
 to the files inside the archive. Establish the origin of the archive
-separately. The pilot has no automatic installation or release tag.
+separately. The verifier has no automatic installation or release tag.
 
 ## Build and run
 
@@ -47,7 +49,7 @@ that includes `inputSnapshots`. Older nonempty documents still have a
 digest on each package and installed edge. Omit `--report`
 to print JSON to stdout.
 
-Exit 0 means `verified` for the requested profile under the pilot assumptions.
+Exit 0 means `verified` for the requested profile under the profile assumptions.
 Exit 3 covers `mismatch`, `invalid_input`, `unsupported` and `inconclusive`.
 Exit 2 is an invocation error and exit 1 indicates an operational failure.
 Always check the exit code. Discard previous reports after any failed run.
@@ -145,7 +147,7 @@ The specification and parser share lexical definitions, including UTF-8
 decoding, field parsing, character classes, version checks and whitespace.
 The proofs establish equivalence to those definitions. They cannot detect
 a shared error in the interpretation of the external format. The reader
-uses the draft's stricter subset even when a package tool accepts a value
+uses the profile's stricter subset even when a package tool accepts a value
 with a warning. In particular a package name must have at least two
 characters and the upstream version must start with a digit. Unsupported spellings
 produce an explicit unsupported result. The document snapshot binds empty

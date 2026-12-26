@@ -146,7 +146,7 @@ def additional_inputs(args):
 def verdict(proc, data, blob, allowed):
     doc = json.loads(proc.stdout, object_pairs_hook=baseline.unique_object)
     status = doc['status']
-    baseline.require(doc['profile'] == PROFILE and doc['stage'] == 'pilot'
+    baseline.require(doc['profile'] == PROFILE and doc['stage'] == 'formal' and doc['schemaVersion'] == '2'
                      and doc['input']['sha256'] == baseline.digest(data)
                      and doc['subject']['sha256'] == baseline.digest(blob), 'unbound report')
     verified = {c['dimension'] for c in doc['claims'] if c['status'] == 'verified'}
@@ -176,7 +176,7 @@ def compare(verifier, ref, source, candidate, label, case, blob, expected=None):
 
 
 def altered_documents(verifier, ref, cli, source, candidate, case):
-    # Reuse the pilot's exact mutations. Its labelled outcomes also cover malformed
+    # Reuse the verifier's exact mutations. Its labelled outcomes also cover malformed
     # JSON and unsupported profiles, which are separate from inventory mismatches.
     sys.path.insert(0, str(ROOT/'verification/lean'))
     from test_verify import changes, reordered

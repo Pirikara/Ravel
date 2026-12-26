@@ -113,7 +113,7 @@ jobs:
           - { target: darwin_arm64, runner: macos-15 }
           - { target: windows_amd64, runner: windows-2025 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ matrix.target == 'linux_amd64' && 30 || 10 }}
     permissions:
       contents: read
     steps:
@@ -155,6 +155,22 @@ jobs:
           PATH="$lean_dir/bin:$PATH" bash verification/lean/build.sh "$RUNNER_TEMP/dpkg-tools"
           bash verification/lean/package.sh "./ravel_${RELEASE_TAG}_linux_amd64/ravel" \
             "$RUNNER_TEMP/dpkg-tools" "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz"
+      - uses: actions/setup-go@v7.1.0
+        if: matrix.target == 'linux_amd64'
+        with:
+          go-version-file: go.mod
+      - name: Check fixed dpkg inputs with the packaged Linux CLI
+        if: matrix.target == 'linux_amd64'
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          python3 -B verification/lean/test_reader.py "$RUNNER_TEMP/dpkg-tools/dpkg-reader"
+          python3 -B verification/dpkg/baseline.py "./ravel_${RELEASE_TAG}_linux_amd64/ravel"
+      - uses: ./verification/dpkg
+        if: matrix.target == 'linux_amd64'
+        with:
+          cli: ./ravel_${{ inputs.tag }}_linux_amd64/ravel
+          mode: full
       - uses: actions/upload-artifact@v7.0.2
         if: matrix.target == 'linux_amd64'
         with:
