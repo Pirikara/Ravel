@@ -1,4 +1,5 @@
 """Measure one immutable OCI layout without consulting the scan or a registry."""
+from contextlib import nullcontext
 import gzip
 import hashlib
 import os
@@ -87,7 +88,7 @@ class Stored:
         return data
 
 
-def measure(path, item, remaining):
+def measure(path, item, remaining, sink=None):
     expanded, count = hashlib.sha256(), 0
     with path.open('rb') as f:
         stored = Stored(f, item['size'])
@@ -100,6 +101,8 @@ def measure(path, item, remaining):
                 count += len(chunk)
                 require(count <= remaining, 'expanded_limit', 'inconclusive')
                 expanded.update(chunk)
+                if sink is not None:
+                    sink.write(chunk)
         except (gzip.BadGzipFile, EOFError, zlib.error) as error:
             raise Rejected('invalid_input', 'gzip_stream') from error
         finally:
@@ -112,7 +115,50 @@ def measure(path, item, remaining):
                        'sha256:' + expanded.hexdigest()]
 
 
-def prepare(args, source, work, decode, stamp):
+TAR_BYTES = 128 << 20
+MEMBERS = 16384
+NAMES = 2 << 20
+
+
+class Inventory:
+    def __init__(self):
+        self.layers = []
+        self.count = self.names = 0
+
+    def add(self, diff, size, rows):
+        self.count += len(rows)
+        require(self.count <= MEMBERS, 'tar_limit', 'inconclusive')
+        # Conflicts are local to a layer. A later layer may reuse any path.
+        paths = {}
+        start = 0
+        for row in rows:
+            # Reject a broken reader/launcher interface before publishing any rows.
+            offsets = ('start', 'header', 'data', 'size', 'next')
+            require(isinstance(row, dict) and row.keys() == {*offsets, 'name', 'kind', 'link'}
+                    and all(type(row[k]) is int and row[k] >= 0 for k in offsets)
+                    and isinstance(row['name'], str) and row['name'] and isinstance(row['link'], str)
+                    and row['kind'] in ('file', 'directory', 'hardlink', 'symlink')
+                    and start == row['start'] <= row['header'] and row['header'] % 512 == 0
+                    and row['data'] == row['header'] + 512
+                    and row['next'] == row['data'] + ((row['size'] + 511) // 512) * 512,
+                    'reader_failure', 'inconclusive')
+            start = row['next']
+            self.names += len(row['name'].encode()) + len(row['link'].encode())
+            path = row['name'].removesuffix('/')
+            require(self.names <= NAMES and path.count('/') < 256 and len(path.encode()) <= 4096,
+                    'tar_limit', 'inconclusive')
+            require(path not in paths, 'tar_duplicate', 'unsupported')
+            paths[path] = row['kind']
+        require(start + 1024 <= size and size % 512 == 0, 'reader_failure', 'inconclusive')
+        for path in paths:
+            parent = path.rpartition('/')[0]
+            while parent:
+                require(paths.get(parent, 'directory') == 'directory', 'tar_parent', 'unsupported')
+                parent = parent.rpartition('/')[0]
+        self.layers.append(dict(diffID=diff, bytes=size, members=rows))
+
+
+def prepare(args, source, work, decode, stamp, inspect=None):
     layout = Path(args.input)
     pin = args.manifest_digest
     require(DIGEST.fullmatch(pin), 'manifest_pin')
@@ -173,8 +219,14 @@ def prepare(args, source, work, decode, stamp):
     for item, diff in zip(layers, root['diff_ids'], strict=True):
         path = blobs/descriptor(item, (TAR, GZIP))[7:]
         raw -= track(path, raw, item)
-        size, observation = measure(path, item, expanded)
+        # Reuse one private file, never a path from an archive header.
+        spool = work/'layer.tar'
+        with (spool.open('wb') if inspect else nullcontext()) as sink:
+            limit = min(expanded, TAR_BYTES) if inspect else expanded
+            size, observation = measure(path, item, limit, sink)
         expanded -= size
         require(observation[-1] == diff, 'diff_id')
+        if inspect:
+            inspect(spool, diff, size)
         args_lean.extend(observation)
     return args_lean, len(layers), files

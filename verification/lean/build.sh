@@ -10,13 +10,13 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci CLI)
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar CLI)
 for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
-for module in JsonProof ProjectionProof NpmProof OciProof; do
+for module in JsonProof ProjectionProof NpmProof OciProof TarProof; do
   lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
 done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
@@ -45,10 +45,13 @@ oci = hashlib.sha256()
 for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'OciSpec.lean',
              '../../spec/oci-layout-identity-v1.md', '../../spec/profiles.json'):
     oci.update(hashlib.sha256(Path(name).read_bytes()).digest())
+tar = oci.copy()
+for name in ('TarSpec.lean', '../../spec/oci-tar-inventory-v1.md'):
+    tar.update(hashlib.sha256(Path(name).read_bytes()).digest())
 launcher = Path(sys.argv[1])/'ravel-verify'
 launcher.write_text(Path('verify.py').read_text().replace(
     '@SPEC_SHA256@', spec.hexdigest()).replace('@NPM_SHA256@', npm.hexdigest()).replace(
-    '@OCI_SHA256@', oci.hexdigest()))
+    '@OCI_SHA256@', oci.hexdigest()).replace('@TAR_SHA256@', tar.hexdigest()))
 (launcher.parent/'oci_identity.py').write_bytes(Path('oci_identity.py').read_bytes())
 launcher.chmod(0o755)
 PYTHON

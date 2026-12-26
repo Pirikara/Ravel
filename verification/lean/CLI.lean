@@ -1,5 +1,6 @@
 import Npm
 import Oci
+import Tar
 import Lean.Data.Json
 
 open Dpkg Lean
@@ -61,7 +62,29 @@ private def layerArgs : List String → Option (List Oci.Layer)
     return ⟨media, digest, ← size.toNat?, diff⟩ :: (← layerArgs rest)
   | _ => none
 
+private def tarInventory (file : String) : IO UInt32 := do
+  let input ← readInput file
+  if input.size > sourceLimit then return ← diagnostic "inconclusive" "tar_limit"
+  match Tar.inventory input 16384 with
+  | .error .limit => diagnostic "inconclusive" "tar_limit"
+  | .error .invalid => diagnostic "invalid_input" "tar_structure"
+  | .error .unsupported => diagnostic "unsupported" "tar_feature"
+  | .ok rows =>
+    let bytes := rows.foldl (fun n m => n + m.name.utf8ByteSize + m.link.utf8ByteSize) 0
+    if bytes > 2 * 1024 * 1024 then return ← diagnostic "inconclusive" "tar_limit"
+    IO.print "{\"status\":\"accepted\",\"members\":["
+    let mut sep := ""
+    for row in rows do
+      IO.print sep
+      IO.print (Json.mkObj [("start", toJson row.start), ("header", toJson row.header),
+        ("data", toJson (row.header+512)), ("size", toJson row.size), ("next", toJson row.next),
+        ("name", toJson row.name), ("kind", toJson row.kind), ("link", toJson row.link)]).compress
+      sep := ","
+    IO.println "]}"
+    return 0
+
 def main (args : List String) : IO UInt32 := do
+  if let ["--tar-inventory", file] := args then return ← tarInventory file
   if let "--check-oci" :: idx :: man :: cfg :: doc :: pin :: arch :: variant :: md :: cd :: rest := args then
     let some layers := layerArgs rest | return 2
     let i ← readInput idx
