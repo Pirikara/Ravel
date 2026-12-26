@@ -139,9 +139,14 @@ def exercise(args, root):
     source.write_bytes(original)
     sbom.write_bytes(reordered(good))
     check('reordered and renamed', 'verified', 2)
+    codes = {'duplicate-key': 'duplicate_key', 'escaped-key': 'duplicate_key',
+             'nan': 'non_json_number', 'no-components': 'invalid_components',
+             'extra-proof': 'evidence_count', 'bool-line': 'invalid_line', 'float-line': 'invalid_line'}
     for label, data, status in changes(good):
         sbom.write_bytes(data)
         result = check(label, status)
+        if label in codes:
+            require(result['diagnostics'][0]['code'] == codes[label], (label, result['diagnostics']))
         if label in ('digest', 'missing', 'endpoint'):
             require(result['diagnostics'][0]['line'] in (1, 6), f'{label} has no location')
         rejected += 1

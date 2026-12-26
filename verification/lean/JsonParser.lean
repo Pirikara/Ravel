@@ -39,22 +39,31 @@ def advance : State → Token → Option State
     if Dpkg.distinct {} (fields.map Prod.fst) then some (.done r (.obj fields.reverse)) else none
   | _, _ => none
 
-def finish : State → Option Value
-  | .done [] v => some v
-  | _ => none
+def syntaxError (s : State) (t : Token) : String :=
+  match s, t with
+  | .done (.member _ _ :: _) _, .rbrace => "duplicate_key"
+  | _, _ => "malformed_json"
 
-def read (b : ByteArray) (i : Nat) (s : State) : Option Value :=
+def lexicalError (b : ByteArray) (i : Nat) : String :=
+  if ["NaN", "Infinity", "-Infinity"].any (fun n => (keyword b i n).isSome)
+  then "non_json_number" else "malformed_json"
+
+def finish : State → Except String Value
+  | .done [] v => .ok v
+  | _ => .error "malformed_json"
+
+def read (b : ByteArray) (i : Nat) (s : State) : Except String Value :=
   let pos := span b space i
   if pos = b.size then finish s
   else
     match token b pos with
-    | none => none
+    | none => .error (lexicalError b pos)
     | some (t,j) =>
       if i < j ∧ j ≤ b.size then
         match advance s t with
-        | none => none
+        | none => .error (syntaxError s t)
         | some u => read b j u
-      else none
+      else .error "malformed_json"
 termination_by b.size - i
 decreasing_by omega
 

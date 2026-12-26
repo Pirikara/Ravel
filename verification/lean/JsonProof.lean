@@ -95,7 +95,7 @@ theorem token_iff (b i t j) : token b i = some (t,j) ↔ TokenAt b i t j := by
 private theorem atEnd (b : ByteArray) : token b b.size = none := by
   simp [token, number, digits, byte, digit]
 
-private theorem sound {b : ByteArray} {i s v} (h : read b i s = some v) : Reads b i s v := by
+private theorem sound {b : ByteArray} {i s v} (h : read b i s = .ok v) : Reads b i s v := by
   rw [read] at h
   split at h
   next stop =>
@@ -115,7 +115,7 @@ private theorem sound {b : ByteArray} {i s v} (h : read b i s = some v) : Reads 
 termination_by b.size - i
 decreasing_by omega
 
-private theorem complete {b : ByteArray} {i s v} (h : Reads b i s v) : read b i s = some v := by
+private theorem complete {b : ByteArray} {i s v} (h : Reads b i s v) : read b i s = .ok v := by
   induction h with
   | stop he => rw [read]; simp [he, finish]
   | @more i _ _ _ _ _ ht lt le hm _ ih =>
@@ -128,6 +128,6 @@ private theorem complete {b : ByteArray} {i s v} (h : Reads b i s v) : read b i 
     simp only [if_neg ne, ht, if_pos (And.intro lt le), (advance_iff _ _ _).mpr hm, ih]
 
 theorem parse_iff (b : ByteArray) (v : Value) :
-    parse b = some v ↔ Document b v := ⟨sound, complete⟩
+    parse b = .ok v ↔ Document b v := ⟨sound, complete⟩
 
 end Native

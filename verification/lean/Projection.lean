@@ -63,13 +63,39 @@ inductive Error where
   | unsupported (code : String)
   | inventory (issue : Issue)
 
+/-- Refine diagnostics only after projection failed. This cannot grant acceptance. -/
+private def badEvidence (ev : Value) : String :=
+  if (lineNumber ev).isNone then "invalid_line" else "invalid_evidence"
+
+private def badComponent (v : Value) : String :=
+  match array v "evidence" with
+  | some [ev] => if (evidence ev).isNone then badEvidence ev else "invalid_component"
+  | some _ => "evidence_count"
+  | none => "invalid_evidence"
+
+private def badFields (v : Value) : String :=
+  if (text v "source").isNone then "invalid_source" else
+  match array v "components", array v "edges" with
+  | none, _ => "invalid_components"
+  | _, none => "invalid_edges"
+  | some cs, some es =>
+    match cs.find? (fun c => (component c).isNone) with
+    | some c => badComponent c
+    | none =>
+      match es.find? (fun e => (edge e).isNone) with
+      | some e => if text e "kind" == some "installed" && (edgeEvidence e "installed").isNone then
+          badEvidence ((field e "evidence").getD .literal)
+        else "invalid_edge"
+      | none => "invalid_candidate"
+
 def classify (v : Value) : Error :=
   match text v "schemaVersion", manager v with
+  | none, _ => .invalid "invalid_schemaVersion"
   | some s, m =>
     if s ≠ "0.1" then .unsupported "schema_version"
-    else if m.isSome && m != some "dpkg" then .unsupported "manager"
-    else .invalid "invalid_candidate"
-  | _, _ => .invalid "invalid_candidate"
+    else if m.isNone then .invalid "invalid_manager"
+    else if m != some "dpkg" then .unsupported "manager"
+    else .invalid (badFields v)
 
 structure Counts where
   installed : Nat
@@ -78,8 +104,8 @@ structure Counts where
 
 def verify (status subject : ByteArray) (src : Source) : Except Error Counts :=
   match Native.parse subject with
-  | none => .error (.invalid "malformed_json")
-  | some v =>
+  | .error code => .error (.invalid code)
+  | .ok v =>
     match project v with
     | none => .error (classify v)
     | some d =>

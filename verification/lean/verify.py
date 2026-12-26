@@ -21,6 +21,10 @@ MEMBERSHIP = 'installed-membership'
 CLAIMS = [INVENTORY, EVIDENCE, MEMBERSHIP]
 EXCLUDED = ['dependency-edges', 'origin', 'actual-installed-file-presence',
             'purl', 'licenses', 'image-layers', 'exported-documents']
+INVALID = {'malformed_json', 'invalid_candidate', 'status_grammar', 'duplicate_key',
+           'non_json_number', 'invalid_line', 'invalid_evidence', 'evidence_count',
+           'invalid_source', 'invalid_component', 'invalid_components', 'invalid_edge',
+           'invalid_edges', 'invalid_manager', 'invalid_schemaVersion'}
 MISMATCH = {'source': EVIDENCE, 'component_ids': INVENTORY,
             'component_or_evidence': EVIDENCE, 'occurrence_or_line': INVENTORY,
             'installed_membership': MEMBERSHIP, 'edge_endpoints': MEMBERSHIP}
@@ -103,7 +107,7 @@ def execute(raw, doc, path, sha):
             code = reply.get('code')
             if status == 'mismatch' and isinstance(code, str) and code in MISMATCH:
                 raise Failure(status, code, line)
-            if status == 'invalid_input' and code in ('malformed_json', 'invalid_candidate', 'status_grammar'):
+            if status == 'invalid_input' and isinstance(code, str) and code in INVALID:
                 raise Failure(status, code, line)
             if status == 'unsupported' and code in ('schema_version', 'manager'):
                 raise Failure(status, code, line)
