@@ -90,11 +90,17 @@ func modelExports(doc model.Document) (cdx imageCDX, spdx imageSPDX, err error) 
 	if err != nil {
 		return
 	}
+	if err = compareImageFacts(doc, "cyclonedx-json", a); err != nil {
+		return
+	}
 	if err = json.Unmarshal(a, &cdx); err != nil {
 		return
 	}
 	b, err := export.SPDX23(doc)
 	if err != nil {
+		return
+	}
+	if err = compareImageFacts(doc, "spdx-json", b); err != nil {
 		return
 	}
 	err = json.Unmarshal(b, &spdx)

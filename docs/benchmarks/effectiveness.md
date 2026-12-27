@@ -256,6 +256,27 @@ of image contents is needed for these tests.
 | `TestOCIModelSources` | 729 assignments | Recorded URLs, absent origins and occurrence IDs across two installations each of npm, Python and Composer, including both exports |
 | `TestOCIModelControls` | 12 output edits | Each checker must accept the clean baseline and reject the corresponding edit |
 
+Each of the three inventory models also checks export preservation against the
+native document. The comparison binds names, versions, context, hashes,
+source status and structured evidence to each exported occurrence. It counts
+repeated annotations separately. These checks run on the model outputs and
+do not increase the number of assignments.
+
+Separate CLI tests compare both formats and the reported loss counts on
+local layouts and archives. They include conflicting and deleted lockfiles,
+an empty inventory, recorded installation sources and a nested JAR.
+The Kubernetes test checks the exact containment endpoints for two images
+that install the same package. The mutation test rewires a lock dependency,
+exchanges equal-coordinate owners and alters evidence and source claims.
+Run these checks with
+
+```sh
+go test -count=1 ./integration -run 'TestOCI(Export|ImageLockfile|OtherEcosystem|InstalledSourceRecords)|TestKubernetesManifestImageSBOM'
+```
+
+The Go comparisons exercise actual exports. The Lean models cover the
+specified input assignments and do not prove the interchange encoders.
+
 The first row places dpkg, npm, Python, RubyGems, Composer and PEAR in the same
 image. Each can retain, delete, update or recreate a package under an opaque
 directory. The same assignments run with two layers, reversed entries and a

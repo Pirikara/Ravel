@@ -150,6 +150,10 @@ func TestOCIModelOwnership(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return c.check(doc, row, jarHash)
+		if err := c.check(doc, row, jarHash); err != nil {
+			return err
+		}
+		_, _, err = modelExports(doc)
+		return err
 	})
 }

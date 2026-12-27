@@ -71,6 +71,7 @@ func TestOCIImageLockfileCorrelationAcrossManagers(t *testing.T) {
 					t.Fatalf("origin overclaimed or leaked: %#v", o)
 				}
 			}
+			checkImageExports(t, layout, doc)
 		})
 	}
 }
@@ -120,6 +121,7 @@ func TestOCIImageLockfileOriginsAndConditionalGraph(t *testing.T) {
 		if !linked || !dotnetIssue(doc, "image_lockfile_installation_unverified") {
 			t.Fatalf("lock graph missing: %s", output)
 		}
+		checkImageExports(t, input, doc)
 	}
 }
 
@@ -156,6 +158,7 @@ func TestOCIImageLockfileFinalLayerSemantics(t *testing.T) {
 					t.Fatalf("stale lock used: %#v", o)
 				}
 			}
+			checkImageExports(t, layout, doc)
 		})
 	}
 }
@@ -181,6 +184,7 @@ func TestOCIImageLockfileConflictingSourcesRemainAmbiguous(t *testing.T) {
 			if !differentScopes && !dotnetIssue(doc, "image_lockfile_match_ambiguous") {
 				t.Fatalf("ambiguity omitted: %s", output)
 			}
+			checkImageExports(t, layout, doc)
 		})
 	}
 }
@@ -192,6 +196,7 @@ func TestOCIImageLockfileNeverAddsUninstalledPackages(t *testing.T) {
 	if code != 0 || len(doc.Components) != 0 || len(doc.Origins) != 0 || !dotnetIssue(doc, "image_lockfile_no_installed_match") {
 		t.Fatalf("lock entries became installed: %d %s", code, output)
 	}
+	checkImageExports(t, layout, doc)
 }
 
 func TestOCIImageLockfileNpmOccurrencePaths(t *testing.T) {
@@ -216,6 +221,7 @@ func TestOCIImageLockfileNpmOccurrencePaths(t *testing.T) {
 			t.Fatalf("same-version occurrences mixed: %#v", o)
 		}
 	}
+	checkImageExports(t, layout, doc)
 }
 
 func installedPathForTest(c model.Component) string { return c.Evidence[0].InputPath }
@@ -256,6 +262,7 @@ func TestOCIOtherEcosystemLockfileCorrelation(t *testing.T) {
 			if !matched {
 				t.Fatalf("missing lock evidence: %s", output)
 			}
+			checkImageExports(t, layout, doc)
 		})
 	}
 }
@@ -355,6 +362,7 @@ func TestOCIImageLockfileConflictsWithInstalledOrigin(t *testing.T) {
 	if code != 0 || len(doc.Origins) != 1 || doc.Origins[0].Status != "recorded_in_install_metadata" || !dotnetIssue(doc, "image_lockfile_source_conflict") {
 		t.Fatalf("contradictory source imported: %d %s", code, output)
 	}
+	checkImageExports(t, layout, doc)
 }
 
 func TestOCIInstalledSourceRecordsWithoutLockfiles(t *testing.T) {
@@ -386,10 +394,9 @@ func TestOCIInstalledSourceRecordsWithoutLockfiles(t *testing.T) {
 			if tc.name == "python-git" && (origin.Revision != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || origin.Target != "subdirectory=packages/demo") {
 				t.Fatalf("VCS identity missing: %#v", origin)
 			}
-			for _, format := range []string{"cyclonedx-json", "spdx-json"} {
-				data, err := exec.Command(executable, "scan", layout, "--format", format).Output()
-				if err != nil || !strings.Contains(string(data), "ravel:installedOrigin") || !strings.Contains(string(data), "recorded_in_install_metadata") || strings.Contains(string(data), "secret") || strings.Contains(string(data), "token=") || strings.Contains(string(data), "/build/private-project") {
-					t.Fatalf("installed source annotation: %s %v %s", format, err, data)
+			for format, data := range checkImageExports(t, layout, doc) {
+				if !strings.Contains(string(data), "ravel:installedOrigin") || !strings.Contains(string(data), "recorded_in_install_metadata") || strings.Contains(string(data), "secret") || strings.Contains(string(data), "token=") || strings.Contains(string(data), "/build/private-project") {
+					t.Fatalf("installed source annotation: %s %s", format, data)
 				}
 			}
 		})
@@ -454,6 +461,7 @@ func TestOCIImageLockfileNearestProjectDoesNotFallBackOnConflict(t *testing.T) {
 	if code != 0 || len(doc.Components) != 1 || len(doc.Components[0].Evidence) != 1 || len(doc.Origins) != 1 || doc.Origins[0].Status != "recorded_in_install_metadata" || !dotnetIssue(doc, "image_lockfile_source_conflict") {
 		t.Fatalf("broader project used after nearest source conflict: %d %s", code, output)
 	}
+	checkImageExports(t, layout, doc)
 }
 
 func TestOCIGradleLimitedUnifiedLock(t *testing.T) {
