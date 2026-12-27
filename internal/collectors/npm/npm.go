@@ -44,7 +44,10 @@ type lockPackage struct {
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
-	Patched              *lockPatch        `json:"patched"`
+	PeerDependenciesMeta map[string]struct {
+		Optional bool `json:"optional"`
+	} `json:"peerDependenciesMeta"`
+	Patched *lockPatch `json:"patched"`
 }
 
 type lockPatch struct {
@@ -238,9 +241,15 @@ func Collect(file, project string) (model.Document, error) {
 	seen := map[string]bool{}
 	addEdges := func(from, location, kind string, deps map[string]string) {
 		for name, required := range deps {
-			to := resolve(entries, links, location, name)
-			if to == nil {
-				if kind != "optional" && kind != "peer_requirement" {
+			to, parent := resolvePlacement(entries, links, location, name)
+			// A package's own child shadows higher placements but cannot
+			// satisfy its peer. Project roots (including workspaces) can
+			// host their own peers. Check the link slot before dereferencing.
+			privatePeer := kind == "peer_requirement" && parent == location &&
+				strings.Contains("/"+location+"/", "/node_modules/")
+			if to == nil || privatePeer {
+				optionalPeer := kind == "peer_requirement" && lock.Packages[location].PeerDependenciesMeta[name].Optional
+				if privatePeer || (kind != "optional" && !optionalPeer) {
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 				}
 				continue
@@ -322,19 +331,24 @@ func nameFromLocation(location string) string {
 }
 
 func resolve(entries map[string]*item, links map[string]string, location, name string) *item {
+	entry, _ := resolvePlacement(entries, links, location, name)
+	return entry
+}
+
+func resolvePlacement(entries map[string]*item, links map[string]string, location, name string) (*item, string) {
 	base := location
 	for {
 		if path.Base(base) != "node_modules" {
 			candidate := path.Join(base, "node_modules", name)
 			if entry := entries[candidate]; entry != nil {
-				return entry
+				return entry, base
 			}
 			if _, exists := links[candidate]; exists {
-				return followLockedLink(entries, links, candidate)
+				return followLockedLink(entries, links, candidate), base
 			}
 		}
 		if base == "" {
-			return nil
+			return nil, ""
 		}
 		base = path.Dir(base)
 		if base == "." {

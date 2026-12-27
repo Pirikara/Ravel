@@ -10,13 +10,13 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation DependencySpec Dependency CLI)
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation DependencySpec Dependency NpmGraphSpec NpmGraph CLI)
 for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
-for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof DependencyProof; do
+for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof DependencyProof NpmGraphProof; do
   lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
 done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
@@ -45,6 +45,10 @@ npm = hashlib.sha256()
 for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.lean', 'NpmSpec.lean',
              '../../spec/npm-lock-v2v3-inventory-v1.md', '../../spec/profiles.json'):
     npm.update(hashlib.sha256(Path(name).read_bytes()).digest())
+npm_graph = npm.copy()
+for name in ('Npm.lean', 'NpmGraphSpec.lean', 'NpmGraph.lean', 'NpmGraphProof.lean',
+             '../../spec/npm-lock-v2v3-graph-v1.md'):
+    npm_graph.update(hashlib.sha256(Path(name).read_bytes()).digest())
 discovery = npm.copy()
 for name in ('git_discovery.py', '../../spec/git-tree-discovery-v1.md'):
     discovery.update(hashlib.sha256(Path(name).read_bytes()).digest())
@@ -68,7 +72,7 @@ image_dpkg.update(hashlib.sha256(Path('../../spec/oci-dpkg-status-inventory-v1.m
 launcher = Path(sys.argv[1])/'ravel-verify'
 launcher.write_text(Path('verify.py').read_text().replace(
     '@SPEC_SHA256@', spec.hexdigest()).replace('@GRAPH_SHA256@', graph.hexdigest()).replace(
-    '@NPM_SHA256@', npm.hexdigest()).replace(
+    '@NPM_SHA256@', npm.hexdigest()).replace('@NPM_GRAPH_SHA256@', npm_graph.hexdigest()).replace(
     '@OCI_SHA256@', oci.hexdigest()).replace('@TAR_SHA256@', tar.hexdigest()).replace(
     '@FS_SHA256@', fs.hexdigest()).replace('@IMAGE_DPKG_SHA256@', image_dpkg.hexdigest()).replace(
     '@LOCK_SHA256@', lock.hexdigest()).replace(

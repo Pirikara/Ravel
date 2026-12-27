@@ -12,7 +12,7 @@ const fromNpm = createRequire(cli)
 const Arborist = fromNpm('@npmcli/arborist')
 const npa = fromNpm('npm-package-arg')
 
-async function observe(raw, placements) {
+async function observe(raw, placements, graph) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npm-observe-'))
   try {
     const lock = path.join(dir, 'package-lock.json')
@@ -21,7 +21,21 @@ async function observe(raw, placements) {
     const rows = Array.from(tree.inventory.values()).filter(n => !n.isRoot)
       .map(n => [n.location, n.package.name, n.version])
     rows.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-    assert.deepEqual(rows, placements)
+    if (graph) {
+      const edges = []
+      const unmatched = []
+      for (const node of tree.inventory.values()) {
+        for (const edge of node.edgesOut.values()) {
+          if (edge.type === 'workspace') continue
+          if (edge.valid && edge.to) edges.push([node.location, edge.type, edge.to.target.location])
+          else unmatched.push([node.location, edge.name, edge.error])
+        }
+      }
+      assert.deepEqual(edges.sort(), [...graph.edges].sort(), graph.id)
+      assert.deepEqual(unmatched.sort(), [...(graph.unmatched || [])].sort(), graph.id)
+    } else {
+      assert.deepEqual(rows, placements)
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -71,6 +85,15 @@ async function main() {
       assert.deepEqual(rewrite(inputs.get(3), version), inputs.get(version))
     }
   }
+  const graphs = require('./fixtures/graphs.json')
+  assert.equal(graphs.length, 8)
+  assert.equal(new Set(graphs.map(graph => graph.id)).size, graphs.length)
+  for (const graph of graphs) {
+    for (const lockfileVersion of [2, 3]) {
+      await observe(JSON.stringify({ lockfileVersion, packages: graph.packages }), null, graph)
+    }
+  }
+  console.log('Arborist の依存先・種別・未解決理由が合成ロック ' + graphs.length * 2 + ' 件で一致。')
   for (const [selector, type] of Object.entries(expected.selectors)) {
     assert.equal(npa.resolve('app', selector).type, type, selector)
   }

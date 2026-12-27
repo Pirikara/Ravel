@@ -125,6 +125,17 @@
       "inputTheorems": ["Dependency.candidate_iff", "Dependency.conditional_iff", "Dependency.required_iff"],
       "candidateTheorems": ["Dependency.observed_iff"],
       "formalChecks": ["Dependency.check_iff", "Dependency.graph_iff", "Dependency.verify_iff"]
+    },
+    {
+      "id": "npm-lock-v2v3-graph-v1",
+      "stage": "draft",
+      "contract": "npm-lock-v2v3-graph-v1.md",
+      "input": "npm-lock-file",
+      "subject": "ravel-json/0.1",
+      "claims": ["locked-package-placements", "occurrence-evidence", "dependency-edges"],
+      "inputTheorems": ["NpmGraph.first_iff", "NpmGraph.resolve_iff", "NpmGraph.local_peer"],
+      "candidateTheorems": ["NpmGraph.placements_iff", "NpmGraph.occurrence_iff", "NpmGraph.edge_iff"],
+      "formalChecks": ["NpmGraph.check_iff", "NpmGraph.inspect_iff", "NpmGraph.verify_iff"]
     }
   ]
 }

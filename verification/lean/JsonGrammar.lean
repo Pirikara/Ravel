@@ -1,14 +1,13 @@
 import JsonLex
 
 /- A pushdown grammar over byte offsets. Retain every field and array
-   element. Only null and boolean literals are indistinguishable to this
-   profile, which never accepts either in a required string or number. -/
+   element, including the spelling of null and booleans for link checks. -/
 namespace Native
 
 inductive Value where
   | str (s : String)
   | num (s : String)
-  | literal
+  | literal (s : String)
   | arr (items : List Value)
   | obj (fields : List (String × Value))
 
@@ -28,7 +27,7 @@ inductive State where
 inductive Start (r : Stack) : Token → State → Prop where
   | str : Start r (.str s) (.done r (.str s))
   | num : Start r (.num s) (.done r (.num s))
-  | literal : Start r .literal (.done r .literal)
+  | literal : Start r (.literal s) (.done r (.literal s))
   | array : Start r .lbracket (.first r)
   | object : Start r .lbrace (.key r [] true)
 

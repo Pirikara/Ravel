@@ -119,7 +119,7 @@ private theorem snapshot_iff (v src) : snapshot v src = true ↔
   simp only [← singleton_iff, snapshot]
   split <;> simp_all [text_iff, and_assoc]
 
-private theorem bound_iff (v src) : bound v src = true ↔ Bound v src := by
+theorem bound_iff (v src) : bound v src = true ↔ Bound v src := by
   simp [bound, Bound, manager, text_iff, Option.bind_eq_some_iff, snapshot_iff, and_assoc]
 
 private theorem zero_iff (v) : zero v = true ↔
@@ -127,14 +127,8 @@ private theorem zero_iff (v) : zero v = true ↔
   unfold zero
   split <;> simp_all <;> grind
 
-private theorem evidence_iff (src v p) : evidence src v = some p ↔
-    ∃ fs, field v "evidence" = some (.arr [.obj fs]) ∧ fs.length = 6 ∧
-      field (.obj fs) "collector" = some (.str "npm-lock") ∧
-      field (.obj fs) "method" = some (.str "lockfile-analysis") ∧
-      field (.obj fs) "inputPath" = some (.str src.path) ∧
-      field (.obj fs) "inputDigest" = some (.str src.digest) ∧
-      field (.obj fs) "pointer" = some (.str p) ∧
-      (field (.obj fs) "line" = some (.num "0") ∨ field (.obj fs) "line" = some (.num "-0")) := by
+theorem evidence_iff (src v p) : evidence src v = some p ↔ EvidenceAt src v p := by
+  unfold EvidenceAt
   simp [evidence, bind, Option.bind_eq_some_iff, singleton_iff,
     text_iff, zero_iff]
   grind

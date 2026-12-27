@@ -1,3 +1,4 @@
+import NpmGraph
 import Dependency
 import Correlation
 import Npm
@@ -49,17 +50,20 @@ private def compareFile (dependencies : Bool) (file subject path digest : String
   let verify := if dependencies then Dependency.verify else Native.verify
   inventoryResult (verify input data ⟨path, digest⟩)
 
-private def checkLock (file subject path digest : String) : IO UInt32 := do
+private def checkLock (graph : Bool) (file subject path digest : String) : IO UInt32 := do
   let input ← readInput file
   let data ← readInput subject
   if input.size > sourceLimit || data.size > sourceLimit then
     return ← failure "inconclusive" 0
-  match Npm.verify input data ⟨path, digest⟩ with
+  let result := if graph then NpmGraph.verify input data ⟨path, digest⟩
+                else (Npm.verify input data ⟨path, digest⟩).map (·,0)
+  match result with
   | .error (.invalid code) => diagnostic "invalid_input" code
   | .error (.unsupported code) => diagnostic "unsupported" code
   | .error (.mismatch code) => diagnostic "mismatch" code
-  | .ok n =>
-    IO.println (Json.mkObj [("status", toJson "accepted"), ("placements", toJson n)]).compress
+  | .ok (n,edges) =>
+    let counts := if graph then [("edges", toJson edges)] else []
+    IO.println (Json.mkObj (("status", toJson "accepted") :: ("placements", toJson n) :: counts)).compress
     return 0
 
 private def layerArgs : List String → Option (List Oci.Layer)
@@ -175,7 +179,9 @@ def main (args : List String) : IO UInt32 := do
     IO.println (Json.mkObj [("status", toJson "accepted"), ("layers", toJson layers.length)]).compress
     return 0
   if let ["--check-npm", file, subject, path, digest] := args then
-    return ← checkLock file subject path digest
+    return ← checkLock false file subject path digest
+  if let ["--check-npm-graph", file, subject, path, digest] := args then
+    return ← checkLock true file subject path digest
   if let ["--check", file, subject, path, digest] := args then
     return ← compareFile false file subject path digest
   if let ["--check-dependencies", file, subject, path, digest] := args then

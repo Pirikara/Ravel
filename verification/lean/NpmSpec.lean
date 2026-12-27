@@ -100,17 +100,19 @@ def Bound (v : Value) (src : Source) : Prop :=
     field (.obj fs) "path" = some (.str src.path) ∧
     field (.obj fs) "digest" = some (.str src.digest)
 
-def ComponentAt (src : Source) (v : Value) (o : Occurrence) : Prop :=
-  field v "id" = some (.str o.1) ∧ o.1 ≠ "" ∧ o.1 ≠ "root" ∧
-  field v "kind" = some (.str "package") ∧
-  field v "name" = some (.str o.2.name) ∧ field v "version" = some (.str o.2.version) ∧
+def EvidenceAt (src : Source) (v : Value) (p : String) : Prop :=
   ∃ fs, field v "evidence" = some (.arr [.obj fs]) ∧ fs.length = 6 ∧
     field (.obj fs) "collector" = some (.str "npm-lock") ∧
     field (.obj fs) "method" = some (.str "lockfile-analysis") ∧
     field (.obj fs) "inputPath" = some (.str src.path) ∧
     field (.obj fs) "inputDigest" = some (.str src.digest) ∧
-    field (.obj fs) "pointer" = some (.str o.2.pointer) ∧
+    field (.obj fs) "pointer" = some (.str p) ∧
     (field (.obj fs) "line" = some (.num "0") ∨ field (.obj fs) "line" = some (.num "-0"))
+def ComponentAt (src : Source) (v : Value) (o : Occurrence) : Prop :=
+  field v "id" = some (.str o.1) ∧ o.1 ≠ "" ∧ o.1 ≠ "root" ∧
+  field v "kind" = some (.str "package") ∧
+  field v "name" = some (.str o.2.name) ∧ field v "version" = some (.str o.2.version) ∧
+  EvidenceAt src v o.2.pointer
 
 def CorrectDocument (lock subject : ByteArray) (src : Source) (n : Nat) : Prop :=
   ∃ v rows doc cs os, Document lock v ∧ Inventory v rows ∧ Document subject doc ∧

@@ -22,7 +22,7 @@ def startValue (r : Stack) : Token → Option State
   | .lbracket => some (.first r)
   | .str s => some (.done r (.str (share s)))
   | .num s => some (.done r (.num s))
-  | .literal => some (.done r .literal)
+  | .literal s => some (.done r (.literal s))
   | _ => none
 
 def advance : State → Token → Option State

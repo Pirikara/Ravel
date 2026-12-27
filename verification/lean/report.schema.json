@@ -213,13 +213,21 @@
         "counts": {"propertyNames": {"enum": ["treeEntries", "selectedInputs", "requirementCompanions", "npmLocks", "placements"]}}
       }},
       "else": {
-        "if": {"properties": {"profile": {"const": "dpkg-dependency-graph-v1"}}},
+        "if": {"properties": {"profile": {"enum": ["dpkg-dependency-graph-v1", "npm-lock-v2v3-graph-v1"]}}},
         "then": {"properties": {"stage": {"const": "draft"}}},
         "else": {"properties": {"stage": {"const": "formal"}}},
         "properties": {
           "input": {"maxProperties": 3},
           "verifierBuild": {"maxProperties": 2}
         }
+      }
+    }
+  }, {
+    "if": {"properties": {"profile": {"const": "npm-lock-v2v3-graph-v1"}}},
+    "then": {
+      "properties": {
+        "input": {"properties": {"kind": {"const": "npm-lock-file"}}},
+        "counts": {"propertyNames": {"enum": ["placements", "edges"]}}
       }
     }
   }, {
@@ -231,7 +239,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"not": {"enum": ["git-tree-discovery-v1", "npm-lock-v2v3-inventory-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
+    "if": {"properties": {"profile": {"not": {"enum": ["git-tree-discovery-v1", "npm-lock-v2v3-inventory-v1", "npm-lock-v2v3-graph-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
@@ -307,6 +315,19 @@
           {"contains": {"const": {"dimension": "recorded-installed-occurrences", "status": "verified"}}},
           {"contains": {"const": {"dimension": "installed-membership", "status": "verified"}}}
         ]}
+      }},
+      {"properties": {
+        "profile": {"const": "npm-lock-v2v3-graph-v1"},
+        "counts": {"required": ["placements", "edges"]},
+        "claims": {
+          "allOf": [
+            {"contains": {"const": {"dimension": "dependency-edges", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "locked-package-placements", "status": "verified"}}}
+          ],
+          "items": {"if": {"properties": {"status": {"const": "verified"}}},
+                    "then": {"properties": {"dimension": {"enum": ["locked-package-placements", "occurrence-evidence", "dependency-edges"]}}}}
+        }
       }},
       {"properties": {
         "profile": {"const": "npm-lock-v2v3-inventory-v1"},

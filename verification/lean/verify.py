@@ -19,6 +19,8 @@ PROFILE = 'dpkg-status-inventory-v1'
 REVISION = '@SPEC_SHA256@'
 NPM = 'npm-lock-v2v3-inventory-v1'
 NPM_REVISION = '@NPM_SHA256@'
+NPM_GRAPH = 'npm-lock-v2v3-graph-v1'
+NPM_GRAPH_REVISION = '@NPM_GRAPH_SHA256@'
 OCI = 'oci-layout-identity-v1'
 OCI_REVISION = '@OCI_SHA256@'
 TAR = 'oci-tar-inventory-v1'
@@ -114,10 +116,11 @@ def copy_snapshot(path, record, dest):
 
 
 def execute(raw, doc, path, sha, profile):
-    mode = {NPM: '--check-npm', GRAPH: '--check-dependencies', PROFILE: '--check'}[profile]
+    mode = {NPM: '--check-npm', NPM_GRAPH: '--check-npm-graph',
+            GRAPH: '--check-dependencies', PROFILE: '--check'}[profile]
     result = subprocess.run([READER, mode, raw, doc, path, 'sha256:'+sha],
                             capture_output=True, timeout=TIMEOUT)
-    return inventory_result(result, profile == NPM, graph=profile == GRAPH)
+    return inventory_result(result, profile in (NPM, NPM_GRAPH), graph=profile in (GRAPH, NPM_GRAPH))
 
 
 def inventory_result(result, npm, image=False, graph=False):
@@ -129,7 +132,8 @@ def inventory_result(result, npm, image=False, graph=False):
         invalid_codes = invalid_codes | {'status_binding'}
     mismatch = NPM_MISMATCH if npm else MISMATCH
     if graph:
-        unsupported += ('dependency_syntax',)
+        if not npm:
+            unsupported += ('dependency_syntax',)
         mismatch = {*mismatch, 'dependency_edges'}
     if image:
         mismatch = {*mismatch, 'dpkg_projection'}
@@ -140,8 +144,8 @@ def inventory_result(result, npm, image=False, graph=False):
     if isinstance(reply, dict):
         status = reply.pop('status', None)
         if (npm and result.returncode == 0 and status == 'accepted'
-                and set(reply) == {'placements'} and type(reply['placements']) is int
-                and reply['placements'] >= 0):
+                and set(reply) == ({'placements', 'edges'} if graph else {'placements'})
+                and all(type(n) is int and n >= 0 for n in reply.values())):
             return reply
         if (not npm and result.returncode == 0 and status == 'accepted'
                 and set(reply) == {'installed', 'components', 'edges'}
@@ -368,22 +372,23 @@ def verify_oci(args):
 
 def verify(args):
     path = args.input if args.source_path is None else args.source_path
-    npm = args.profile == NPM
+    npm = args.profile in (NPM, NPM_GRAPH)
     claims = [PLACEMENTS, EVIDENCE] if npm else CLAIMS
     excluded = EXCLUDED + ([MEMBERSHIP, 'project-root'] if npm else [])
     mismatch = NPM_MISMATCH if npm else MISMATCH
-    graph = args.profile == GRAPH
+    graph = args.profile in (GRAPH, NPM_GRAPH)
     if graph:
-        claims = CLAIMS + [DEPENDENCIES]
+        claims = claims + [DEPENDENCIES]
         excluded = [key for key in excluded if key != DEPENDENCIES]
-        mismatch = dict(MISMATCH, dependency_edges=DEPENDENCIES)
+        mismatch = dict(mismatch, dependency_edges=DEPENDENCIES)
     limits = dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT)
     if not npm:
         limits.update(stanzas=200000, exclusiveLineBytes=2097152)
     source = dict(kind='npm-lock-file' if npm else 'dpkg-status-file', path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
+    revisions = {PROFILE: REVISION, GRAPH: GRAPH_REVISION, NPM: NPM_REVISION, NPM_GRAPH: NPM_GRAPH_REVISION}
     report = dict(schemaVersion='2', profile=args.profile, stage='draft' if graph else 'formal', input=source,
-                  subject=subject, specRevision={NPM: NPM_REVISION, GRAPH: GRAPH_REVISION}.get(args.profile, REVISION),
+                  subject=subject, specRevision=revisions.get(args.profile, REVISION),
                   verifierBuild=None,
                   counts={}, limits=limits,
                   assumptions=['Caller supplies the intended immutable input file and logical path.',
@@ -391,7 +396,7 @@ def verify(args):
                   diagnostics=[])
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER))
-        if args.profile not in (PROFILE, NPM, GRAPH):
+        if args.profile not in revisions:
             raise Failure('unsupported', 'profile')
         with tempfile.TemporaryDirectory() as work:
             raw, doc = Path(work)/'status', Path(work)/'subject.json'
