@@ -86,7 +86,7 @@ async function main() {
     }
   }
   const graphs = require('./fixtures/graphs.json')
-  assert.equal(graphs.length, 7)
+  assert.equal(graphs.length, 8)
   assert.equal(new Set(graphs.map(graph => graph.id)).size, graphs.length)
   for (const graph of graphs) {
     for (const lockfileVersion of [2, 3]) {

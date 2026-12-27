@@ -14,9 +14,10 @@ key represents the project with ID `root`. A normal placement is a package.
 A named workspace target is an application. Keep a bijection between
 component IDs and non-link placements, even when names and versions match.
 
-Accept workspace directories declared by literal relative paths or a final
-single-directory wildcard such as `packages/*`. Each segment uses the
-inventory part grammar, excluding node_modules. Require an explicit name,
+Accept literal workspace paths and a wildcard matching exactly one directory.
+A bare `*` matches only direct children of the project root. A final `/*`
+matches only direct children of a literal prefix such as `packages`. Each
+literal segment uses the inventory part grammar, excluding node_modules. Require an explicit name,
 a version and one root link under that name. A link contains only
 `"link": true` and the lock-relative resolved path to that workspace.
 Resolve it to the target occurrence. A link contributes no component or

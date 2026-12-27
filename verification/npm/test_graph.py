@@ -139,6 +139,9 @@ class GraphTest(unittest.TestCase):
         doc = json.loads(scan(lock(case), CLI))
         self.verify(b'{', doc, 'invalid_input')
         self.verify(lock(case, 4), doc, 'unsupported')
+        root_only = deepcopy(case)
+        root_only['packages']['']['workspaces'] = ['*']
+        self.verify(lock(root_only), doc, 'unsupported')
         for value in (False, None, 'true', 1):
             case['packages']['node_modules/app']['link'] = value
             self.verify(lock(case), doc, 'unsupported')

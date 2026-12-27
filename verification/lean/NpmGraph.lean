@@ -25,14 +25,15 @@ def projectPath (s : String) :=
 
 def workspace (patterns : List String) (s : String) :=
   projectPath s && patterns.any fun pattern =>
-    pattern == s || (pattern.endsWith "/*" && s.contains '/' &&
+    pattern == s || (pattern == "*" && !s.contains '/') ||
+      (pattern.endsWith "/*" && s.contains '/' &&
       (s.dropRightWhile (· != '/')).dropRight 1 == pattern.dropRight 2)
 
 def workspaces (root : Value) : Option (List String) := do
   match field root "workspaces" with
   | none => return []
   | some (.arr vs) => vs.mapM fun
-      | .str s => if projectPath s || (s.endsWith "/*" && projectPath (s.dropRight 2))
+      | .str s => if s == "*" || projectPath s || (s.endsWith "/*" && projectPath (s.dropRight 2))
                   then some s else none
       | _ => none
   | _ => none

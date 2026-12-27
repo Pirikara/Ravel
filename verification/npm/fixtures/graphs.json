@@ -112,6 +112,16 @@
     ]
   },
   {
+    "id": "root-wildcard",
+    "packages": {
+      "": {"name":"demo","workspaces":["*"],"dependencies":{"app":"*"}},
+      "node_modules/app": {"link":true,"resolved":"app"},
+      "app": {"name":"app","version":"1.0.0","dependencies":{"shared":"1.x"}},
+      "node_modules/shared": {"version":"1.2.0"}
+    },
+    "edges": [["","prod","app"],["app","prod","node_modules/shared"]]
+  },
+  {
     "id": "empty",
     "packages": {"":{"name":"demo"}},
     "edges": []
