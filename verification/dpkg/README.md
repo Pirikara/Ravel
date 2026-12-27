@@ -138,7 +138,10 @@ and push runs stay offline for these tests. The full run retrieves each
 platform by manifest digest and copies only its status database from a
 stopped container. It checks the database hash, the independent inventory
 hash and count, then compares actual scanner output with both the expected
-rows and the verifier. Missing data and unverified cases fail the job.
+rows and the verifier. The draft dependency profile also checks the same
+snapshot and SBOM for exact package edges, conditions and declaration evidence.
+The generated load tests and collector fault counts cover inventory only.
+Missing data and unverified cases fail the job.
 
 Both modes check the extracted verifier archive against its checksums,
 commit and registry. The release run scans the fixed and real inputs

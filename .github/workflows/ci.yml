@@ -138,7 +138,7 @@ jobs:
           if [[ "${{ steps.candidate.outcome }}" == success ]]; then
             {
               echo '## 配布用検証器による dpkg、npm、Git、OCI の照合'
-              echo 'dpkg はインストール記録と証拠・所属関係、npm v2・v3 は通常の配置と証拠を照合しました。依存関係の解決は対象外です。'
+              echo 'dpkg は目録に加え、Depends・Pre-Depends の候補と根拠行をドラフト仕様で照合しました。npm v2・v3 は配置と証拠が対象です。'
               echo
               cat "$RUNNER_TEMP/dpkg-verify.txt"
             } >> "$GITHUB_STEP_SUMMARY"

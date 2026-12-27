@@ -212,11 +212,15 @@
         "limits": {"required": ["gitEntries", "gitBytes", "gitDepth", "gitRoutes", "gitSeconds"]},
         "counts": {"propertyNames": {"enum": ["treeEntries", "selectedInputs", "requirementCompanions", "npmLocks", "placements"]}}
       }},
-      "else": {"properties": {
-        "stage": {"const": "formal"},
-        "input": {"maxProperties": 3},
-        "verifierBuild": {"maxProperties": 2}
-      }}
+      "else": {
+        "if": {"properties": {"profile": {"const": "dpkg-dependency-graph-v1"}}},
+        "then": {"properties": {"stage": {"const": "draft"}}},
+        "else": {"properties": {"stage": {"const": "formal"}}},
+        "properties": {
+          "input": {"maxProperties": 3},
+          "verifierBuild": {"maxProperties": 2}
+        }
+      }
     }
   }, {
     "if": {"properties": {"profile": {"const": "npm-lock-v2v3-inventory-v1"}}},
@@ -278,6 +282,21 @@
           "items": {"if": {"properties": {"status": {"const": "verified"}}},
                     "then": {"properties": {"dimension": {"enum": ["selected-manifest", "ordered-layer-identity", "tar-inventory", "final-filesystem",
                       "oci-dpkg-occurrences", "oci-dpkg-evidence", "oci-dpkg-membership", "lock-correlation"]}}}}
+        }
+      }},
+      {"properties": {
+        "profile": {"const": "dpkg-dependency-graph-v1"},
+        "counts": {"required": ["installed", "components", "edges"]},
+        "claims": {
+          "allOf": [
+            {"contains": {"const": {"dimension": "occurrence-evidence", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "recorded-installed-occurrences", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "installed-membership", "status": "verified"}}},
+            {"contains": {"const": {"dimension": "dependency-edges", "status": "verified"}}}
+          ],
+          "items": {"if": {"properties": {"status": {"const": "verified"}}},
+                    "then": {"properties": {"dimension": {"enum": ["occurrence-evidence",
+                      "recorded-installed-occurrences", "installed-membership", "dependency-edges"]}}}}
         }
       }},
       {"properties": {
