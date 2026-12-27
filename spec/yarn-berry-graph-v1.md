@@ -56,7 +56,12 @@ comments, two-space block mappings, empty maps and simple scalars without
 escapes. Require unique keys, explicit hard or soft link types, stable
 three-part versions or local workspace placeholders, and a closed set of
 requests. Support ordinary npm references, simple workspace references,
-HTTPS tarballs, relative npm patches and explicit virtual npm locators.
+plain HTTPS tarballs, relative npm patches and explicit virtual npm locators.
+Archive hosts use letters, digits, dots and hyphens. Path segments may also
+use underscores and tildes. To avoid demanding raw keys for records that
+may have opaque evidence, exclude archive paths containing token, apikey,
+api_key or password, case-insensitively. This conservative subset is checked
+against the input even if the candidate has a full pointer.
 Other protocols, general YAML, platform conditions, manifest resolution,
 installed state, PURLs, artifact hashes and peer satisfaction are outside
 the claim. Unsupported syntax or an unresolved descriptor excludes the

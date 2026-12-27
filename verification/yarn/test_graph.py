@@ -264,6 +264,29 @@ class GraphTest(unittest.TestCase):
         raw = CYCLE.replace(b'\n', b'\r\n')
         self.verify(raw, scan(raw))
 
+    def test_archive_evidence(self):
+        def archive(name):
+            url = f'https://registry.npmjs.org/{name}/-/{name}-4.0.0.tgz'
+            return EMPTY + f"""  dependencies:
+    {name}: "{url}"
+"{name}@{url}":
+  version: 4.0.0
+  resolution: "{name}@{url}"
+  linkType: hard
+""".encode()
+
+        raw = archive('js-tokens')
+        redacted = scan(raw)
+        evidence = redacted['components'][0]['evidence'][0]
+        self.assertTrue(evidence['pointer'].startswith('/entries/'))
+        self.verify(raw, redacted, 'unsupported', 'lock_record')
+        # The document itself must not be able to opt out of verification.
+        ordinary = archive('js-widget')
+        doc = scan(ordinary)
+        self.verify(ordinary, doc)
+        doc['components'][0]['evidence'][0]['pointer'] = evidence['pointer']
+        self.verify(ordinary, doc, 'mismatch', 'yarn_component_or_evidence')
+
     def test_boundary(self):
         doc = scan(EMPTY)
         self.verify(EMPTY, doc)

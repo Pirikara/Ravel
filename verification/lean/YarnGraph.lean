@@ -20,8 +20,18 @@ def workspace (ref : String) :=
   ref.startsWith "workspace:" && (ref == "workspace:." ||
     ((ref.drop 10).splitOn "/").all Npm.part)
 
-def archive (ref : String) :=
-  Npm.tarball ref && !(ref.drop 8).any (fun c => "@%#".contains c)
+/-- The profile requires an addressable key. Admit only plain HTTPS
+    archive paths, conservatively excluding words that may cause the
+    collector to emit a digest in place of a pointer. Decide this from
+    the lock itself, never by trusting the candidate's choice of pointer. -/
+def archive (ref : String) := Id.run do
+  if !Npm.tarball ref then return false
+  let host :: path := (ref.drop 8).splitOn "/" | return false
+  if !host.all (fun c => c.isAlphanum || ".-".contains c) then return false
+  return path.all fun part =>
+    part.all (fun c => c.isAlphanum || "._~-".contains c) &&
+      ["token","apikey","api_key","password"].all fun term =>
+        (part.toLower.splitOn term).length == 1
 
 def patch (ref : String) := Id.run do
   let [base,path] := ref.splitOn "#" | return false
@@ -29,15 +39,16 @@ def patch (ref : String) := Id.run do
   let some (_,ver) := split (base.drop 6) | return false
   let file := (path.splitOn "::").headD ""
   return ver.startsWith "npm%3A" && Npm.triple (ver.drop 6) &&
-    (file.startsWith "./" || file.startsWith "../") && file.endsWith ".patch"
+    (file.startsWith "./" || file.startsWith "../") && file.endsWith ".patch" &&
+    file.all (fun c => c.isAlphanum || "._~/-".contains c)
 
 def virtualRef (ref : String) := Id.run do
   let [context,base] := ref.splitOn "#" | return false
   return context.startsWith "virtual:" && context.length > 8 &&
-    (context.drop 8).all Char.isAlphanum && base.startsWith "npm:" && base.length > 4
+    (context.drop 8).all Char.isAlphanum && base.startsWith "npm:" && Npm.triple (base.drop 4)
 
 def supported (ref : String) :=
-  (ref.startsWith "npm:" && ref.length > 4 && !(ref.drop 4).contains ':') ||
+  (ref.startsWith "npm:" && ref.length > 4 && !(ref.drop 4).any (fun c => ":%".contains c)) ||
     workspace ref || ["workspace:*","workspace:^","workspace:~"].contains ref || archive ref || patch ref || virtualRef ref
 
 def descriptor (locator name raw : String) : Option String := do
