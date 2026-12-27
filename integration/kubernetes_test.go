@@ -99,17 +99,25 @@ func TestKubernetesManifestImageSBOM(t *testing.T) {
 		t.Fatalf("coverage lost inputs: %#v", doc.Coverage)
 	}
 	shared := map[string]bool{}
+	contained := 0
 	for _, e := range doc.Edges {
+		if e.Kind == "contains" {
+			contained++
+		}
 		if e.Kind == "contains" && ids[e.From].Image != nil && ids[e.To].Name == "shared" {
 			shared[e.From] = true
 		}
+	}
+	if contained != 9 {
+		t.Fatalf("expected 9 containment edges, got %d", contained)
 	}
 	if len(shared) != 2 {
 		t.Fatal("same-coordinate packages from different images were merged")
 	}
 	for _, format := range []string{"ravel-json", "cyclonedx-json", "spdx-json"} {
 		t.Run(format, func(t *testing.T) {
-			qualityCLI(t, 0, append(args, "--format", format)...)
+			report := filepath.Join(dir, "coverage.json")
+			qualityCLI(t, 0, append(args, "--format", format, "--report", report)...)
 			data := qualityRead(t, output)
 			var raw any
 			if err := json.Unmarshal(data, &raw); err != nil {
@@ -125,27 +133,20 @@ func TestKubernetesManifestImageSBOM(t *testing.T) {
 			if !strings.Contains(string(data), "demo") || !strings.Contains(string(data), "initContainers") || !strings.Contains(string(data), pinned["prepare:1"]) {
 				t.Fatal("declaration or image identity lost during export")
 			}
+			if format != "ravel-json" {
+				if err := checkImageLosses(doc, format, qualityRead(t, report)); err != nil {
+					t.Fatal(err)
+				}
+				if err := compareImageFacts(doc, format, data); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if format == "cyclonedx-json" {
+				checkCycloneDXLinks(t, data, doc)
 				assertKubernetesCycloneDX(t, data)
 			}
 			if format == "spdx-json" {
-				var spdx struct {
-					Relationships []struct {
-						Type string `json:"relationshipType"`
-					}
-				}
-				if err := json.Unmarshal(data, &spdx); err != nil {
-					t.Fatal(err)
-				}
-				count := 0
-				for _, r := range spdx.Relationships {
-					if r.Type == "CONTAINS" {
-						count++
-					}
-				}
-				if count != 9 {
-					t.Fatalf("SPDX containment lost: %d", count)
-				}
+				checkSPDXLinks(t, data, doc, -1)
 			}
 		})
 	}

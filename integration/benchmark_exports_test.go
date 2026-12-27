@@ -93,6 +93,11 @@ func TestBenchmarkExports(t *testing.T) {
 				if err := sbomschema.Validate(format.name, tree); err != nil {
 					t.Fatalf("%s: %v", format.name, err)
 				}
+				if doc.Coverage.Manager == "oci" {
+					if err := compareImageFacts(doc, format.name, out); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if format.name == "cyclonedx-json" {
 					checkCycloneDXLinks(t, out, doc)
 				} else {
@@ -122,7 +127,9 @@ func checkCycloneDXLinks(t *testing.T, data []byte, doc model.Document) {
 		}
 		if e.Condition != "" {
 			want[link{e.From, e.To, e.Kind, e.Condition}] = true
-		} else if e.Kind != "contains" && e.Kind != "observed" {
+		} else if e.Kind == "contains" {
+			want[link{From: e.From, To: e.To, Kind: "contains"}] = true
+		} else if e.Kind != "observed" {
 			want[link{From: e.From, To: e.To}] = true
 		}
 	}
@@ -159,6 +166,9 @@ func checkCycloneDXLinks(t *testing.T, data []byte, doc model.Document) {
 	for len(queue) > 0 {
 		c := queue[0]
 		queue = append(queue[1:], c.Components...)
+		for _, child := range c.Components {
+			check(link{From: c.Ref, To: child.Ref, Kind: "contains"})
+		}
 		purls[c.Ref] = append(purls[c.Ref], c.PURL)
 		for _, p := range c.Properties {
 			if p.Name != "ravel:conditionalEdge" {
