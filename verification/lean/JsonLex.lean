@@ -8,7 +8,7 @@ inductive Token where
   | lbrace | rbrace | lbracket | rbracket | colon | comma
   | str (text : String)
   | num (text : String)
-  | literal
+  | literal (s : String)
 
 /-- NUL, like EOF, cannot be consumed as a JSON character outside an escape. -/
 @[inline] def byte (b : ByteArray) (i : Nat) : Nat :=
@@ -88,7 +88,7 @@ def number (b : ByteArray) (start : Nat) : Option (Token × Nat) := do
 
 def keyword (b : ByteArray) (i : Nat) (s : String) : Option (Token × Nat) :=
   let j := i+s.utf8ByteSize
-  if b.extract i j == s.toUTF8 then some (.literal,j) else none
+  if b.extract i j == s.toUTF8 then some (.literal s,j) else none
 
 def token (b : ByteArray) (i : Nat) : Option (Token × Nat) :=
   match byte b i with

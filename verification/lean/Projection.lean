@@ -84,7 +84,7 @@ private def badFields (v : Value) : String :=
     | none =>
       match es.find? (fun e => (edge e).isNone) with
       | some e => if text e "kind" == some "installed" && (edgeEvidence e "installed").isNone then
-          badEvidence ((field e "evidence").getD .literal)
+          badEvidence ((field e "evidence").getD (.literal "null"))
         else "invalid_edge"
       | none => "invalid_candidate"
 

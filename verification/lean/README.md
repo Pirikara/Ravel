@@ -7,7 +7,8 @@ covers the recorded inventory only. Verification is a separate command.
 Its version 2 report uses the stage `formal`. Historical pilot reports
 retain their original scope and schema.
 
-For npm, select the [formal v2/v3 profile](../../spec/npm-lock-v2v3-inventory-v1.md).
+For npm, choose the [formal placement profile](../../spec/npm-lock-v2v3-inventory-v1.md)
+or the [draft graph profile](../../spec/npm-lock-v2v3-graph-v1.md) for v2 and v3 locks.
 The [draft OCI profile](../../spec/oci-layout-identity-v1.md) checks
 image identity independently of package inventory. Use
 [oci-tar-inventory-v1](../../spec/oci-tar-inventory-v1.md) for the same
@@ -82,10 +83,24 @@ ravel scan package-lock.json --format ravel-json --output result.json
   --input package-lock.json --sbom result.json --report verification.json
 ```
 
-The npm report uses stage `formal` and counts logical placements, including
+The npm inventory report uses stage `formal` and counts logical placements, including
 separate occurrences of the same name and version. It requires a matching
 input snapshot in every case. It leaves dependency edges, the root project
 and installation status unchecked.
+
+To check the [draft graph profile](../../spec/npm-lock-v2v3-graph-v1.md)
+on a supported lock, run
+
+```sh
+"$out/ravel-verify" --profile npm-lock-v2v3-graph-v1 \
+  --input package-lock.json --sbom result.json
+```
+
+This profile also checks the requesting and target occurrences, edge kind,
+condition and evidence. It follows workspace links and checks the nearest
+slot even when a more distant version would satisfy the request. An
+unsatisfied request contributes no edge. A verified graph can therefore
+contain unresolved requests. The profile does not check diagnostic messages.
 
 Keep `ravel-verify`, `git_discovery.py`, `oci_identity.py`, `oci_correlation.py` and
 `dpkg-reader` together. The [draft Git discovery profile](../../spec/git-tree-discovery-v1.md)
@@ -133,7 +148,9 @@ in that order. The graph revision extends the inventory hash input with
 DependencySpec.lean, Dependency.lean, DependencyProof.lean and the graph
 profile Markdown. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
-and the registry. Git discovery extends the npm hash input with git_discovery.py
+and the registry. The graph draft appends Npm.lean, NpmGraphSpec.lean,
+NpmGraph.lean, NpmGraphProof.lean and the graph profile Markdown.
+Git discovery extends the npm hash input with git_discovery.py
 and the Git discovery profile Markdown. For OCI the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, OciSpec.lean, the OCI identity profile Markdown and the registry. The tar revision
 extends that hash input with TarSpec.lean and the tar profile Markdown.
@@ -155,6 +172,7 @@ remain `not_checked` without a claim of partial success.
 python3 -B verification/lean/test_reader.py "$out/dpkg-reader"
 python3 -B verification/lean/test_native.py "$(command -v ravel)" "$out/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$(command -v ravel)" "$out/ravel-verify"
+python3 -B verification/npm/test_graph.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/npm/test_inventory.py "$(command -v ravel)" "$out/ravel-verify" --mutations
 python3 -B verification/oci/test_identity.py "$(command -v ravel)" "$out/ravel-verify"
 ```
@@ -268,8 +286,8 @@ ordering to show that sorting a permutation gives the expected sequence.
 and a stack of pending array items and object members. A derivation must end
 with one value, an empty stack and only whitespace left. Closing an object
 requires distinct decoded keys at every depth, including unscored metadata.
-The grammar preserves numeric spellings. It treats booleans and null as one
-literal class because neither is a valid value for a required field.
+The grammar preserves numeric spellings and distinguishes true, false and
+null. The npm graph profile accepts only the boolean true for a link.
 
 [JsonProof.lean](JsonProof.lean) proves that the parser accepts exactly
 these derivations. This includes maximal lexical runs, escape processing
