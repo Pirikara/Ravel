@@ -39,6 +39,7 @@ class GraphTest(unittest.TestCase):
         digest = hashlib.sha256()
         for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.lean',
                      'NpmSpec.lean', '../../spec/npm-lock-v2v3-inventory-v1.md', '../../spec/profiles.json',
+                     'OccurrenceGraph.lean', 'OccurrenceGraphProof.lean',
                      'Npm.lean', 'NpmGraphSpec.lean', 'NpmGraph.lean', 'NpmGraphProof.lean',
                      '../../spec/npm-lock-v2v3-graph-v1.md'):
             digest.update(hashlib.sha256((HERE.parent/'lean'/name).read_bytes()).digest())
@@ -64,6 +65,8 @@ class GraphTest(unittest.TestCase):
         self.assertEqual(report['status'], status, report['diagnostics'])
         self.assertEqual({c['dimension'] for c in report['claims'] if c['status'] == 'verified'},
                          CLAIMS if ok else set())
+        if status == 'mismatch':
+            self.assertEqual(report['diagnostics'][0]['code'], 'dependency_edges')
         if ok:
             self.assertEqual(report['counts'], dict(placements=len(doc['components']), edges=len(doc['edges'])))
         self.totals[status] += 1
@@ -112,6 +115,8 @@ class GraphTest(unittest.TestCase):
         edges = doc['edges']
         self.verify(raw, dict(doc, edges=edges[1:]), 'mismatch')
         self.verify(raw, dict(doc, edges=edges+[edges[0]]), 'mismatch')
+        # Preserve the count while replacing one distinct dependency with a duplicate.
+        self.verify(raw, dict(doc, edges=[edges[1]]+edges[1:]), 'mismatch')
         # IDs are local references. A consistent relabeling and permutation must pass.
         for c in doc['components']:
             c['id'] = 'new-' + c['id']

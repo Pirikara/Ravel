@@ -1,3 +1,4 @@
+import OccurrenceGraph
 import Npm
 
 namespace NpmGraph
@@ -45,24 +46,19 @@ inductive First (m : Model) : List String → String → Node → Prop where
 def Allowed (r : Request) (slot : String) (n : Node) : Prop :=
   r.accepts n ∧ (r.kind = "peer_requirement" → r.top = true ∨ slot ≠ child r.owner r.name)
 
-structure Arc where
-  owner : String
-  target : String
-  kind : String
-  condition : String
-  evidence : String
-  deriving DecidableEq
+/-- Endpoints and evidence identify records by lock-relative JSON Pointer. -/
+abbrev Arc := OccurrenceGraph.Arc String String
 
 def arc (r : Request) (n : Node) : Arc :=
   let p := Npm.pointer r.owner
   let condition := if ["optional","peer_requirement"].contains r.kind then r.kind else ""
   ⟨p, Npm.pointer n.path, r.kind, condition, p⟩
 
-def Required (m : Model) (e : Arc) : Prop :=
-  ∃ r ∈ m.requests, ∃ slot n, First m (search r) slot n ∧ Allowed r slot n ∧ e = arc r n
+def Entails (m : Model) (r : Request) (e : Arc) : Prop :=
+  ∃ slot n, First m (search r) slot n ∧ Allowed r slot n ∧ e = arc r n
 
-def Exact (m : Model) (es : List Arc) : Prop :=
-  es.Nodup ∧ ∀ e, e ∈ es ↔ Required m e
+def Required (m : Model) := OccurrenceGraph.Required m.requests (Entails m)
+def Exact (m : Model) := OccurrenceGraph.Exact (Required m)
 
 /- Bounded stable SemVer selectors. No floating point conversion. -/
 abbrev Version := Nat × Nat × Nat

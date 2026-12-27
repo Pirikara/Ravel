@@ -70,30 +70,27 @@ def candidates (m : Model) (g : Group) : List (String × Bool) :=
       if a.name == o.name && meets a o.version && decide (eligibleArch ≠ .excluded)
       then some (o.id, decide (eligibleArch = .possible)) else none
 
-def expected (m : Model) : List Edge :=
-  m.groups.flatMap fun g =>
-    let matchesFor := candidates m g
-    matchesFor.map fun p => arc g p.1 (matchesFor.any fun q => q.1 != p.1 || q.2)
+def resolve (m : Model) (g : Group) : List Arc :=
+  let matchesFor := candidates m g
+  matchesFor.map fun p => arc g p.1 (matchesFor.any fun q => q.1 != p.1 || q.2)
 
-def check (m : Model) (actual : List Edge) : Bool :=
-  let want := expected m
-  decide actual.Nodup && actual.all (fun e => decide (e ∈ want)) &&
-    want.all (fun e => decide (e ∈ actual))
+def expected (m : Model) := OccurrenceGraph.expected m.groups (resolve m)
+def check (m : Model) := OccurrenceGraph.check (expected m)
 
-def attributed (item : Native.Value) : Option Edge := do
+def attributed (item : Native.Value) : Option Arc := do
   let e ← Native.edge item
   let ev ← Native.evidence (← Native.field item "evidence")
-  return { e with evidence := some ev }
+  return ⟨e.src, e.dst, e.kind, e.condition, ev⟩
 
-def observed (v : Native.Value) : Option (List Edge) := do
+def observed (v : Native.Value) : Option (List Arc) := do
   let edges ← (← Native.array v "edges").mapM attributed
   return edges.filter (·.kind != "installed")
 
 /-- Prefer the original declaration when an edge was removed or altered.
     A surplus edge may have no corresponding input location. -/
-private def missingLine (m : Model) (actual : List Edge) : Nat :=
+private def missingLine (m : Model) (actual : List Arc) : Nat :=
   match (expected m).find? (fun e => decide (e ∉ actual)) with
-  | some e => e.pos
+  | some e => e.evidence.line
   | none => 0
 
 def graph (b : ByteArray) (v : Native.Value) (d : Candidate) : Except Native.Error Unit :=

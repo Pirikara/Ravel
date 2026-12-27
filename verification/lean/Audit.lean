@@ -58,8 +58,15 @@ import ImageDpkgProof
 #print axioms Correlation.accepted_correlation
 #print axioms Correlation.accepted_edge
 #print axioms Correlation.accepted_origin
+#print axioms OccurrenceGraph.required_iff
+#print axioms OccurrenceGraph.check_iff
+#print axioms OccurrenceGraph.sound
+#print axioms OccurrenceGraph.complete
+#print axioms OccurrenceGraph.invariant
+#print axioms OccurrenceGraph.map_check
 #print axioms Dependency.candidate_iff
 #print axioms Dependency.conditional_iff
+#print axioms Dependency.resolve_iff
 #print axioms Dependency.required_iff
 #print axioms Dependency.observed_iff
 #print axioms Dependency.check_iff
@@ -71,6 +78,7 @@ import ImageDpkgProof
 #print axioms NpmGraph.placements_iff
 #print axioms NpmGraph.occurrence_iff
 #print axioms NpmGraph.edge_iff
+#print axioms NpmGraph.required_iff
 #print axioms NpmGraph.check_iff
 #print axioms NpmGraph.inspect_iff
 #print axioms NpmGraph.verify_iff

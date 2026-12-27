@@ -1,3 +1,4 @@
+import OccurrenceGraph
 import Projection
 
 /- The graph profile reuses the installed inventory. IDs are labels supplied
@@ -103,17 +104,20 @@ def Conditional (m : Model) (g : Group) (id : String) : Prop :=
   ∃ o ∈ m.offers, ∃ a, Fits g a o ∧
     (o.id ≠ id ∨ eligible g.owner.platform a.arch o = .possible)
 
-def arc (g : Group) (id : String) (conditional : Bool) : Edge :=
+/-- A dependency always carries the declaring field's full evidence. -/
+abbrev Arc := OccurrenceGraph.Arc String Evidence
+
+def arc (g : Group) (id : String) (conditional : Bool) : Arc :=
   ⟨g.owner.id, id, g.kind, if conditional then "alternative=" ++ g.raw else "",
-   some { g.owner.evidence with line := g.line }⟩
+   { g.owner.evidence with line := g.line }⟩
 
 /-- A package ID may satisfy several alternatives, or several occurrences of
     one field may imply the same edge. Each distinct fact appears once. -/
-def Required (m : Model) (e : Edge) : Prop :=
-  ∃ g ∈ m.groups, ∃ o ∈ m.offers, (∃ a, Fits g a o) ∧
+def Entails (m : Model) (g : Group) (e : Arc) : Prop :=
+  ∃ o ∈ m.offers, (∃ a, Fits g a o) ∧
     ∃ b, (b = true ↔ Conditional m g o.id) ∧ e = arc g o.id b
 
-def Exact (m : Model) (es : List Edge) : Prop :=
-  es.Nodup ∧ ∀ e, e ∈ es ↔ Required m e
+def Required (m : Model) := OccurrenceGraph.Required m.groups (Entails m)
+def Exact (m : Model) := OccurrenceGraph.Exact (Required m)
 
 end Dependency

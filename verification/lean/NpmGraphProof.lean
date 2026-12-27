@@ -1,3 +1,4 @@
+import OccurrenceGraphProof
 import NpmGraph
 import NpmProof
 
@@ -43,11 +44,13 @@ theorem local_peer (m : Model) (r : Request) (n : Node)
     resolve m r = none := by
   simp [resolve, (first_iff ..).mpr near, peer, nested]
 
-theorem check_iff (m es) : check m es = true ↔ Exact m es := by
-  have mem (e) : e ∈ m.requests.filterMap (resolve m) ↔ Required m e := by
-    simp [List.mem_filterMap, resolve_iff, Required]
-  simp [check, Exact, mem]
-  grind
+theorem required_iff (m e) : e ∈ expected m ↔ Required m e := by
+  apply OccurrenceGraph.required_iff
+  intro r a
+  simp only [Option.mem_toList, resolve_iff, Entails]
+
+theorem check_iff (m es) : check m es = true ↔ Exact m es :=
+  OccurrenceGraph.check_iff (required_iff m) es
 
 theorem placements_iff (m os) : placements m os = true ↔
     (os.map Prod.fst).Nodup ∧ (os.map Prod.snd).Perm (m.nodes.map Node.row) := by
