@@ -92,22 +92,27 @@ def Inventory (v : Value) (rows : List Row) : Prop :=
   ∃ fs root, field v "packages" = some (.obj fs) ∧ fs.lookup "" = some (.obj root) ∧
     (∀ kv ∈ fs, ordinary kv.2) ∧ Pairs RecordAt (fs.filter (·.1 != "")) rows
 
-def Bound (v : Value) (src : Source) : Prop :=
+def BoundFor (mgr : String) (v : Value) (src : Source) : Prop :=
   field v "schemaVersion" = some (.str "0.1") ∧ field v "source" = some (.str src.path) ∧
-  (∃ c, field v "coverage" = some c ∧ field c "manager" = some (.str "npm")) ∧
+  (∃ c, field v "coverage" = some c ∧ field c "manager" = some (.str mgr)) ∧
   ∃ fs, field v "inputSnapshots" = some (.arr [.obj fs]) ∧ fs.length = 3 ∧
-    field (.obj fs) "kind" = some (.str "npm-lock-file") ∧
+    field (.obj fs) "kind" = some (.str (mgr ++ "-lock-file")) ∧
     field (.obj fs) "path" = some (.str src.path) ∧
     field (.obj fs) "digest" = some (.str src.digest)
 
-def EvidenceAt (src : Source) (v : Value) (p : String) : Prop :=
+abbrev Bound := BoundFor "npm"
+
+def EvidenceFor (mgr : String) (src : Source) (v : Value) (p : String) : Prop :=
   ∃ fs, field v "evidence" = some (.arr [.obj fs]) ∧ fs.length = 6 ∧
-    field (.obj fs) "collector" = some (.str "npm-lock") ∧
+    field (.obj fs) "collector" = some (.str (mgr ++ "-lock")) ∧
     field (.obj fs) "method" = some (.str "lockfile-analysis") ∧
     field (.obj fs) "inputPath" = some (.str src.path) ∧
     field (.obj fs) "inputDigest" = some (.str src.digest) ∧
     field (.obj fs) "pointer" = some (.str p) ∧
     (field (.obj fs) "line" = some (.num "0") ∨ field (.obj fs) "line" = some (.num "-0"))
+
+abbrev EvidenceAt := EvidenceFor "npm"
+
 def ComponentAt (src : Source) (v : Value) (o : Occurrence) : Prop :=
   field v "id" = some (.str o.1) ∧ o.1 ≠ "" ∧ o.1 ≠ "root" ∧
   field v "kind" = some (.str "package") ∧

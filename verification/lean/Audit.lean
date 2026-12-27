@@ -1,4 +1,5 @@
 import NpmGraphProof
+import PnpmGraphProof
 import DependencyProof
 import CorrelationProof
 import NpmProof
@@ -76,9 +77,16 @@ import ImageDpkgProof
 #print axioms NpmGraph.resolve_iff
 #print axioms NpmGraph.local_peer
 #print axioms NpmGraph.required_iff
-#print axioms NpmGraph.placements_iff
-#print axioms NpmGraph.occurrence_iff
-#print axioms NpmGraph.edge_iff
+#print axioms LockGraph.placements_iff
+#print axioms LockGraph.occurrence_iff
+#print axioms LockGraph.edge_iff
 #print axioms NpmGraph.check_iff
-#print axioms NpmGraph.inspect_iff
+#print axioms LockGraph.inspect_iff
 #print axioms NpmGraph.verify_iff
+#print axioms PnpmGraph.readLock_iff
+#print axioms PnpmGraph.matches_iff
+#print axioms PnpmGraph.resolve_iff
+#print axioms PnpmGraph.peer_separation
+#print axioms PnpmGraph.required_iff
+#print axioms PnpmGraph.check_iff
+#print axioms PnpmGraph.verify_iff

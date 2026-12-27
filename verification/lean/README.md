@@ -9,6 +9,8 @@ retain their original scope and schema.
 
 For npm, choose the [formal placement profile](../../spec/npm-lock-v2v3-inventory-v1.md)
 or the [draft graph profile](../../spec/npm-lock-v2v3-graph-v1.md) for v2 and v3 locks.
+The [pnpm graph draft](../../spec/pnpm-lock-v9-graph-v1.md) checks peer-specific
+snapshot identities and edges in a bounded subset of lockfile format 9.0.
 The [draft OCI profile](../../spec/oci-layout-identity-v1.md) checks
 image identity independently of package inventory. Use
 [oci-tar-inventory-v1](../../spec/oci-tar-inventory-v1.md) for the same
@@ -102,6 +104,24 @@ slot even when a more distant version would satisfy the request. An
 unsatisfied request contributes no edge. A verified graph can therefore
 contain unresolved requests. The profile does not check diagnostic messages.
 
+For pnpm, scan a single lock and use the original bytes for verification.
+Use a version of Ravel that emits a `pnpm-lock-file` input snapshot.
+
+```sh
+ravel scan pnpm-lock.yaml --format ravel-json > result.json
+"$out/ravel-verify" --profile pnpm-lock-v9-graph-v1 \
+  --input pnpm-lock.yaml --sbom result.json
+```
+
+For example, the [two-workspace fixture](../pnpm/workspace.yaml) pins
+react-dom 18.2.0 twice. One occurrence uses React 18.2.0, the other 18.3.1.
+Swapping the two importer targets must fail even though both package lists
+are identical. The verifier checks the locked choices. It does not install
+packages or decide if the peer versions meet their ranges. Local links,
+nested peer suffixes and general YAML syntax are outside the draft.
+To replay the fixture with pnpm 10.33.0, add `--replay` to the pnpm test
+command below. It reads the pinned lock using `pnpm list --lockfile-only`.
+
 Keep `ravel-verify`, `git_discovery.py`, `oci_identity.py`, `oci_correlation.py` and
 `dpkg-reader` together. The [draft Git discovery profile](../../spec/git-tree-discovery-v1.md)
 requires Git on PATH. From a clean repository root, put the output outside
@@ -144,14 +164,18 @@ The [report schema](report.schema.json) includes SHA-256 digests of the
 two snapshots and executable files. The dpkg spec revision hashes the concatenated
 binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
 JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
-in that order. Both graph drafts extend their inventory hash input with
+in that order. The graph drafts extend the dpkg or npm inventory hash input with
 OccurrenceGraph.lean and OccurrenceGraphProof.lean, in that order, before
 any profile-specific additions. The dpkg graph then appends
 DependencySpec.lean, Dependency.lean, DependencyProof.lean and the graph
 profile Markdown. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
-and the registry. After the two shared files the npm graph appends Npm.lean, NpmGraphSpec.lean,
-NpmGraph.lean, NpmGraphProof.lean and the graph profile Markdown.
+and the registry. After the two shared files both JavaScript graphs
+append Npm.lean, LockGraph.lean and LockGraphProof.lean. The npm graph
+then appends NpmGraphSpec.lean, NpmGraph.lean and NpmGraphProof.lean.
+The pnpm graph instead appends PnpmLock.lean, PnpmGraphSpec.lean,
+PnpmGraph.lean and PnpmGraphProof.lean. Each finishes with its own
+graph profile Markdown.
 Git discovery extends the npm hash input with git_discovery.py
 and the Git discovery profile Markdown. For OCI the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, OciSpec.lean, the OCI identity profile Markdown and the registry. The tar revision
@@ -175,6 +199,7 @@ python3 -B verification/lean/test_reader.py "$out/dpkg-reader"
 python3 -B verification/lean/test_native.py "$(command -v ravel)" "$out/dpkg-reader"
 python3 -B verification/lean/test_verify.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/npm/test_graph.py "$(command -v ravel)" "$out/ravel-verify"
+python3 -B verification/pnpm/test_graph.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/npm/test_inventory.py "$(command -v ravel)" "$out/ravel-verify" --mutations
 python3 -B verification/oci/test_identity.py "$(command -v ravel)" "$out/ravel-verify"
 ```
@@ -248,6 +273,7 @@ once. A different condition or evidence makes a separate edge.
 | --- | --- | --- | --- |
 | dpkg | Installed component ID | Status file identity, collector, method and line | All eligible alternatives and providers |
 | npm | Lock record pointer | Declaring pointer after path, digest and method validation | At most one target after the nearest slot and peer checks |
+| pnpm | Full snapshot pointer or root | Importer version pointer or snapshots section, with lock identity | Match the name, version and ordered peer suffixes |
 
 Each profile defines a declarative `Entails` relation and proves that its
 resolver enumerates exactly those edges. [OccurrenceGraphProof.lean](OccurrenceGraphProof.lean)
@@ -258,8 +284,9 @@ theorem requires an injective transformation on both edge lists. Collapsing
 occurrences to package names and versions generally fails this requirement.
 
 A new profile must also prove how its document decoder preserves endpoints
-and evidence. See `Dependency.observed_iff` and `NpmGraph.edge_iff`. The
-shared proof alone establishes no package manager's resolution rules.
+and evidence. See `Dependency.observed_iff` and
+[`LockGraph.edge_iff`](LockGraphProof.lean). The latter covers both npm and
+pnpm. The shared proof alone establishes no package manager's resolution rules.
 
 ## npm placement proof
 

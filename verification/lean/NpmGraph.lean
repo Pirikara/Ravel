@@ -1,3 +1,4 @@
+import LockGraph
 import NpmGraphSpec
 
 namespace NpmGraph
@@ -118,44 +119,8 @@ def model (v : Value) : Option Model := do
   guard (links.length == (nodes.filter (·.app)).length)
   return ⟨nodes,slots,reqs⟩
 
-def occurrence (src : Source) (m : Model) (c : Value) : Option Npm.Occurrence := do
-  let id ← text c "id"
-  let ptr ← Npm.evidence src c
-  let app := m.nodes.any fun n => n.app && n.row.pointer == ptr
-  guard (id != "" && id != "root" && text c "kind" == some (if app then "application" else "package"))
-  return (id, ⟨ptr, ← text c "name", ← text c "version"⟩)
-
-def placements (m : Model) (os : List Npm.Occurrence) :=
-  Dpkg.distinct {} (os.map Prod.fst) &&
-    Npm.sortRows (os.map Prod.snd) == Npm.sortRows (m.nodes.map Node.row)
-
-def endpoint (os : List Npm.Occurrence) (id : String) : Option String :=
-  if id == "root" then some (Npm.pointer "") else (os.lookup id).map Npm.Row.pointer
-
-def edge (src : Source) (os : List Npm.Occurrence) (v : Value) : Option Arc := do
-  let fromId ← text v "from"
-  let toId ← text v "to"
-  let ev ← field v "evidence"
-  let ptr ← Npm.evidence src (.obj [("evidence",.arr [ev])])
-  return ⟨← endpoint os fromId, ← endpoint os toId, ← text v "kind", ← condition v, ptr⟩
-
-def inspect (src : Source) (m : Model) (doc : Value) : Except Npm.Error (Nat × Nat) :=
-  if !Npm.bound doc src then .error (Npm.wrongHeader doc) else
-  match array doc "components" with
-  | none => .error (.mismatch "npm_components")
-  | some cs =>
-    match cs.mapM (occurrence src m) with
-    | none => .error (.mismatch "npm_component_or_evidence")
-    | some os =>
-      if !placements m os then .error (.mismatch "npm_placements") else
-      match array doc "edges" with
-      | none => .error (.mismatch "dependency_edges")
-      | some vs =>
-        match vs.mapM (edge src os) with
-        | none => .error (.mismatch "dependency_edges")
-        | some es =>
-          if check m es then .ok (os.length, es.length)
-          else .error (.mismatch "dependency_edges")
+def view (m : Model) : LockGraph.View :=
+  ⟨"npm", Npm.pointer "", m.nodes.map Node.row, (m.nodes.filter (·.app)).map (·.row.pointer)⟩
 
 def verify (b j : ByteArray) (src : Source) : Except Npm.Error (Nat × Nat) :=
   match Native.parse b with
@@ -166,6 +131,6 @@ def verify (b j : ByteArray) (src : Source) : Except Npm.Error (Nat × Nat) :=
     | some m =>
       match Native.parse j with
       | .error code => .error (.invalid code)
-      | .ok doc => inspect src m doc
+      | .ok doc => LockGraph.inspect (expected m) src (view m) doc
 
 end NpmGraph

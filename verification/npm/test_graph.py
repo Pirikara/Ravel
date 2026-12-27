@@ -40,7 +40,8 @@ class GraphTest(unittest.TestCase):
         for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.lean',
                      'NpmSpec.lean', '../../spec/npm-lock-v2v3-inventory-v1.md', '../../spec/profiles.json',
                      'OccurrenceGraph.lean', 'OccurrenceGraphProof.lean',
-                     'Npm.lean', 'NpmGraphSpec.lean', 'NpmGraph.lean', 'NpmGraphProof.lean',
+                     'Npm.lean', 'LockGraph.lean', 'LockGraphProof.lean',
+                     'NpmGraphSpec.lean', 'NpmGraph.lean', 'NpmGraphProof.lean',
                      '../../spec/npm-lock-v2v3-graph-v1.md'):
             digest.update(hashlib.sha256((HERE.parent/'lean'/name).read_bytes()).digest())
         cls.revision = digest.hexdigest()

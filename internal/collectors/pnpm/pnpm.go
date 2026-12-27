@@ -191,6 +191,9 @@ func collect(file, project string, storePaths map[string]string) (model.Document
 	}
 	doc := common.NewDocument(file, project, "pnpm", data)
 	lockEvidence := common.NewEvidenceSource(file, "pnpm-lock", data)
+	if len(documents) == 1 && documents[0].LockfileVersion == "9.0" {
+		doc.InputSnapshots = []model.InputSnapshot{lockEvidence.Snapshot("pnpm-lock-file")}
+	}
 	var manifest struct {
 		DevEngines           struct{ Runtime json.RawMessage }
 		Name                 string            `json:"name"`

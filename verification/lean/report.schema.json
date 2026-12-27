@@ -13,7 +13,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["kind", "path", "sha256"],
       "properties": {
-        "kind": {"enum": ["dpkg-status-file", "npm-lock-file", "oci-image-layout", "git-commit"]},
+        "kind": {"enum": ["dpkg-status-file", "npm-lock-file", "pnpm-lock-file", "oci-image-layout", "git-commit"]},
         "commit": {"type": "string"},
         "tree": {"$ref": "#/$defs/gitOid"},
         "manifestDigest": {"type": "string"},
@@ -213,7 +213,7 @@
         "counts": {"propertyNames": {"enum": ["treeEntries", "selectedInputs", "requirementCompanions", "npmLocks", "placements"]}}
       }},
       "else": {
-        "if": {"properties": {"profile": {"enum": ["dpkg-dependency-graph-v1", "npm-lock-v2v3-graph-v1"]}}},
+        "if": {"properties": {"profile": {"enum": ["dpkg-dependency-graph-v1", "npm-lock-v2v3-graph-v1", "pnpm-lock-v9-graph-v1"]}}},
         "then": {"properties": {"stage": {"const": "draft"}}},
         "else": {"properties": {"stage": {"const": "formal"}}},
         "properties": {
@@ -231,6 +231,14 @@
       }
     }
   }, {
+    "if": {"properties": {"profile": {"const": "pnpm-lock-v9-graph-v1"}}},
+    "then": {
+      "properties": {
+        "input": {"properties": {"kind": {"const": "pnpm-lock-file"}}},
+        "counts": {"propertyNames": {"enum": ["placements", "edges"]}}
+      }
+    }
+  }, {
     "if": {"properties": {"profile": {"const": "npm-lock-v2v3-inventory-v1"}}},
     "then": {
       "properties": {
@@ -239,7 +247,7 @@
       }
     }
   }, {
-    "if": {"properties": {"profile": {"not": {"enum": ["git-tree-discovery-v1", "npm-lock-v2v3-inventory-v1", "npm-lock-v2v3-graph-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
+    "if": {"properties": {"profile": {"not": {"enum": ["git-tree-discovery-v1", "npm-lock-v2v3-inventory-v1", "npm-lock-v2v3-graph-v1", "pnpm-lock-v9-graph-v1", "oci-layout-identity-v1", "oci-tar-inventory-v1", "oci-final-filesystem-v1", "oci-dpkg-status-inventory-v1", "oci-lock-correlation-v1"]}}}},
     "then": {
       "properties": {
         "input": {"properties": {"kind": {"const": "dpkg-status-file"}}},
@@ -317,7 +325,7 @@
         ]}
       }},
       {"properties": {
-        "profile": {"const": "npm-lock-v2v3-graph-v1"},
+        "profile": {"enum": ["npm-lock-v2v3-graph-v1", "pnpm-lock-v9-graph-v1"]},
         "counts": {"required": ["placements", "edges"]},
         "claims": {
           "allOf": [

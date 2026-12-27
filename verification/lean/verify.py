@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a native Ravel document against a dpkg database, npm lockfile, pinned OCI layout or tracked Git tree."""
+"""Check a native Ravel document against a dpkg database, npm or pnpm lockfile, pinned OCI layout or tracked Git tree."""
 import argparse
 import hashlib
 import json
@@ -21,6 +21,8 @@ NPM = 'npm-lock-v2v3-inventory-v1'
 NPM_REVISION = '@NPM_SHA256@'
 NPM_GRAPH = 'npm-lock-v2v3-graph-v1'
 NPM_GRAPH_REVISION = '@NPM_GRAPH_SHA256@'
+PNPM_GRAPH = 'pnpm-lock-v9-graph-v1'
+PNPM_GRAPH_REVISION = '@PNPM_GRAPH_SHA256@'
 OCI = 'oci-layout-identity-v1'
 OCI_REVISION = '@OCI_SHA256@'
 TAR = 'oci-tar-inventory-v1'
@@ -51,9 +53,14 @@ MISMATCH = {'source': EVIDENCE, 'input_snapshot': EVIDENCE, 'component_ids': INV
             'component_or_evidence': EVIDENCE, 'occurrence_or_line': INVENTORY,
             'installed_membership': MEMBERSHIP, 'edge_endpoints': MEMBERSHIP}
 
-NPM_MISMATCH = {'npm_source': EVIDENCE, 'npm_components': PLACEMENTS,
-                'component_ids': PLACEMENTS, 'npm_placements': PLACEMENTS,
-                'npm_component_or_evidence': None}
+
+def mismatch_codes(profile):
+    if profile not in (NPM, NPM_GRAPH, PNPM_GRAPH):
+        return MISMATCH
+    manager = 'pnpm' if profile == PNPM_GRAPH else 'npm'
+    return {manager + '_source': EVIDENCE, manager + '_components': PLACEMENTS,
+            'component_ids': PLACEMENTS, manager + '_placements': PLACEMENTS,
+            manager + '_component_or_evidence': None}
 
 
 class Failure(Exception):
@@ -116,21 +123,23 @@ def copy_snapshot(path, record, dest):
 
 
 def execute(raw, doc, path, sha, profile):
-    mode = {NPM: '--check-npm', NPM_GRAPH: '--check-npm-graph',
+    mode = {NPM: '--check-npm', NPM_GRAPH: '--check-npm-graph', PNPM_GRAPH: '--check-pnpm-graph',
             GRAPH: '--check-dependencies', PROFILE: '--check'}[profile]
     result = subprocess.run([READER, mode, raw, doc, path, 'sha256:'+sha],
                             capture_output=True, timeout=TIMEOUT)
-    return inventory_result(result, profile in (NPM, NPM_GRAPH), graph=profile in (GRAPH, NPM_GRAPH))
+    return inventory_result(result, profile)
 
 
-def inventory_result(result, npm, image=False, graph=False):
+def inventory_result(result, profile, image=False):
+    npm = profile in (NPM, NPM_GRAPH, PNPM_GRAPH)
+    graph = profile in (GRAPH, NPM_GRAPH, PNPM_GRAPH)
     invalid_codes = ({'malformed_json', 'non_json_number', 'duplicate_key', 'lock_structure', 'invalid_candidate'}
                      if npm else INVALID)
     unsupported = (('lockfile_version', 'lock_feature', 'lock_placement', 'lock_record')
                    if npm else ('schema_version', 'manager', 'version_syntax'))
     if image:
         invalid_codes = invalid_codes | {'status_binding'}
-    mismatch = NPM_MISMATCH if npm else MISMATCH
+    mismatch = mismatch_codes(profile)
     if graph:
         if not npm:
             unsupported += ('dependency_syntax',)
@@ -329,7 +338,7 @@ def verify_oci(args):
                      'sha256:'+db['sha256'], str(db['layer']), str(db['header']), str(db['size']), *fs.files],
                     capture_output=True, timeout=TIMEOUT)
                 check_snapshot()
-                counts = inventory_result(result, False, image=True)
+                counts = inventory_result(result, PROFILE, image=True)
                 if counts['installed'] != counts['edges']:
                     raise Failure('inconclusive', 'reader_failure')
     except (Failure, oci.Rejected) as exc:
@@ -372,11 +381,11 @@ def verify_oci(args):
 
 def verify(args):
     path = args.input if args.source_path is None else args.source_path
-    npm = args.profile in (NPM, NPM_GRAPH)
+    npm = args.profile in (NPM, NPM_GRAPH, PNPM_GRAPH)
     claims = [PLACEMENTS, EVIDENCE] if npm else CLAIMS
     excluded = EXCLUDED + ([MEMBERSHIP, 'project-root'] if npm else [])
-    mismatch = NPM_MISMATCH if npm else MISMATCH
-    graph = args.profile in (GRAPH, NPM_GRAPH)
+    mismatch = mismatch_codes(args.profile)
+    graph = args.profile in (GRAPH, NPM_GRAPH, PNPM_GRAPH)
     if graph:
         claims = claims + [DEPENDENCIES]
         excluded = [key for key in excluded if key != DEPENDENCIES]
@@ -384,9 +393,13 @@ def verify(args):
     limits = dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT)
     if not npm:
         limits.update(stanzas=200000, exclusiveLineBytes=2097152)
-    source = dict(kind='npm-lock-file' if npm else 'dpkg-status-file', path=path, sha256=None)
+    kind = 'npm-lock-file' if npm else 'dpkg-status-file'
+    if args.profile == PNPM_GRAPH:
+        kind = 'pnpm-lock-file'
+    source = dict(kind=kind, path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
-    revisions = {PROFILE: REVISION, GRAPH: GRAPH_REVISION, NPM: NPM_REVISION, NPM_GRAPH: NPM_GRAPH_REVISION}
+    revisions = {PROFILE: REVISION, GRAPH: GRAPH_REVISION, NPM: NPM_REVISION, NPM_GRAPH: NPM_GRAPH_REVISION,
+                 PNPM_GRAPH: PNPM_GRAPH_REVISION}
     report = dict(schemaVersion='2', profile=args.profile, stage='draft' if graph else 'formal', input=source,
                   subject=subject, specRevision=revisions.get(args.profile, REVISION),
                   verifierBuild=None,
