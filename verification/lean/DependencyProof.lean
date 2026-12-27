@@ -1,3 +1,4 @@
+import OccurrenceGraphProof
 import Dependency
 import ProjectionProof
 
@@ -23,33 +24,41 @@ theorem conditional_iff (m g id) :
       (candidate_iff ..).mpr ⟨o,ho,a,ha,rfl,by simp⟩, ?_⟩
     simpa using h
 
-theorem required_iff (m e) : e ∈ expected m ↔ Required m e := by
-  simp only [expected, List.mem_flatMap, List.mem_map]
+theorem resolve_iff (m g e) : e ∈ resolve m g ↔ Entails m g e := by
+  simp only [resolve, List.mem_map]
   constructor
-  · rintro ⟨g,hg,⟨id,flag⟩,hp,rfl⟩
+  · rintro ⟨⟨id,flag⟩,hp,rfl⟩
     obtain ⟨o,ho,a,ha,rfl,_⟩ := (candidate_iff ..).mp hp
-    exact ⟨g,hg,o,ho,⟨a,ha⟩,_,conditional_iff ..,rfl⟩
-  · rintro ⟨g,hg,o,ho,⟨a,ha⟩,b,hb,rfl⟩
-    refine ⟨g,hg,(o.id, decide (eligible g.owner.platform a.arch o = .possible)),
+    exact ⟨o,ho,⟨a,ha⟩,_,conditional_iff ..,rfl⟩
+  · rintro ⟨o,ho,⟨a,ha⟩,b,hb,rfl⟩
+    refine ⟨(o.id, decide (eligible g.owner.platform a.arch o = .possible)),
       (candidate_iff ..).mpr ⟨o,ho,a,ha,rfl,by simp⟩, ?_⟩
     congr 1
     exact Bool.eq_iff_iff.mpr ((conditional_iff ..).trans hb.symm)
 
-theorem check_iff (m es) : check m es = true ↔ Exact m es := by
-  simp [check, Exact, required_iff]
-  grind
+theorem required_iff (m e) : e ∈ expected m ↔ Required m e :=
+  OccurrenceGraph.required_iff (resolve_iff m) m.groups e
 
-def Attributed (item : Native.Value) (e : Edge) : Prop :=
+theorem check_iff (m es) : check m es = true ↔ Exact m es :=
+  OccurrenceGraph.check_iff (required_iff m) es
+
+/-- Recover the full native dependency edge, including the mandatory
+    evidence. Membership is still checked by the inventory profile. -/
+def nativeEdge (e : Arc) : Edge :=
+  ⟨e.owner, e.target, e.kind, e.condition, some e.evidence⟩
+
+def Attributed (item : Native.Value) (e : Arc) : Prop :=
   ∃ base ev proof, Native.EdgeAt item base ∧ Native.field item "evidence" = some ev ∧
-    Native.EvidenceAt ev proof ∧ e = { base with evidence := some proof }
+    Native.EvidenceAt ev proof ∧ nativeEdge e = { base with evidence := some proof }
 
-def Observes (v : Native.Value) (es : List Edge) : Prop :=
+def Observes (v : Native.Value) (es : List Arc) : Prop :=
   ∃ vs allEdges, Native.field v "edges" = some (.arr vs) ∧
     Native.Each Attributed vs allEdges ∧ es = allEdges.filter (·.kind != "installed")
 
 theorem observed_iff (v es) : observed v = some es ↔ Observes v es := by
   have attr (item e) : attributed item = some e ↔ Attributed item e := by
-    simp [attributed, Attributed, bind, pure, Option.bind_eq_some_iff, Native.edge_iff,
+    cases e
+    simp [attributed, Attributed, nativeEdge, bind, pure, Option.bind_eq_some_iff, Native.edge_iff,
       Native.evidence_iff]
     grind
   simp [observed, Observes, bind, pure, Option.bind_eq_some_iff, Native.array_iff,

@@ -122,9 +122,12 @@
       "subject": "ravel-json/0.1",
       "claims": ["recorded-installed-occurrences", "occurrence-evidence", "installed-membership",
                  "dependency-edges"],
-      "inputTheorems": ["Dependency.candidate_iff", "Dependency.conditional_iff", "Dependency.required_iff"],
+      "inputTheorems": ["Dependency.candidate_iff", "Dependency.conditional_iff", "Dependency.resolve_iff",
+                        "OccurrenceGraph.required_iff", "Dependency.required_iff"],
       "candidateTheorems": ["Dependency.observed_iff"],
-      "formalChecks": ["Dependency.check_iff", "Dependency.graph_iff", "Dependency.verify_iff"]
+      "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
+                       "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
+                       "Dependency.check_iff", "Dependency.graph_iff", "Dependency.verify_iff"]
     },
     {
       "id": "npm-lock-v2v3-graph-v1",
@@ -133,9 +136,12 @@
       "input": "npm-lock-file",
       "subject": "ravel-json/0.1",
       "claims": ["locked-package-placements", "occurrence-evidence", "dependency-edges"],
-      "inputTheorems": ["NpmGraph.first_iff", "NpmGraph.resolve_iff", "NpmGraph.local_peer"],
+      "inputTheorems": ["NpmGraph.first_iff", "NpmGraph.resolve_iff", "NpmGraph.local_peer",
+                        "OccurrenceGraph.required_iff", "NpmGraph.required_iff"],
       "candidateTheorems": ["NpmGraph.placements_iff", "NpmGraph.occurrence_iff", "NpmGraph.edge_iff"],
-      "formalChecks": ["NpmGraph.check_iff", "NpmGraph.inspect_iff", "NpmGraph.verify_iff"]
+      "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
+                       "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
+                       "NpmGraph.check_iff", "NpmGraph.inspect_iff", "NpmGraph.verify_iff"]
     }
   ]
 }

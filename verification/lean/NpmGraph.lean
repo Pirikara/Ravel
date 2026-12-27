@@ -16,9 +16,10 @@ def resolve (m : Model) (r : Request) : Option Arc := do
   if r.kind == "peer_requirement" && !r.top && slot == child r.owner r.name then none
   else if r.accepts n then some (arc r n) else none
 
-def check (m : Model) (es : List Arc) : Bool :=
-  let want := m.requests.filterMap (resolve m)
-  decide es.Nodup && es.all (fun e => decide (e ∈ want)) && want.all (fun e => decide (e ∈ es))
+def expected (m : Model) :=
+  OccurrenceGraph.expected m.requests fun r => (resolve m r).toList
+
+def check (m : Model) := OccurrenceGraph.check (expected m)
 
 def projectPath (s : String) :=
   (s.splitOn "/").all fun p => Npm.part p && p != "node_modules"

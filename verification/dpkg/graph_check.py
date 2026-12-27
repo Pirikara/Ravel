@@ -19,6 +19,7 @@ def spec_revision():
     digest = hashlib.sha256()
     for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
                  '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json',
+                 'OccurrenceGraph.lean', 'OccurrenceGraphProof.lean',
                  'DependencySpec.lean', 'Dependency.lean', 'DependencyProof.lean',
                  '../../spec/dpkg-dependency-graph-v1.md'):
         digest.update(hashlib.sha256((root/name).read_bytes()).digest())
@@ -117,6 +118,9 @@ def mutations(doc):
     ids = {c['name']: c['id'] for c in doc['components']}
     yield 'missing', edges[:pos]+edges[pos+1:]
     yield 'duplicate', edges+[edge]
+    # Preserve the count while replacing one distinct alternative with another.
+    other = next(e for e in edges if e.get('condition') == edge['condition'] and e['to'] != edge['to'])
+    yield 'masked omission', edges[:pos]+[other]+edges[pos+1:]
     yield 'extra', edges+[dict(edge, to=ids['bare'])]
     for key, value in [('from', ids['api']), ('to', ids['bare']), ('kind', 'pre_depends_on'),
                        ('condition', ''), ('condition', 'alternative=other'),

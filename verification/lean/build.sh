@@ -10,13 +10,13 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation DependencySpec Dependency NpmGraphSpec NpmGraph CLI)
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation OccurrenceGraph DependencySpec Dependency NpmGraphSpec NpmGraph CLI)
 for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
-for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof DependencyProof NpmGraphProof; do
+for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof OccurrenceGraphProof DependencyProof NpmGraphProof; do
   lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
 done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
@@ -37,8 +37,9 @@ spec = hashlib.sha256()
 for name in ('Spec.lean', 'Candidate.lean', 'JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean',
              '../../spec/dpkg-status-inventory-v1.md', '../../spec/profiles.json'):
     spec.update(hashlib.sha256(Path(name).read_bytes()).digest())
+shared_graph = ('OccurrenceGraph.lean', 'OccurrenceGraphProof.lean')
 graph = spec.copy()
-for name in ('DependencySpec.lean', 'Dependency.lean', 'DependencyProof.lean',
+for name in (*shared_graph, 'DependencySpec.lean', 'Dependency.lean', 'DependencyProof.lean',
              '../../spec/dpkg-dependency-graph-v1.md'):
     graph.update(hashlib.sha256(Path(name).read_bytes()).digest())
 npm = hashlib.sha256()
@@ -46,7 +47,7 @@ for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.l
              '../../spec/npm-lock-v2v3-inventory-v1.md', '../../spec/profiles.json'):
     npm.update(hashlib.sha256(Path(name).read_bytes()).digest())
 npm_graph = npm.copy()
-for name in ('Npm.lean', 'NpmGraphSpec.lean', 'NpmGraph.lean', 'NpmGraphProof.lean',
+for name in (*shared_graph, 'Npm.lean', 'NpmGraphSpec.lean', 'NpmGraph.lean', 'NpmGraphProof.lean',
              '../../spec/npm-lock-v2v3-graph-v1.md'):
     npm_graph.update(hashlib.sha256(Path(name).read_bytes()).digest())
 discovery = npm.copy()

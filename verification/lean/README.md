@@ -144,11 +144,13 @@ The [report schema](report.schema.json) includes SHA-256 digests of the
 two snapshots and executable files. The dpkg spec revision hashes the concatenated
 binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
 JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
-in that order. The graph revision extends the inventory hash input with
+in that order. Both graph drafts extend their inventory hash input with
+OccurrenceGraph.lean and OccurrenceGraphProof.lean, in that order, before
+any profile-specific additions. The dpkg graph then appends
 DependencySpec.lean, Dependency.lean, DependencyProof.lean and the graph
 profile Markdown. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
-and the registry. The graph draft appends Npm.lean, NpmGraphSpec.lean,
+and the registry. After the two shared files the npm graph appends Npm.lean, NpmGraphSpec.lean,
 NpmGraph.lean, NpmGraphProof.lean and the graph profile Markdown.
 Git discovery extends the npm hash input with git_discovery.py
 and the Git discovery profile Markdown. For OCI the order is JsonLex.lean, JsonGrammar.lean,
@@ -234,6 +236,30 @@ It parses the original SBOM, selecting dpkg IDs and evidence before checking
 the installed occurrences and their root edges. Other collectors remain
 outside the claim. The launcher supplies the payload digest and rejects
 split or mixed databases. Missing and removed databases are unsupported.
+
+## Shared dependency graph proof
+
+[OccurrenceGraph.lean](OccurrenceGraph.lean) compares directed edges by
+source occurrence, target occurrence, kind, condition and evidence. Two
+declarations may justify the same edge. The document must contain that edge
+once. A different condition or evidence makes a separate edge.
+
+| Profile | Endpoint | Evidence | Resolution of one request |
+| --- | --- | --- | --- |
+| dpkg | Installed component ID | Status file identity, collector, method and line | All eligible alternatives and providers |
+| npm | Lock record pointer | Declaring pointer after path, digest and method validation | At most one target after the nearest slot and peer checks |
+
+Each profile defines a declarative `Entails` relation and proves that its
+resolver enumerates exactly those edges. [OccurrenceGraphProof.lean](OccurrenceGraphProof.lean)
+lifts that proof to all requests. Its `check_iff` theorem establishes
+soundness, completeness and duplicate rejection. The result is invariant
+under document reordering and repeated justifications. The `map_check`
+theorem requires an injective transformation on both edge lists. Collapsing
+occurrences to package names and versions generally fails this requirement.
+
+A new profile must also prove how its document decoder preserves endpoints
+and evidence. See `Dependency.observed_iff` and `NpmGraph.edge_iff`. The
+shared proof alone establishes no package manager's resolution rules.
 
 ## npm placement proof
 
