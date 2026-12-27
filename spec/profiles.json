@@ -170,6 +170,34 @@
       "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
                        "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
                        "YarnGraph.check_iff", "LockGraph.inspect_iff", "YarnGraph.verify_iff"]
+    },
+    {
+      "id": "uv-lock-graph-v1",
+      "stage": "draft",
+      "contract": "python-lock-graphs-v1.md",
+      "input": "uv-lock-file",
+      "subject": "ravel-json/0.1",
+      "claims": ["locked-package-placements", "occurrence-evidence", "dependency-edges"],
+      "inputTheorems": ["PythonGraph.accepts_iff", "PythonGraph.resolve_iff", "PythonGraph.complete_iff",
+                        "OccurrenceGraph.required_iff", "PythonGraph.required_iff"],
+      "candidateTheorems": ["LockGraph.placements_iff", "LockGraph.occurrence_iff", "LockGraph.edge_iff"],
+      "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
+                       "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
+                       "PythonGraph.check_iff", "LockGraph.inspect_iff", "PythonGraph.verify_iff"]
+    },
+    {
+      "id": "poetry-lock-graph-v1",
+      "stage": "draft",
+      "contract": "python-lock-graphs-v1.md",
+      "input": "poetry-lock-file",
+      "subject": "ravel-json/0.1",
+      "claims": ["locked-package-placements", "occurrence-evidence", "dependency-edges"],
+      "inputTheorems": ["PythonGraph.accepts_iff", "PythonGraph.resolve_iff", "PythonGraph.complete_iff",
+                        "OccurrenceGraph.required_iff", "PythonGraph.required_iff"],
+      "candidateTheorems": ["LockGraph.placements_iff", "LockGraph.occurrence_iff", "LockGraph.edge_iff"],
+      "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
+                       "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
+                       "PythonGraph.check_iff", "LockGraph.inspect_iff", "PythonGraph.verify_iff"]
     }
   ]
 }

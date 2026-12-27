@@ -12,7 +12,7 @@ mkdir -p "$root/spec" "$root/verification/lean" "$root/licenses" "$work/extracte
 cp "$tools"/{dpkg-reader,ravel-verify,oci_identity.py,oci_correlation.py,git_discovery.py,axioms.txt} "$root/"
 cp LICENSE "$root/"
 cp "$tools"/{Lean-LICENSE,Lean-LICENSES} "$root/licenses/"
-cp spec/profiles.json spec/yarn-berry-graph-v1.md spec/pnpm-lock-v9-graph-v1.md spec/npm-lock-v2v3-graph-v1.md spec/dpkg-dependency-graph-v1.md spec/git-tree-discovery-v1.md spec/*-inventory-v*.md spec/oci-layout-identity-v1.md spec/oci-final-filesystem-v1.md spec/oci-lock-correlation-v1.md "$root/spec/"
+cp spec/profiles.json spec/python-lock-graphs-v1.md spec/yarn-berry-graph-v1.md spec/pnpm-lock-v9-graph-v1.md spec/npm-lock-v2v3-graph-v1.md spec/dpkg-dependency-graph-v1.md spec/git-tree-discovery-v1.md spec/*-inventory-v*.md spec/oci-layout-identity-v1.md spec/oci-final-filesystem-v1.md spec/oci-lock-correlation-v1.md "$root/spec/"
 cp verification/lean/{*.lean,README.md,report.schema.json,axioms.expected,build.sh,verify.py,oci_identity.py,oci_correlation.py,git_discovery.py} "$root/verification/lean/"
 git rev-parse HEAD > "$root/COMMIT"
 (
@@ -31,6 +31,7 @@ python3 -B verification/oci/test_identity.py "$cli" "$unpacked/ravel-verify"
 python3 -B verification/git/test_discovery.py "$cli" "$unpacked/ravel-verify"
 python3 -B verification/npm/test_graph.py "$cli" "$unpacked/ravel-verify"
 python3 -B verification/pnpm/test_graph.py "$cli" "$unpacked/ravel-verify"
+python3 -B verification/python/test_graph.py "$cli" "$unpacked/ravel-verify"
 python3 -B verification/yarn/test_graph.py "$cli" "$unpacked/ravel-verify"
 shift 3
 python3 -B verification/npm/test_inventory.py "$cli" "$unpacked/ravel-verify" "$@"

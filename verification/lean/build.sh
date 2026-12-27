@@ -10,13 +10,13 @@ if grep -nE '(^|[^[:alnum:]_])(sorry|admit|axiom|unsafe|native_decide|implemente
 fi
 mkdir -p "$out"
 export LEAN_PATH="$out"
-modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation OccurrenceGraph DependencySpec Dependency LockGraph NpmGraphSpec NpmGraph PnpmLock PnpmGraphSpec PnpmGraph YarnLock YarnGraphSpec YarnGraph CLI)
+modules=(Spec Parser Candidate Checker JsonLex JsonGrammar JsonParser NativeSpec Projection NpmSpec Npm OciSpec Oci TarSpec Tar FsSpec Fs ImageDpkgSpec ImageDpkg CorrelationSpec Correlation OccurrenceGraph DependencySpec Dependency LockGraph NpmGraphSpec NpmGraph PnpmLock PnpmGraphSpec PnpmGraph YarnLock YarnGraphSpec YarnGraph PythonLock PythonGraphSpec PythonGraph CLI)
 for module in "${modules[@]}"; do
   lean -DwarningAsError=true -o "$out/$module.olean" -c "$out/$module.c" "$module.lean"
 done
 lean -DwarningAsError=true -o "$out/Proof.olean" Proof.lean
 lean -DwarningAsError=true -o "$out/CheckerProof.olean" CheckerProof.lean
-for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof OccurrenceGraphProof DependencyProof LockGraphProof NpmGraphProof PnpmGraphProof YarnGraphProof; do
+for module in JsonProof ProjectionProof NpmProof OciProof TarProof FsProof ImageDpkgProof CorrelationProof OccurrenceGraphProof DependencyProof LockGraphProof NpmGraphProof PnpmGraphProof YarnGraphProof PythonGraphProof; do
   lean -DwarningAsError=true -o "$out/$module.olean" "$module.lean"
 done
 lean -DwarningAsError=true Audit.lean > "$out/axioms.txt"
@@ -49,6 +49,10 @@ for name in ('JsonLex.lean', 'JsonGrammar.lean', 'NativeSpec.lean', 'Candidate.l
 lock_graph = npm.copy()
 for name in (*shared_graph, 'Npm.lean', 'LockGraph.lean', 'LockGraphProof.lean'):
     lock_graph.update(hashlib.sha256(Path(name).read_bytes()).digest())
+python_graph = lock_graph.copy()
+for name in ('PythonLock.lean', 'PythonGraphSpec.lean', 'PythonGraph.lean', 'PythonGraphProof.lean',
+             '../../spec/python-lock-graphs-v1.md'):
+    python_graph.update(hashlib.sha256(Path(name).read_bytes()).digest())
 yarn_graph = lock_graph.copy()
 for name in ('YarnLock.lean', 'YarnGraphSpec.lean', 'YarnGraph.lean', 'YarnGraphProof.lean',
              '../../spec/yarn-berry-graph-v1.md'):
@@ -87,6 +91,7 @@ launcher.write_text(Path('verify.py').read_text().replace(
     '@NPM_SHA256@', npm.hexdigest()).replace('@NPM_GRAPH_SHA256@', npm_graph.hexdigest()).replace(
     '@PNPM_GRAPH_SHA256@', pnpm_graph.hexdigest()).replace(
     '@YARN_GRAPH_SHA256@', yarn_graph.hexdigest()).replace(
+    '@PYTHON_GRAPH_SHA256@', python_graph.hexdigest()).replace(
     '@OCI_SHA256@', oci.hexdigest()).replace('@TAR_SHA256@', tar.hexdigest()).replace(
     '@FS_SHA256@', fs.hexdigest()).replace('@IMAGE_DPKG_SHA256@', image_dpkg.hexdigest()).replace(
     '@LOCK_SHA256@', lock.hexdigest()).replace(

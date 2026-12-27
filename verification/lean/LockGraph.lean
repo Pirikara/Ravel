@@ -1,7 +1,7 @@
 import OccurrenceGraph
 import Npm
 
-/- Native lock graph projection shared by the JavaScript lock profiles. -/
+/- Native lock graph projection shared by the JavaScript and Python lock profiles. -/
 namespace LockGraph
 open Native
 open Dpkg (Source)

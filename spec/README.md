@@ -15,6 +15,8 @@ semantic change.
 | [npm-lock-v2v3-graph-v1](npm-lock-v2v3-graph-v1.md) | Exact npm occurrence edges, including hoisting, peers and linked workspaces | Draft, [offline verifier](../verification/lean/README.md) and [npm replay](../verification/npm/observe.cjs) |
 | [pnpm-lock-v9-graph-v1](pnpm-lock-v9-graph-v1.md) | Snapshot edges including peer context, importer scope and aliases | Draft, [offline verifier](../verification/lean/README.md) and [workspace replay](../verification/pnpm/test_graph.py) |
 | [yarn-berry-graph-v1](yarn-berry-graph-v1.md) | Reachable Yarn lock records, grouped descriptors, aliases and bound patches | Draft, [offline verifier](../verification/lean/README.md) and [workspace replay](../verification/yarn/test_graph.py) |
+| [uv-lock-graph-v1](python-lock-graphs-v1.md) | Project locks, source-qualified references, extras and dependency groups | Draft, [graph checks](../verification/python/test_graph.py) |
+| [poetry-lock-graph-v1](python-lock-graphs-v1.md) | Lock 2.1 package references, numeric constraints and marker branches | Draft, [graph checks](../verification/python/test_graph.py) |
 | [oci-layout-identity-v1](oci-layout-identity-v1.md) | Pinned manifest, platform, config and ordered layer identities | Draft, [offline verifier](../verification/lean/README.md) and [layout tests](../verification/oci/test_identity.py) |
 | [oci-tar-inventory-v1](oci-tar-inventory-v1.md) | Complete ordered member spans in each supported image layer | Draft, [offline verifier](../verification/lean/README.md) |
 | [oci-final-filesystem-v1](oci-final-filesystem-v1.md) | Final paths, links, payload locations and digests after applying layers | Draft, [offline verifier](../verification/lean/README.md) |

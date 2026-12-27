@@ -1,0 +1,46 @@
+version = 1
+revision = 3
+requires-python = ">=3.10"
+resolution-markers = ["python_full_version < '3.12'", "python_full_version >= '3.12'"]
+
+[[package]]
+name = "demo-app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "demo_core", version = "1.0", marker = "python_full_version < '3.12'" },
+    { name = "demo-core", version = "2.0", marker = "python_full_version >= '3.12'" },
+]
+
+[package.optional-dependencies]
+net = [{ name = "leaf", source = { registry = "https://first.invalid/simple" } }]
+
+[package.dev-dependencies]
+dev = [{ name = "leaf", source = { registry = "https://second.invalid/simple" } }]
+
+[package.metadata]
+requires-dist = [{ name = "demo-core", specifier = ">=1" }]
+
+[[package]]
+name = "demo-core"
+version = "1.0"
+source = { registry = "https://first.invalid/simple" }
+resolution-markers = ["python_full_version < '3.12'"]
+dependencies = [{ name = "leaf", source = { registry = "https://first.invalid/simple" } }]
+
+[[package]]
+name = "demo-core"
+version = "2.0"
+source = { registry = "https://first.invalid/simple" }
+resolution-markers = ["python_full_version >= '3.12'"]
+dependencies = [{ name = "leaf", source = { registry = "https://second.invalid/simple" } }]
+
+[[package]]
+name = "leaf"
+version = "3.0"
+source = { registry = "https://first.invalid/simple" }
+
+[[package]]
+name = "leaf"
+version = "3.0"
+source = { registry = "https://second.invalid/simple" }

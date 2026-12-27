@@ -1,0 +1,33 @@
+# The two branches have different target occurrences.
+[[package]]
+name = "demo-core"
+version = "1.0"
+optional = true
+groups = ["main"]
+files = []
+
+[package.dependencies]
+Demo_Leaf = [
+    {version = ">=1,<2", markers = "python_version < \"3.12\""},
+    {version = "^2.0.0", markers = "python_version >= \"3.12\""},
+]
+
+[[package]]
+name = "demo-leaf"
+version = "1.4.0"
+optional = false
+groups = ["dev"]
+markers = "python_version < \"3.12\""
+files = []
+
+[[package]]
+name = "demo-leaf"
+version = "2.2"
+optional = false
+groups = ["main", "dev"]
+markers = {main = "python_version >= '3.12'", dev = "sys_platform == 'win32'"}
+files = []
+
+[metadata]
+lock-version = "2.1"
+python-versions = ">=3.10"
