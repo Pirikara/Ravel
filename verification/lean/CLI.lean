@@ -1,3 +1,4 @@
+import Dependency
 import Correlation
 import Npm
 import Oci
@@ -40,12 +41,13 @@ private def inventoryResult (result : Except Native.Error Native.Counts) : IO UI
       ("components", toJson counts.components), ("edges", toJson counts.edges)]).compress
     return 0
 
-private def compareFile (file subject path digest : String) : IO UInt32 := do
+private def compareFile (dependencies : Bool) (file subject path digest : String) : IO UInt32 := do
   let input ← readInput file
   let data ← readInput subject
   if input.size > sourceLimit || data.size > sourceLimit then
     return ← failure "inconclusive" 0
-  inventoryResult (Native.verify input data ⟨path, digest⟩)
+  let verify := if dependencies then Dependency.verify else Native.verify
+  inventoryResult (verify input data ⟨path, digest⟩)
 
 private def checkLock (file subject path digest : String) : IO UInt32 := do
   let input ← readInput file
@@ -175,7 +177,9 @@ def main (args : List String) : IO UInt32 := do
   if let ["--check-npm", file, subject, path, digest] := args then
     return ← checkLock file subject path digest
   if let ["--check", file, subject, path, digest] := args then
-    return ← compareFile file subject path digest
+    return ← compareFile false file subject path digest
+  if let ["--check-dependencies", file, subject, path, digest] := args then
+    return ← compareFile true file subject path digest
   let [file] := args | do
     IO.eprintln "usage: dpkg-reader STATUS"
     return 2

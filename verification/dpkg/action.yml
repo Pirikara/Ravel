@@ -25,6 +25,7 @@ runs:
         test "$(cat COMMIT)" = "$commit"
         cmp spec/profiles.json "$GITHUB_WORKSPACE/spec/profiles.json"
         cmp spec/dpkg-status-inventory-v1.md "$GITHUB_WORKSPACE/spec/dpkg-status-inventory-v1.md"
+        cmp spec/dpkg-dependency-graph-v1.md "$GITHUB_WORKSPACE/spec/dpkg-dependency-graph-v1.md"
     - name: Replay pinned dpkg inventories and measure scan and verification costs
       if: inputs.mode == 'full'
       id: acceptance

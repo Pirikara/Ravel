@@ -59,6 +59,21 @@ ravel scan status --manager dpkg --format ravel-json --output result.json
   --input status --sbom result.json --report verification.json
 ```
 
+To include package relationships, use the separate
+[draft graph profile](../../spec/dpkg-dependency-graph-v1.md) on the same files.
+
+```sh
+"$out/ravel-verify" --profile dpkg-dependency-graph-v1 \
+  --input status --sbom result.json --report graph.json
+```
+
+`Dependency.verify_iff` combines the inventory theorem with exact, duplicate-free
+edge equality. It checks all matching destinations, alternative labels, field
+kinds and evidence against installed declarations. The syntax and comparison
+functions are part of the specification. The checker makes no claim about
+which alternative was used at runtime. Use the inventory profile alone when
+relationship syntax is unsupported and only inventory verification is needed.
+
 For a supported npm lockfile, run
 
 ```sh
@@ -114,7 +129,9 @@ The [report schema](report.schema.json) includes SHA-256 digests of the
 two snapshots and executable files. The dpkg spec revision hashes the concatenated
 binary SHA-256 digests of Spec.lean, Candidate.lean, JsonLex.lean,
 JsonGrammar.lean, NativeSpec.lean, the profile Markdown and the registry
-in that order. For npm the order is JsonLex.lean, JsonGrammar.lean,
+in that order. The graph revision extends the inventory hash input with
+DependencySpec.lean, Dependency.lean, DependencyProof.lean and the graph
+profile Markdown. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
 and the registry. Git discovery extends the npm hash input with git_discovery.py
 and the Git discovery profile Markdown. For OCI the order is JsonLex.lean, JsonGrammar.lean,
@@ -301,5 +318,5 @@ the reader. The file acquisition, supplied path, hashing, invocation,
 error classification, report serialization, runtime and compiler remain
 trusted. Each file has a 128 MiB limit and the reader has a 30 second
 timeout. These operational bounds are separate from the pure theorem.
-A missing result establishes no claim. No guarantee covers dependency
+A missing result establishes no claim. The inventory-only theorem excludes dependency
 semantics, origin, actual files, image reconstruction or other formats.

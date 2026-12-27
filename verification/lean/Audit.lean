@@ -1,3 +1,4 @@
+import DependencyProof
 import CorrelationProof
 import NpmProof
 import OciProof
@@ -56,3 +57,10 @@ import ImageDpkgProof
 #print axioms Correlation.accepted_correlation
 #print axioms Correlation.accepted_edge
 #print axioms Correlation.accepted_origin
+#print axioms Dependency.candidate_iff
+#print axioms Dependency.conditional_iff
+#print axioms Dependency.required_iff
+#print axioms Dependency.observed_iff
+#print axioms Dependency.check_iff
+#print axioms Dependency.graph_iff
+#print axioms Dependency.verify_iff

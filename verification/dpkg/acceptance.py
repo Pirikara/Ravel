@@ -12,6 +12,7 @@ import time
 
 import baseline
 import experiment
+import graph_check
 
 MANIFEST = Path(__file__).with_name('snapshots.json')
 REPEATS = 20
@@ -142,9 +143,19 @@ def main():
                 baseline.require(doc['counts']['installed'] == len(rows), 'incorrect count')
                 for field in ('verifierBuild', 'specRevision'):
                     baseline.require(report.setdefault(field, doc[field]) == doc[field], 'changed '+field)
-                item.update(status=doc['status'], subjectSha256=doc['subject']['sha256'])
-                print(f"- {entry['id']}　{len(rows)} 件一致", flush=True)
+                graph = graph_check.report(verifier, source, subject)
+                baseline.require(graph['counts'] == doc['counts']
+                                 and graph['verifierBuild'] == doc['verifierBuild']
+                                 and graph['subject'] == doc['subject']
+                                 and graph['input'] == doc['input'], 'different graph input, counts or build')
+                edges = graph['counts']['edges'] - len(rows)
+                item.update(status=doc['status'], subjectSha256=doc['subject']['sha256'],
+                            graphProfile=graph['profile'], graphRevision=graph['specRevision'],
+                            graphStatus=graph['status'], dependencyEdges=edges)
+                print(f"- {entry['id']}　{len(rows)} 記録、依存関係 {edges} 本が一致", flush=True)
             print(f"\n実データ {len(entries)}/{len(entries)} 件、計 {sum(e['installed'] for e in entries)} 記録が一致。")
+            print(f"依存グラフ（ドラフト）計 {sum(x['dependencyEdges'] for x in report['snapshots'])} 本が一致。")
+            print('\n以下は目録のみの負荷試験です。')
             print('\n|記録数|対象|p95 秒|最大観測 RSS (MiB)|\n|---:|---|---:|---:|')
             for count, width in LOADS:
                 result = load_test(cli, verifier, work, count, width)

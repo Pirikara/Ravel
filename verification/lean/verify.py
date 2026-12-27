@@ -12,6 +12,9 @@ import tempfile
 
 GIT = 'git-tree-discovery-v1'
 GIT_REVISION = '@GIT_SHA256@'
+GRAPH = 'dpkg-dependency-graph-v1'
+GRAPH_REVISION = '@GRAPH_SHA256@'
+DEPENDENCIES = 'dependency-edges'
 PROFILE = 'dpkg-status-inventory-v1'
 REVISION = '@SPEC_SHA256@'
 NPM = 'npm-lock-v2v3-inventory-v1'
@@ -110,14 +113,14 @@ def copy_snapshot(path, record, dest):
     return original
 
 
-def execute(raw, doc, path, sha, npm):
-    mode = '--check-npm' if npm else '--check'
+def execute(raw, doc, path, sha, profile):
+    mode = {NPM: '--check-npm', GRAPH: '--check-dependencies', PROFILE: '--check'}[profile]
     result = subprocess.run([READER, mode, raw, doc, path, 'sha256:'+sha],
                             capture_output=True, timeout=TIMEOUT)
-    return inventory_result(result, npm)
+    return inventory_result(result, profile == NPM, graph=profile == GRAPH)
 
 
-def inventory_result(result, npm, image=False):
+def inventory_result(result, npm, image=False, graph=False):
     invalid_codes = ({'malformed_json', 'non_json_number', 'duplicate_key', 'lock_structure', 'invalid_candidate'}
                      if npm else INVALID)
     unsupported = (('lockfile_version', 'lock_feature', 'lock_placement', 'lock_record')
@@ -125,6 +128,9 @@ def inventory_result(result, npm, image=False):
     if image:
         invalid_codes = invalid_codes | {'status_binding'}
     mismatch = NPM_MISMATCH if npm else MISMATCH
+    if graph:
+        unsupported += ('dependency_syntax',)
+        mismatch = {*mismatch, 'dependency_edges'}
     if image:
         mismatch = {*mismatch, 'dpkg_projection'}
     try:
@@ -187,7 +193,7 @@ def verify_git(args):
 
     def check_child(raw, doc, path, sha):
         try:
-            return execute(raw, doc, path, sha, True)
+            return execute(raw, doc, path, sha, NPM)
         except Failure as exc:
             exc.path, exc.manager = path, 'npm'
             raise
@@ -366,26 +372,32 @@ def verify(args):
     claims = [PLACEMENTS, EVIDENCE] if npm else CLAIMS
     excluded = EXCLUDED + ([MEMBERSHIP, 'project-root'] if npm else [])
     mismatch = NPM_MISMATCH if npm else MISMATCH
+    graph = args.profile == GRAPH
+    if graph:
+        claims = CLAIMS + [DEPENDENCIES]
+        excluded = [key for key in excluded if key != DEPENDENCIES]
+        mismatch = dict(MISMATCH, dependency_edges=DEPENDENCIES)
     limits = dict(bytesPerFile=LIMIT, readerSeconds=TIMEOUT)
     if not npm:
         limits.update(stanzas=200000, exclusiveLineBytes=2097152)
     source = dict(kind='npm-lock-file' if npm else 'dpkg-status-file', path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
-    report = dict(schemaVersion='2', profile=args.profile, stage='formal', input=source,
-                  subject=subject, specRevision=NPM_REVISION if npm else REVISION, verifierBuild=None,
+    report = dict(schemaVersion='2', profile=args.profile, stage='draft' if graph else 'formal', input=source,
+                  subject=subject, specRevision={NPM: NPM_REVISION, GRAPH: GRAPH_REVISION}.get(args.profile, REVISION),
+                  verifierBuild=None,
                   counts={}, limits=limits,
                   assumptions=['Caller supplies the intended immutable input file and logical path.',
                                'File I/O, SHA-256, reader invocation, report encoding and runtime are trusted.'],
                   diagnostics=[])
     try:
         report['verifierBuild'] = dict(launcherSha256=file_hash(__file__), readerSha256=file_hash(READER))
-        if args.profile not in (PROFILE, NPM):
+        if args.profile not in (PROFILE, NPM, GRAPH):
             raise Failure('unsupported', 'profile')
         with tempfile.TemporaryDirectory() as work:
             raw, doc = Path(work)/'status', Path(work)/'subject.json'
             before = copy_snapshot(args.input, source, raw)
             original = copy_snapshot(args.sbom, subject, doc)
-            counts = execute(raw, doc, path, source['sha256'], npm)
+            counts = execute(raw, doc, path, source['sha256'], args.profile)
         if before != stamp(os.stat(args.input)) or original != stamp(os.stat(args.sbom)):
             raise Failure('inconclusive', 'snapshot_changed')
         report['counts'] = counts

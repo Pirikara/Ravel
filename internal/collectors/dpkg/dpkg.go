@@ -235,9 +235,6 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 						if !matchesArch {
 							return
 						}
-						if uncertainArch {
-							unverified = true
-						}
 						if dep.op != "" {
 							if version == "" {
 								return
@@ -250,6 +247,10 @@ func collectPackages(packages []statusPackage, source, project string) (model.Do
 							if !satisfies(cmp, dep.op) {
 								return
 							}
+						}
+						// A version-ineligible offer cannot make another alternative ambiguous.
+						if uncertainArch {
+							unverified = true
 						}
 						matches[q.ref] = true
 					}

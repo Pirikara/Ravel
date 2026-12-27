@@ -158,3 +158,40 @@ func TestDpkgRejectsInvalidStatusWords(t *testing.T) {
 		}
 	}
 }
+
+func TestDpkgIneligibleAlternativeDoesNotWeakenEdge(t *testing.T) {
+	status := filepath.Join(t.TempDir(), "status")
+	const input = "Package: app\nArchitecture: amd64\nVersion: 1\nStatus: install ok installed\n" +
+		"Depends: old (>= 2) | current\nPre-Depends: feature (>= 2) | current\n\n" +
+		"Package: old\nArchitecture: all\nVersion: 1\nStatus: install ok installed\nProvides: feature\n\n" +
+		"Package: current\nArchitecture: amd64\nVersion: 2\nStatus: install ok installed\n"
+	if err := os.WriteFile(status, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := exec.Command(executable, "scan", status, "--manager", "dpkg", "--format", "ravel-json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc model.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, c := range doc.Components {
+		ids[c.Name] = c.ID
+	}
+	want := map[string]int{"depends_on": 5, "pre_depends_on": 6}
+	for _, edge := range doc.Edges {
+		if edge.Kind == "installed" {
+			continue
+		}
+		line, ok := want[edge.Kind]
+		if !ok || edge.From != ids["app"] || edge.To != ids["current"] || edge.Condition != "" || edge.Evidence.Line != line {
+			t.Fatalf("unexpected dpkg dependency: %#v", edge)
+		}
+		delete(want, edge.Kind)
+	}
+	if len(want) > 0 || doc.Coverage.GraphState != "complete_for_scope" {
+		t.Fatalf("expected two definite edges, missing %v, coverage %#v", want, doc.Coverage)
+	}
+}

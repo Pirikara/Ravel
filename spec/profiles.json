@@ -113,6 +113,18 @@
       "inputTheorems": [],
       "candidateTheorems": [],
       "formalChecks": []
+    },
+    {
+      "id": "dpkg-dependency-graph-v1",
+      "stage": "draft",
+      "contract": "dpkg-dependency-graph-v1.md",
+      "input": "dpkg-status-file",
+      "subject": "ravel-json/0.1",
+      "claims": ["recorded-installed-occurrences", "occurrence-evidence", "installed-membership",
+                 "dependency-edges"],
+      "inputTheorems": ["Dependency.candidate_iff", "Dependency.conditional_iff", "Dependency.required_iff"],
+      "candidateTheorems": ["Dependency.observed_iff"],
+      "formalChecks": ["Dependency.check_iff", "Dependency.graph_iff", "Dependency.verify_iff"]
     }
   ]
 }
