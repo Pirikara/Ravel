@@ -124,19 +124,20 @@ theorem boundFor_iff (mgr v src) : boundFor mgr v src = true ↔ BoundFor mgr v 
 
 theorem bound_iff (v src) : bound v src = true ↔ Bound v src := boundFor_iff "npm" v src
 
-private theorem zero_iff (v) : zero v = true ↔
-    field v "line" = some (.num "0") ∨ field v "line" = some (.num "-0") := by
-  unfold zero
+private theorem lineAt_iff (v n) : lineAt v n = true ↔
+    field v "line" = some (.num (toString n)) ∨ (n = 0 ∧ field v "line" = some (.num "-0")) := by
+  unfold lineAt
   split <;> simp_all <;> grind
 
-theorem evidenceFor_iff (mgr src v p) : evidenceFor mgr src v = some p ↔ EvidenceFor mgr src v p := by
+theorem evidenceFor_iff (collector lineOf src v p) :
+    evidenceFor collector lineOf src v = some p ↔ EvidenceFor collector lineOf src v p := by
   unfold EvidenceFor
   simp [evidenceFor, bind, Option.bind_eq_some_iff, singleton_iff,
-    text_iff, zero_iff]
+    text_iff, lineAt_iff]
   grind
 
 theorem evidence_iff (src v p) : evidence src v = some p ↔ EvidenceAt src v p :=
-  evidenceFor_iff "npm" src v p
+  evidenceFor_iff "npm-lock" (fun _ => 0) src v p
 
 theorem component_iff (src v o) : component src v = some o ↔ ComponentAt src v o := by
   rcases o with ⟨i, p, n, ver⟩

@@ -47,6 +47,7 @@ func collectBerry(file, project string, data []byte) (model.Document, error) {
 	}
 	doc := common.NewDocument(file, project, "yarn", data)
 	lockEvidence := common.NewEvidenceSource(file, "yarn-berry", data)
+	doc.InputSnapshots = []model.InputSnapshot{lockEvidence.Snapshot("yarn-lock-file")}
 	descriptors := map[string]berryNode{}
 	nodes := []berryNode{}
 	for key, raw := range entries {

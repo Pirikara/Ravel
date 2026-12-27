@@ -120,7 +120,8 @@ def model (v : Value) : Option Model := do
   return ⟨nodes,slots,reqs⟩
 
 def view (m : Model) : LockGraph.View :=
-  ⟨"npm", Npm.pointer "", m.nodes.map Node.row, (m.nodes.filter (·.app)).map (·.row.pointer)⟩
+  { mgr := "npm", root := Npm.pointer "", rows := m.nodes.map Node.row,
+    apps := (m.nodes.filter (·.app)).map (·.row.pointer) }
 
 def verify (b j : ByteArray) (src : Source) : Except Npm.Error (Nat × Nat) :=
   match Native.parse b with

@@ -156,6 +156,20 @@
       "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
                        "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
                        "PnpmGraph.check_iff", "LockGraph.inspect_iff", "PnpmGraph.verify_iff"]
+    },
+    {
+      "id": "yarn-berry-graph-v1",
+      "stage": "draft",
+      "contract": "yarn-berry-graph-v1.md",
+      "input": "yarn-lock-file",
+      "subject": "ravel-json/0.1",
+      "claims": ["locked-package-placements", "occurrence-evidence", "dependency-edges"],
+      "inputTheorems": ["YarnGraph.resolve_iff", "OccurrenceGraph.required_iff", "YarnGraph.allEdges_iff",
+                        "YarnGraph.live_iff", "YarnGraph.required_iff", "YarnGraph.view_eq"],
+      "candidateTheorems": ["LockGraph.placements_iff", "LockGraph.occurrence_iff", "LockGraph.edge_iff"],
+      "formalChecks": ["OccurrenceGraph.check_iff", "OccurrenceGraph.sound", "OccurrenceGraph.complete",
+                       "OccurrenceGraph.invariant", "OccurrenceGraph.map_check",
+                       "YarnGraph.check_iff", "LockGraph.inspect_iff", "YarnGraph.verify_iff"]
     }
   ]
 }

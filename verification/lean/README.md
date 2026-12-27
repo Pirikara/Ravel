@@ -11,6 +11,9 @@ For npm, choose the [formal placement profile](../../spec/npm-lock-v2v3-inventor
 or the [draft graph profile](../../spec/npm-lock-v2v3-graph-v1.md) for v2 and v3 locks.
 The [pnpm graph draft](../../spec/pnpm-lock-v9-graph-v1.md) checks peer-specific
 snapshot identities and edges in a bounded subset of lockfile format 9.0.
+The [Yarn Berry graph draft](../../spec/yarn-berry-graph-v1.md) checks a
+standalone revision 8 or 10 lock. It follows dependency descriptors from all
+workspaces and distinguishes a patch from its base at the same version.
 The [draft OCI profile](../../spec/oci-layout-identity-v1.md) checks
 image identity independently of package inventory. Use
 [oci-tar-inventory-v1](../../spec/oci-tar-inventory-v1.md) for the same
@@ -122,6 +125,28 @@ nested peer suffixes and general YAML syntax are outside the draft.
 To replay the fixture with pnpm 10.33.0, add `--replay` to the pnpm test
 command below. It reads the pinned lock using `pnpm list --lockfile-only`.
 
+For Yarn Berry, isolate the lock before scanning. A sibling package.json
+can change workspace versions or development scopes. Those facts require
+additional inputs outside this profile.
+
+```sh
+work=$(mktemp -d)
+cp yarn.lock "$work/yarn.lock"
+ravel scan "$work/yarn.lock" --format ravel-json > "$work/result.json"
+"$out/ravel-verify" --profile yarn-berry-graph-v1 \
+  --input "$work/yarn.lock" --sbom "$work/result.json"
+```
+
+The [workspace example](../yarn/workspaces.lock) has two React versions
+and one locked react-dom entry. Yarn 4.18.0 creates two virtual instances.
+Add `--replay` to the Yarn test command below to check this with a cached
+Yarn 4.18.0, with network access disabled. The test checks both peer
+bindings in Yarn's output, maps each instance to its shared lock record
+and compares all locked endpoints with the native document. The offline
+verifier itself only checks information recorded in the lock.
+The [alias fixture](../yarn/aliases.lock) was generated with Yarn 4.5.0
+and the [patch fixture](../yarn/patch.lock) with Yarn 4.18.0.
+
 Keep `ravel-verify`, `git_discovery.py`, `oci_identity.py`, `oci_correlation.py` and
 `dpkg-reader` together. The [draft Git discovery profile](../../spec/git-tree-discovery-v1.md)
 requires Git on PATH. From a clean repository root, put the output outside
@@ -170,11 +195,12 @@ any profile-specific additions. The dpkg graph then appends
 DependencySpec.lean, Dependency.lean, DependencyProof.lean and the graph
 profile Markdown. For npm the order is JsonLex.lean, JsonGrammar.lean,
 NativeSpec.lean, Candidate.lean, NpmSpec.lean, the npm profile Markdown
-and the registry. After the two shared files both JavaScript graphs
+and the registry. After the two shared files all JavaScript graphs
 append Npm.lean, LockGraph.lean and LockGraphProof.lean. The npm graph
 then appends NpmGraphSpec.lean, NpmGraph.lean and NpmGraphProof.lean.
 The pnpm graph instead appends PnpmLock.lean, PnpmGraphSpec.lean,
-PnpmGraph.lean and PnpmGraphProof.lean. Each finishes with its own
+PnpmGraph.lean and PnpmGraphProof.lean. The Yarn graph appends YarnLock.lean,
+YarnGraphSpec.lean, YarnGraph.lean and YarnGraphProof.lean. Each finishes with its own
 graph profile Markdown.
 Git discovery extends the npm hash input with git_discovery.py
 and the Git discovery profile Markdown. For OCI the order is JsonLex.lean, JsonGrammar.lean,
@@ -200,6 +226,7 @@ python3 -B verification/lean/test_native.py "$(command -v ravel)" "$out/dpkg-rea
 python3 -B verification/lean/test_verify.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/npm/test_graph.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/pnpm/test_graph.py "$(command -v ravel)" "$out/ravel-verify"
+python3 -B verification/yarn/test_graph.py "$(command -v ravel)" "$out/ravel-verify"
 python3 -B verification/npm/test_inventory.py "$(command -v ravel)" "$out/ravel-verify" --mutations
 python3 -B verification/oci/test_identity.py "$(command -v ravel)" "$out/ravel-verify"
 ```
@@ -274,6 +301,7 @@ once. A different condition or evidence makes a separate edge.
 | dpkg | Installed component ID | Status file identity, collector, method and line | All eligible alternatives and providers |
 | npm | Lock record pointer | Declaring pointer after path, digest and method validation | At most one target after the nearest slot and peer checks |
 | pnpm | Full snapshot pointer or root | Importer version pointer or snapshots section, with lock identity | Match the name, version and ordered peer suffixes |
+| Yarn Berry | Complete lock key or root | First field line for components, dependency pointer for edges | Follow each reachable descriptor, including workspace-bound patches |
 
 Each profile defines a declarative `Entails` relation and proves that its
 resolver enumerates exactly those edges. [OccurrenceGraphProof.lean](OccurrenceGraphProof.lean)
@@ -285,8 +313,8 @@ occurrences to package names and versions generally fails this requirement.
 
 A new profile must also prove how its document decoder preserves endpoints
 and evidence. See `Dependency.observed_iff` and
-[`LockGraph.edge_iff`](LockGraphProof.lean). The latter covers both npm and
-pnpm. The shared proof alone establishes no package manager's resolution rules.
+[`LockGraph.edge_iff`](LockGraphProof.lean). The latter covers npm, pnpm
+and Yarn Berry. The shared proof alone establishes no package manager's resolution rules.
 
 ## npm placement proof
 

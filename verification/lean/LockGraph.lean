@@ -13,10 +13,14 @@ structure View where
   root : String
   rows : List Npm.Row
   apps : List String := []
+  collector : String := mgr ++ "-lock"
+  lines : List (String × Nat) := []
+
+def View.lineOf (m : View) (p : String) := (m.lines.lookup p).getD 0
 
 def occurrence (src : Source) (m : View) (c : Value) : Option Npm.Occurrence := do
   let id ← text c "id"
-  let ptr ← Npm.evidenceFor m.mgr src c
+  let ptr ← Npm.evidenceFor m.collector m.lineOf src c
   let app := m.apps.contains ptr
   guard (id != "" && id != "root" && text c "kind" == some (if app then "application" else "package"))
   return (id, ⟨ptr, ← text c "name", ← text c "version"⟩)
@@ -32,7 +36,7 @@ def edge (src : Source) (m : View) (os : List Npm.Occurrence) (v : Value) : Opti
   let fromId ← text v "from"
   let toId ← text v "to"
   let ev ← field v "evidence"
-  let ptr ← Npm.evidenceFor m.mgr src (.obj [("evidence",.arr [ev])])
+  let ptr ← Npm.evidenceFor m.collector (fun _ => 0) src (.obj [("evidence",.arr [ev])])
   return ⟨← endpoint m os fromId, ← endpoint m os toId, ← text v "kind", ← condition v, ptr⟩
 
 def inspect (want : List Arc) (src : Source) (m : View) (doc : Value) : Except Npm.Error (Nat × Nat) :=

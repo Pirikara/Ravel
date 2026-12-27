@@ -54,9 +54,13 @@ func TestBerryCompactYAMLRetainsSemanticResult(t *testing.T) {
 		if index == 1 && digest == firstDigest {
 			t.Fatal("raw input provenance did not change")
 		}
+		if len(doc.InputSnapshots) != 1 || doc.InputSnapshots[0].Digest != digest {
+			t.Fatalf("lock snapshot does not match component evidence: %+v", doc.InputSnapshots)
+		}
 		firstDigest = digest
 		// Only raw-byte identity and line numbers change. Logical record
 		// pointers, project identity, versions, graph and scopes must remain.
+		doc.InputSnapshots[0].Digest = ""
 		for i := range doc.Components {
 			for j := range doc.Components[i].Evidence {
 				doc.Components[i].Evidence[j].InputDigest = ""

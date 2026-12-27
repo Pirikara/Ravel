@@ -61,20 +61,21 @@ def boundFor (mgr : String) (v : Value) (src : Source) : Bool :=
 
 abbrev bound := boundFor "npm"
 
-def zero (v : Value) : Bool :=
+def lineAt (v : Value) (expected : Nat) : Bool :=
   match field v "line" with
-  | some (.num n) => n == "0" || n == "-0"
+  | some (.num n) => n == toString expected || (expected == 0 && n == "-0")
   | _ => false
 
-def evidenceFor (mgr : String) (src : Source) (v : Value) : Option String := do
+def evidenceFor (collector : String) (lineOf : String → Nat) (src : Source) (v : Value) : Option String := do
   let fs ← singleton v "evidence"
   let ev := Value.obj fs
-  if fs.length == 6 && text ev "collector" == some (mgr ++ "-lock") &&
+  let p ← text ev "pointer"
+  if fs.length == 6 && text ev "collector" == some collector &&
     text ev "method" == some "lockfile-analysis" && text ev "inputPath" == some src.path &&
-    text ev "inputDigest" == some src.digest && zero ev then text ev "pointer"
+    text ev "inputDigest" == some src.digest && lineAt ev (lineOf p) then some p
   else none
 
-abbrev evidence := evidenceFor "npm"
+abbrev evidence := evidenceFor "npm-lock" (fun _ => 0)
 
 def component (src : Source) (v : Value) : Option Occurrence := do
   let id ← text v "id"
