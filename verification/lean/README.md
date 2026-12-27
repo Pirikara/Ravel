@@ -273,6 +273,7 @@ once. A different condition or evidence makes a separate edge.
 | --- | --- | --- | --- |
 | dpkg | Installed component ID | Status file identity, collector, method and line | All eligible alternatives and providers |
 | npm | Lock record pointer | Declaring pointer after path, digest and method validation | At most one target after the nearest slot and peer checks |
+| pnpm | Full snapshot pointer or root | Importer version pointer or snapshots section, with lock identity | Match the name, version and ordered peer suffixes |
 
 Each profile defines a declarative `Entails` relation and proves that its
 resolver enumerates exactly those edges. [OccurrenceGraphProof.lean](OccurrenceGraphProof.lean)
@@ -283,8 +284,9 @@ theorem requires an injective transformation on both edge lists. Collapsing
 occurrences to package names and versions generally fails this requirement.
 
 A new profile must also prove how its document decoder preserves endpoints
-and evidence. See `Dependency.observed_iff` and `NpmGraph.edge_iff`. The
-shared proof alone establishes no package manager's resolution rules.
+and evidence. See `Dependency.observed_iff` and
+[`LockGraph.edge_iff`](LockGraphProof.lean). The latter covers both npm and
+pnpm. The shared proof alone establishes no package manager's resolution rules.
 
 ## npm placement proof
 
