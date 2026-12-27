@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,9 +52,56 @@ func imageExportID(format, id string) string {
 	return imageSPDXID(id)
 }
 
+// Use native origin records, never SPDX comments, to determine a package's
+// download location. These fixtures use normalized URLs and pinned VCS origins.
+func imageDownloadLocation(origins []model.Origin) string {
+	files, checkouts := map[string]bool{}, map[string]bool{}
+	for _, o := range origins {
+		if o.SafeURL == "" {
+			continue
+		}
+		switch o.Kind {
+		case "download_url":
+			files[o.SafeURL] = true
+		case "vcs":
+			if o.Revision == "" {
+				continue
+			}
+			vcs := o.VCSType
+			if vcs == "" {
+				vcs = "git"
+			}
+			value := vcs + "+" + o.SafeURL + "@" + o.Revision
+			if path, ok := strings.CutPrefix(o.Target, "subdirectory="); ok && path != "" {
+				parts := strings.Split(path, "/")
+				for i := range parts {
+					parts[i] = url.PathEscape(parts[i])
+				}
+				value += "#" + strings.Join(parts, "/")
+			}
+			checkouts[value] = true
+		}
+	}
+	if len(files) == 0 {
+		files = checkouts
+	}
+	if len(files) == 1 {
+		for location := range files {
+			return location
+		}
+	}
+	return "NOASSERTION"
+}
+
 func expectedImageFacts(doc model.Document, format string) imageFacts {
 	f := imageFacts{}
 	owners := map[string]bool{}
+	sources := map[string][]model.Origin{}
+	if format == "spdx-json" {
+		for _, o := range doc.Origins {
+			sources[o.Occurrence] = append(sources[o.Occurrence], o)
+		}
+	}
 	attach := func(id, field string, value any) {
 		owners[id] = true
 		f.record(imageExportID(format, id), field, value)
@@ -62,6 +110,9 @@ func expectedImageFacts(doc model.Document, format string) imageFacts {
 		key := imageExportID(format, c.ID)
 		f.add(key, "name", c.Name)
 		f.add(key, "version", c.Version)
+		if format == "spdx-json" {
+			f.add(key, "downloadLocation", imageDownloadLocation(sources[c.ID]))
+		}
 		if c.Context != "" {
 			f.add(key, "context", c.Context)
 		}
@@ -116,7 +167,7 @@ func expectedImageFacts(doc model.Document, format string) imageFacts {
 
 // Read the standard distribution/source fields independently of the
 // structured Ravel annotations. A URL by itself does not establish provenance.
-func (f imageFacts) source(owner, location, description string) {
+func (f imageFacts) source(owner string, location *string, description string) {
 	fields := map[string]string{}
 	for _, part := range strings.Split(description, "; ") {
 		if key, value, ok := strings.Cut(part, ": "); ok {
@@ -127,8 +178,8 @@ func (f imageFacts) source(owner, location, description string) {
 	if kind != "download_url" && kind != "declared_registry" || fields["location"] == "" {
 		return
 	}
-	if location != "" && fields["location"] != location {
-		f.add(owner, "conflicting location", location)
+	if location != nil && fields["location"] != *location {
+		f.add(owner, "conflicting location", *location)
 	}
 	f.add(owner, "source", kind+" "+fields["status"]+" "+fields["location"])
 }
@@ -165,7 +216,7 @@ func readCDXImageFacts(data []byte) (imageFacts, error) {
 		}
 		for _, ref := range c.ExternalReferences {
 			if ref.Type == "distribution" {
-				f.source(c.Ref, ref.URL, ref.Comment)
+				f.source(c.Ref, &ref.URL, ref.Comment)
 			}
 		}
 		for _, p := range c.Properties {
@@ -196,8 +247,8 @@ func readCDXImageFacts(data []byte) (imageFacts, error) {
 func readSPDXImageFacts(data []byte) (imageFacts, error) {
 	var bom struct {
 		Packages []struct {
-			SPDXID, Name, VersionInfo, Comment, SourceInfo string
-			Checksums                                      []struct{ Algorithm, ChecksumValue string }
+			SPDXID, Name, VersionInfo, Comment, SourceInfo, DownloadLocation string
+			Checksums                                                        []struct{ Algorithm, ChecksumValue string }
 		}
 	}
 	if err := json.Unmarshal(data, &bom); err != nil {
@@ -208,9 +259,10 @@ func readSPDXImageFacts(data []byte) (imageFacts, error) {
 		if p.SPDXID != "SPDXRef-Root" {
 			f.add(p.SPDXID, "name", p.Name)
 			f.add(p.SPDXID, "version", p.VersionInfo)
+			f.add(p.SPDXID, "downloadLocation", p.DownloadLocation)
 		}
 		for _, line := range strings.Split(p.SourceInfo, "\n") {
-			f.source(p.SPDXID, "", line)
+			f.source(p.SPDXID, nil, line)
 		}
 		for _, h := range p.Checksums {
 			f.add(p.SPDXID, "hash", h.Algorithm+":"+h.ChecksumValue)

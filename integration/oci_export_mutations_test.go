@@ -97,6 +97,15 @@ func TestOCIExportOccurrencePreservation(t *testing.T) {
 					t.Fatal("accepted altered image export")
 				}
 			}
+			t.Run("standard source URL", func(t *testing.T) {
+				// Leave every comment and structured annotation intact.
+				field := "url"
+				if format == "spdx-json" {
+					field = "downloadLocation"
+				}
+				key := fmt.Sprintf(`"%s": `, field)
+				reject(t, strings.Replace(string(data), key+`"https://second.example.test/alpha.tgz"`, key+`""`, 1))
+			})
 			t.Run("swap owners", func(t *testing.T) {
 				key := "bom-ref"
 				if format == "spdx-json" {
