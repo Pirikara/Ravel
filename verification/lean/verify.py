@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a native Ravel document against a dpkg database, npm, pnpm or Yarn Berry lockfile, pinned OCI layout or tracked Git tree."""
+"""Check a native Ravel document against a dpkg database, npm, pnpm, Yarn Berry, uv or Poetry lockfile, pinned OCI layout or tracked Git tree."""
 import argparse
 import hashlib
 import json
@@ -25,8 +25,12 @@ PNPM_GRAPH = 'pnpm-lock-v9-graph-v1'
 PNPM_GRAPH_REVISION = '@PNPM_GRAPH_SHA256@'
 YARN_GRAPH = 'yarn-berry-graph-v1'
 YARN_GRAPH_REVISION = '@YARN_GRAPH_SHA256@'
-LOCK_MANAGERS = {NPM: 'npm', NPM_GRAPH: 'npm', PNPM_GRAPH: 'pnpm', YARN_GRAPH: 'yarn'}
-GRAPH_PROFILES = (GRAPH, NPM_GRAPH, PNPM_GRAPH, YARN_GRAPH)
+UV_GRAPH = 'uv-lock-graph-v1'
+POETRY_GRAPH = 'poetry-lock-graph-v1'
+PYTHON_GRAPH_REVISION = '@PYTHON_GRAPH_SHA256@'
+LOCK_MANAGERS = {NPM: 'npm', NPM_GRAPH: 'npm', PNPM_GRAPH: 'pnpm', YARN_GRAPH: 'yarn',
+                 UV_GRAPH: 'uv', POETRY_GRAPH: 'poetry'}
+GRAPH_PROFILES = (GRAPH, NPM_GRAPH, PNPM_GRAPH, YARN_GRAPH, UV_GRAPH, POETRY_GRAPH)
 OCI = 'oci-layout-identity-v1'
 OCI_REVISION = '@OCI_SHA256@'
 TAR = 'oci-tar-inventory-v1'
@@ -129,6 +133,8 @@ def copy_snapshot(path, record, dest):
 def execute(raw, doc, path, sha, profile):
     mode = {NPM: '--check-npm', NPM_GRAPH: '--check-npm-graph', PNPM_GRAPH: '--check-pnpm-graph',
             YARN_GRAPH: '--check-yarn-graph',
+            UV_GRAPH: '--check-uv-graph',
+            POETRY_GRAPH: '--check-poetry-graph',
             GRAPH: '--check-dependencies', PROFILE: '--check'}[profile]
     result = subprocess.run([READER, mode, raw, doc, path, 'sha256:'+sha],
                             capture_output=True, timeout=TIMEOUT)
@@ -402,7 +408,8 @@ def verify(args):
     source = dict(kind=kind, path=path, sha256=None)
     subject = dict(format='ravel-json', path=args.sbom, sha256=None)
     revisions = {PROFILE: REVISION, GRAPH: GRAPH_REVISION, NPM: NPM_REVISION, NPM_GRAPH: NPM_GRAPH_REVISION,
-                 PNPM_GRAPH: PNPM_GRAPH_REVISION, YARN_GRAPH: YARN_GRAPH_REVISION}
+                 PNPM_GRAPH: PNPM_GRAPH_REVISION, YARN_GRAPH: YARN_GRAPH_REVISION,
+                 UV_GRAPH: PYTHON_GRAPH_REVISION, POETRY_GRAPH: PYTHON_GRAPH_REVISION}
     report = dict(schemaVersion='2', profile=args.profile, stage='draft' if graph else 'formal', input=source,
                   subject=subject, specRevision=revisions.get(args.profile, REVISION),
                   verifierBuild=None,

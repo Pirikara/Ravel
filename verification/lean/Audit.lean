@@ -1,6 +1,7 @@
 import NpmGraphProof
 import PnpmGraphProof
 import YarnGraphProof
+import PythonGraphProof
 import DependencyProof
 import CorrelationProof
 import NpmProof
@@ -98,3 +99,9 @@ import ImageDpkgProof
 #print axioms YarnGraph.view_eq
 #print axioms YarnGraph.check_iff
 #print axioms YarnGraph.verify_iff
+#print axioms PythonGraph.accepts_iff
+#print axioms PythonGraph.resolve_iff
+#print axioms PythonGraph.complete_iff
+#print axioms PythonGraph.required_iff
+#print axioms PythonGraph.check_iff
+#print axioms PythonGraph.verify_iff

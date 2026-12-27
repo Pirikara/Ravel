@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -94,12 +95,13 @@ type pyLock struct {
 }
 
 type node struct {
-	ref, name, version, marker, source string
-	resolution                         string
-	deps                               []dependency
-	optional                           map[string][]dependency
-	groups                             map[string][]dependency
-	root                               bool
+	ref, name, version, marker string
+	source                     uvSource
+	resolution                 string
+	deps                       []dependency
+	optional                   map[string][]dependency
+	groups                     map[string][]dependency
+	root                       bool
 }
 
 var normalizeSeparators = regexp.MustCompile(`[-_.]+`)
@@ -143,6 +145,15 @@ func IsUVLockName(name string) bool {
 		(strings.HasSuffix(name, ".py.lock") || strings.HasSuffix(name, ".pyw.lock"))
 }
 
+// Finalize sorts edges by endpoints, kind, condition and evidence pointer.
+// Within each lock these fields group identical declarations. Compare the
+// full edge so distinct evidence and conditional branches always survive.
+func finalizeLock(doc *model.Document) {
+	common.Finalize(doc)
+	doc.Edges = slices.Compact(doc.Edges)
+	doc.Coverage.Edges = len(doc.Edges)
+}
+
 func CollectUV(file, project string) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -160,8 +171,10 @@ func CollectUV(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported uv.lock version or empty package list")
 	}
 	doc := common.NewDocument(file, project, "uv", data)
+	lockEvidence := common.NewEvidenceSource(file, "uv-lock", data)
+	doc.InputSnapshots = []model.InputSnapshot{lockEvidence.Snapshot("uv-lock-file")}
 	if value := lock.RequiresPython; value != "" {
-		ev := common.Evidence(file, "uv-lock", "/requires-python", data)
+		ev := lockEvidence.At("/requires-python")
 		if script {
 			common.RecordScopedRuntime(&doc, "python", value, "compatibility", "", strings.TrimSuffix(file, ".lock"), ev)
 		} else {
@@ -194,8 +207,8 @@ func CollectUV(file, project string) (model.Document, error) {
 		if resolution != "" {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: pkg.Name})
 		}
-		nodes = append(nodes, node{ref: ref, name: normalized(pkg.Name), version: pkg.Version, marker: pkg.Marker, resolution: resolution, source: uvSourceKey(pkg.Source), deps: pkg.Dependencies, optional: pkg.Optional, groups: groups, root: root})
-		ev := common.Evidence(file, "uv-lock", fmt.Sprintf("/package/%d", i), data)
+		nodes = append(nodes, node{ref: ref, name: normalized(pkg.Name), version: pkg.Version, marker: pkg.Marker, resolution: resolution, source: pkg.Source, deps: pkg.Dependencies, optional: pkg.Optional, groups: groups, root: root})
+		ev := lockEvidence.At(fmt.Sprintf("/package/%d", i))
 		if root {
 			doc.Components = append(doc.Components, model.Component{ID: ref, Kind: "application", Name: pkg.Name, Version: pkg.Version, Context: resolution, Evidence: []model.Evidence{ev}})
 			doc.Edges = append(doc.Edges, model.Edge{From: "root", To: ref, Kind: "project", Condition: strings.Join(nonempty(pkg.Marker, resolution), " && "), Evidence: ev})
@@ -235,11 +248,11 @@ func CollectUV(file, project string) (model.Document, error) {
 	if script && (len(lock.Manifest.Requirements) > 0 || len(nodes) == 0) {
 		nodes = append(nodes, node{ref: "root", root: true, deps: lock.Manifest.Requirements})
 	}
-	addGraph(&doc, nodes, file, data, "uv-lock", globalCondition)
+	addGraph(&doc, nodes, lockEvidence, "uv-lock", globalCondition)
 	if !script {
 		collectProjectDevelopment(&doc, file)
 	}
-	common.Finalize(&doc)
+	finalizeLock(&doc)
 	return doc, nil
 }
 
@@ -274,7 +287,7 @@ func CollectPylock(file, project string) (model.Document, error) {
 		if root {
 			ref = "root"
 		}
-		nodes = append(nodes, node{ref: ref, name: normalized(pkg.Name), version: pkg.Version, marker: pkg.Marker, source: pkg.Index, deps: pkg.Dependencies, root: root})
+		nodes = append(nodes, node{ref: ref, name: normalized(pkg.Name), version: pkg.Version, marker: pkg.Marker, source: uvSource{Registry: pkg.Index}, deps: pkg.Dependencies, root: root})
 		if root {
 			continue
 		}
@@ -335,29 +348,10 @@ func CollectPylock(file, project string) (model.Document, error) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: pkg.Name})
 		}
 	}
-	addGraph(&doc, nodes, file, data, "pylock", globalCondition)
+	addGraph(&doc, nodes, common.NewEvidenceSource(file, "pylock", data), "pylock", globalCondition)
 	collectProjectDevelopment(&doc, file)
 	common.Finalize(&doc)
 	return doc, nil
-}
-
-func uvSourceKey(s uvSource) string {
-	switch {
-	case s.Registry != "":
-		return s.Registry
-	case s.Git != "":
-		return s.Git
-	case s.URL != "":
-		return s.URL
-	case s.Directory != "":
-		return s.Directory
-	case s.Path != "":
-		return s.Path
-	case s.Editable != "":
-		return s.Editable
-	default:
-		return s.Virtual
-	}
 }
 
 func gitURL(raw string) (string, string) {
@@ -395,7 +389,7 @@ func artifactHashes(a artifact) []model.Hash {
 	return common.HexSHA256(a.Hashes["sha256"])
 }
 
-func addGraph(doc *model.Document, nodes []node, file string, data []byte, collector, globalCondition string) {
+func addGraph(doc *model.Document, nodes []node, lockEvidence common.EvidenceSource, collector, globalCondition string) {
 	byName := map[string][]node{}
 	rootCount := 0
 	for _, n := range nodes {
@@ -433,10 +427,12 @@ func addGraph(doc *model.Document, nodes []node, file string, data []byte, colle
 					if dep.Version != "" && dep.Version != c.version {
 						continue
 					}
-					if dep.Index != "" && dep.Index != c.source {
+					if dep.Index != "" && dep.Index != c.source.Registry {
 						continue
 					}
-					if source := uvSourceKey(dep.Source); source != "" && source != c.source {
+					// Source kind is part of the selector. Editable and directory
+					// records can share a literal path.
+					if dep.Source != (uvSource{}) && dep.Source != c.source {
 						continue
 					}
 					filtered = append(filtered, c)
@@ -468,7 +464,7 @@ func addGraph(doc *model.Document, nodes []node, file string, data []byte, colle
 				if scriptRoot {
 					pointer = fmt.Sprintf("/manifest/requirements/%d", i)
 				}
-				ev := common.Evidence(file, collector, pointer, data)
+				ev := lockEvidence.At(pointer)
 				kind := "depends_on"
 				if n.root {
 					kind = "direct"

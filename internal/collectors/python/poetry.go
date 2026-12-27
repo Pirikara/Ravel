@@ -85,8 +85,10 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		return model.Document{}, fmt.Errorf("unsupported poetry.lock version %q", lock.Metadata.LockVersion)
 	}
 	doc := common.NewDocument(file, project, "poetry", data)
+	lockEvidence := common.NewEvidenceSource(file, "poetry-lock", data)
+	doc.InputSnapshots = []model.InputSnapshot{lockEvidence.Snapshot("poetry-lock-file")}
 	if value := lock.Metadata.PythonVersions; value != "" {
-		common.RecordRuntime(&doc, "python", value, "compatibility", "", common.Evidence(file, "poetry-lock", "/metadata/python-versions", data))
+		common.RecordRuntime(&doc, "python", value, "compatibility", "", lockEvidence.At("/metadata/python-versions"))
 	}
 	// V1 stores files by distribution name, across all versions.
 	counts := make(map[string]int)
@@ -99,7 +101,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			return model.Document{}, fmt.Errorf("poetry package %d missing name or version", i)
 		}
 		ref := "poetry:" + common.ID(fmt.Sprintf("%d|%s|%s", i, pkg.Name, pkg.Version))
-		ev := common.Evidence(file, "poetry-lock", fmt.Sprintf("/package/%d", i), data)
+		ev := lockEvidence.At(fmt.Sprintf("/package/%d", i))
 		component := model.Component{ID: ref, Kind: "package", Name: pkg.Name, Version: pkg.Version, Evidence: []model.Evidence{ev}}
 		if (pkg.Source.Type == "legacy" || pkg.Source.Type == "index") && defaultPyPIIndex(pkg.Source.URL) {
 			component.PURL = purl(pkg.Name, pkg.Version)
@@ -190,7 +192,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 					if condition != "" {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
 					}
-					doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: "depends_on", Condition: condition, Evidence: common.Evidence(file, "poetry-lock", "/package/dependencies/"+name, data)})
+					doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: "depends_on", Condition: condition, Evidence: lockEvidence.At("/package/dependencies/" + name)})
 				}
 			}
 		}
@@ -329,7 +331,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_freshness_unverified"})
 	}
 	collectProjectDevelopment(&doc, file)
-	common.Finalize(&doc)
+	finalizeLock(&doc)
 	return doc, nil
 }
 
