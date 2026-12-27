@@ -130,6 +130,25 @@ class GraphTest(unittest.TestCase):
                 crlf = raw.replace(b'\n', b'\r\n')
                 self.verify(manager, crlf, scan(manager, crlf))
 
+    def test_repeated_requests(self):
+        for manager, raw, declaration in [
+            ('uv', UV, b'name = "demo_core"'),
+            ('poetry', POETRY, b'version = ">=1,<2"'),
+        ]:
+            with self.subTest(manager=manager):
+                line, = [line for line in raw.splitlines(keepends=True) if declaration in line]
+                # A second identical request contributes no new fact. A third
+                # with the same endpoints but a new condition must survive.
+                marker = b'python_full_version' if manager == 'uv' else b'python_version'
+                variant = line.replace(marker, b'implementation_version')
+                repeated = raw.replace(line, line + variant + line)
+                doc = scan(manager, repeated)
+                self.assertEqual(len(doc['edges']), len(scan(manager, raw)['edges']) + 1)
+                self.assertEqual(doc['coverage']['edges'], len(doc['edges']))
+                self.verify(manager, repeated, doc)
+                doc['edges'].append(doc['edges'][0])
+                self.verify(manager, repeated, doc, 'mismatch')
+
     def test_source_kind(self):
         raw = UV.replace(b'registry = "https://first.invalid/simple"', b'directory = "local"')
         raw = raw.replace(b'registry = "https://second.invalid/simple"', b'editable = "local"')

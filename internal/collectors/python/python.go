@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -144,6 +145,15 @@ func IsUVLockName(name string) bool {
 		(strings.HasSuffix(name, ".py.lock") || strings.HasSuffix(name, ".pyw.lock"))
 }
 
+// Finalize sorts edges by endpoints, kind, condition and evidence pointer.
+// Within each lock these fields group identical declarations. Compare the
+// full edge so distinct evidence and conditional branches always survive.
+func finalizeLock(doc *model.Document) {
+	common.Finalize(doc)
+	doc.Edges = slices.Compact(doc.Edges)
+	doc.Coverage.Edges = len(doc.Edges)
+}
+
 func CollectUV(file, project string) (model.Document, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -242,7 +252,7 @@ func CollectUV(file, project string) (model.Document, error) {
 	if !script {
 		collectProjectDevelopment(&doc, file)
 	}
-	common.Finalize(&doc)
+	finalizeLock(&doc)
 	return doc, nil
 }
 

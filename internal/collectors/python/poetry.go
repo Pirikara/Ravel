@@ -192,7 +192,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 					if condition != "" {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
 					}
-					doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: "depends_on", Condition: condition, Evidence: lockEvidence.At("/package/dependencies/"+name)})
+					doc.Edges = append(doc.Edges, model.Edge{From: n.ref, To: to.ref, Kind: "depends_on", Condition: condition, Evidence: lockEvidence.At("/package/dependencies/" + name)})
 				}
 			}
 		}
@@ -331,7 +331,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_freshness_unverified"})
 	}
 	collectProjectDevelopment(&doc, file)
-	common.Finalize(&doc)
+	finalizeLock(&doc)
 	return doc, nil
 }
 
