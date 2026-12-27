@@ -102,16 +102,17 @@ def BoundFor (mgr : String) (v : Value) (src : Source) : Prop :=
 
 abbrev Bound := BoundFor "npm"
 
-def EvidenceFor (mgr : String) (src : Source) (v : Value) (p : String) : Prop :=
+def EvidenceFor (collector : String) (lineOf : String → Nat) (src : Source) (v : Value) (p : String) : Prop :=
   ∃ fs, field v "evidence" = some (.arr [.obj fs]) ∧ fs.length = 6 ∧
-    field (.obj fs) "collector" = some (.str (mgr ++ "-lock")) ∧
+    field (.obj fs) "collector" = some (.str collector) ∧
     field (.obj fs) "method" = some (.str "lockfile-analysis") ∧
     field (.obj fs) "inputPath" = some (.str src.path) ∧
     field (.obj fs) "inputDigest" = some (.str src.digest) ∧
     field (.obj fs) "pointer" = some (.str p) ∧
-    (field (.obj fs) "line" = some (.num "0") ∨ field (.obj fs) "line" = some (.num "-0"))
+    (field (.obj fs) "line" = some (.num (toString (lineOf p))) ∨
+      (lineOf p = 0 ∧ field (.obj fs) "line" = some (.num "-0")))
 
-abbrev EvidenceAt := EvidenceFor "npm"
+abbrev EvidenceAt := EvidenceFor "npm-lock" (fun _ => 0)
 
 def ComponentAt (src : Source) (v : Value) (o : Occurrence) : Prop :=
   field v "id" = some (.str o.1) ∧ o.1 ≠ "" ∧ o.1 ≠ "root" ∧

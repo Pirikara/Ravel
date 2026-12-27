@@ -12,7 +12,7 @@ theorem placements_iff (m os) : placements m os = true ↔
 def Occurs (src : Source) (m : View) (v : Value) (o : Npm.Occurrence) : Prop :=
   field v "id" = some (.str o.1) ∧ o.1 ≠ "" ∧ o.1 ≠ "root" ∧
   field v "name" = some (.str o.2.name) ∧ field v "version" = some (.str o.2.version) ∧
-  Npm.EvidenceFor m.mgr src v o.2.pointer ∧
+  Npm.EvidenceFor m.collector m.lineOf src v o.2.pointer ∧
   field v "kind" = some (.str (if m.apps.contains o.2.pointer
     then "application" else "package"))
 
@@ -31,7 +31,7 @@ def EdgeAt (src : Source) (m : View) (os : List Npm.Occurrence) (v : Value) (e :
   field v "kind" = some (.str e.kind) ∧
   ((field v "condition" = none ∧ e.condition = "") ∨ field v "condition" = some (.str e.condition)) ∧
   ∃ ev, field v "evidence" = some ev ∧
-    Npm.EvidenceFor m.mgr src (.obj [("evidence", .arr [ev])]) e.evidence
+    Npm.EvidenceFor m.collector (fun _ => 0) src (.obj [("evidence", .arr [ev])]) e.evidence
 
 theorem edge_iff (src m os v e) : edge src m os v = some e ↔ EdgeAt src m os v e := by
   have cond (c) : condition v = some c ↔

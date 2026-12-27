@@ -1,5 +1,6 @@
 import NpmGraph
 import PnpmGraph
+import YarnGraph
 import Dependency
 import Correlation
 import Npm
@@ -55,6 +56,7 @@ private inductive LockProfile where
   | npm
   | npmGraph
   | pnpmGraph
+  | yarnGraph
   deriving DecidableEq
 
 private def checkLock (profile : LockProfile) (file subject path digest : String) : IO UInt32 := do
@@ -63,6 +65,7 @@ private def checkLock (profile : LockProfile) (file subject path digest : String
   if input.size > sourceLimit || data.size > sourceLimit then
     return ← failure "inconclusive" 0
   let result := match profile with
+    | .yarnGraph => YarnGraph.verify input data ⟨path, digest⟩
     | .pnpmGraph => PnpmGraph.verify input data ⟨path, digest⟩
     | .npmGraph => NpmGraph.verify input data ⟨path, digest⟩
     | .npm => (Npm.verify input data ⟨path, digest⟩).map (·,0)
@@ -191,6 +194,8 @@ def main (args : List String) : IO UInt32 := do
     return ← checkLock .npm file subject path digest
   if let ["--check-npm-graph", file, subject, path, digest] := args then
     return ← checkLock .npmGraph file subject path digest
+  if let ["--check-yarn-graph", file, subject, path, digest] := args then
+    return ← checkLock .yarnGraph file subject path digest
   if let ["--check-pnpm-graph", file, subject, path, digest] := args then
     return ← checkLock .pnpmGraph file subject path digest
   if let ["--check", file, subject, path, digest] := args then
