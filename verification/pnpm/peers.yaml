@@ -1,0 +1,48 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+  .:
+    dependencies:
+      left:
+        specifier: 1.0.0
+        version: 1.0.0
+  apps/b:
+    devDependencies:
+      right:
+        specifier: 1.0.0
+        version: 1.0.0
+    optionalDependencies:
+      '@demo/adapter':
+        specifier: 2.0.0
+        version: 2.0.0(host@4.0.0)
+
+packages:
+  left@1.0.0: {}
+  right@1.0.0: {}
+  '@demo/adapter@2.0.0':
+    peerDependencies:
+      host: '*'
+  host@3.0.0: {}
+  host@4.0.0: {}
+
+snapshots:
+  left@1.0.0:
+    dependencies:
+      '@demo/adapter': 2.0.0(host@3.0.0)
+      host: 3.0.0
+  right@1.0.0:
+    optionalDependencies:
+      client: '@demo/adapter@2.0.0(host@4.0.0)'
+      host: 4.0.0
+  '@demo/adapter@2.0.0(host@3.0.0)':
+    dependencies:
+      host: 3.0.0
+  '@demo/adapter@2.0.0(host@4.0.0)':
+    dependencies:
+      host: 4.0.0
+  host@3.0.0: {}
+  host@4.0.0: {}

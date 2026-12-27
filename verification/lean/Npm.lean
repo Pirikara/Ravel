@@ -48,29 +48,33 @@ def singleton (v : Value) (key : String) : Option Fields :=
   | some (.arr [.obj fs]) => some fs
   | _ => none
 
-def snapshot (v : Value) (src : Source) : Bool :=
+def snapshot (mgr : String) (v : Value) (src : Source) : Bool :=
   match singleton v "inputSnapshots" with
   | some fs =>
-    fs.length == 3 && text (.obj fs) "kind" == some "npm-lock-file" &&
+    fs.length == 3 && text (.obj fs) "kind" == some (mgr ++ "-lock-file") &&
       text (.obj fs) "path" == some src.path && text (.obj fs) "digest" == some src.digest
   | none => false
 
-def bound (v : Value) (src : Source) : Bool :=
+def boundFor (mgr : String) (v : Value) (src : Source) : Bool :=
   text v "schemaVersion" == some "0.1" && text v "source" == some src.path &&
-    manager v == some "npm" && snapshot v src
+    manager v == some mgr && snapshot mgr v src
+
+abbrev bound := boundFor "npm"
 
 def zero (v : Value) : Bool :=
   match field v "line" with
   | some (.num n) => n == "0" || n == "-0"
   | _ => false
 
-def evidence (src : Source) (v : Value) : Option String := do
+def evidenceFor (mgr : String) (src : Source) (v : Value) : Option String := do
   let fs ← singleton v "evidence"
   let ev := Value.obj fs
-  if fs.length == 6 && text ev "collector" == some "npm-lock" &&
+  if fs.length == 6 && text ev "collector" == some (mgr ++ "-lock") &&
     text ev "method" == some "lockfile-analysis" && text ev "inputPath" == some src.path &&
     text ev "inputDigest" == some src.digest && zero ev then text ev "pointer"
   else none
+
+abbrev evidence := evidenceFor "npm"
 
 def component (src : Source) (v : Value) : Option Occurrence := do
   let id ← text v "id"
@@ -105,9 +109,11 @@ def rejected (v : Value) : Error := Id.run do
       if (text x "version").getD "" == "" then return invalid
   return .unsupported "lock_record"
 
-def wrongHeader : Value → Error
-  | .obj _ => .mismatch "npm_source"
+def wrongHeaderFor (mgr : String) : Value → Error
+  | .obj _ => .mismatch (mgr ++ "_source")
   | _ => .invalid "invalid_candidate"
+
+abbrev wrongHeader := wrongHeaderFor "npm"
 
 def check (v : Value) (src : Source) (rows : List Row) : Except Error Nat :=
   if !bound v src then .error (wrongHeader v) else

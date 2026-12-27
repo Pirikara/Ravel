@@ -111,27 +111,32 @@ private theorem singleton_iff (v k fs) :
   unfold singleton
   split <;> grind
 
-private theorem snapshot_iff (v src) : snapshot v src = true ↔
+private theorem snapshot_iff (mgr v src) : snapshot mgr v src = true ↔
     ∃ fs, field v "inputSnapshots" = some (.arr [.obj fs]) ∧ fs.length = 3 ∧
-      field (.obj fs) "kind" = some (.str "npm-lock-file") ∧
+      field (.obj fs) "kind" = some (.str (mgr ++ "-lock-file")) ∧
       field (.obj fs) "path" = some (.str src.path) ∧
       field (.obj fs) "digest" = some (.str src.digest) := by
   simp only [← singleton_iff, snapshot]
   split <;> simp_all [text_iff, and_assoc]
 
-theorem bound_iff (v src) : bound v src = true ↔ Bound v src := by
-  simp [bound, Bound, manager, text_iff, Option.bind_eq_some_iff, snapshot_iff, and_assoc]
+theorem boundFor_iff (mgr v src) : boundFor mgr v src = true ↔ BoundFor mgr v src := by
+  simp [boundFor, BoundFor, manager, text_iff, Option.bind_eq_some_iff, snapshot_iff, and_assoc]
+
+theorem bound_iff (v src) : bound v src = true ↔ Bound v src := boundFor_iff "npm" v src
 
 private theorem zero_iff (v) : zero v = true ↔
     field v "line" = some (.num "0") ∨ field v "line" = some (.num "-0") := by
   unfold zero
   split <;> simp_all <;> grind
 
-theorem evidence_iff (src v p) : evidence src v = some p ↔ EvidenceAt src v p := by
-  unfold EvidenceAt
-  simp [evidence, bind, Option.bind_eq_some_iff, singleton_iff,
+theorem evidenceFor_iff (mgr src v p) : evidenceFor mgr src v = some p ↔ EvidenceFor mgr src v p := by
+  unfold EvidenceFor
+  simp [evidenceFor, bind, Option.bind_eq_some_iff, singleton_iff,
     text_iff, zero_iff]
   grind
+
+theorem evidence_iff (src v p) : evidence src v = some p ↔ EvidenceAt src v p :=
+  evidenceFor_iff "npm" src v p
 
 theorem component_iff (src v o) : component src v = some o ↔ ComponentAt src v o := by
   rcases o with ⟨i, p, n, ver⟩

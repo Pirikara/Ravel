@@ -1,6 +1,8 @@
 package pnpm
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,5 +41,24 @@ func TestRecordPointersAndDevelopmentScope(t *testing.T) {
 				t.Fatal(got)
 			}
 		})
+	}
+}
+
+func TestV9EmptyInputSnapshot(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pnpm-lock.yaml")
+	data := []byte("lockfileVersion: '9.0'\nimporters:\n  .: {}\n")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Collect(file, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.InputSnapshots) != 1 {
+		t.Fatalf("snapshots: %+v", doc.InputSnapshots)
+	}
+	got := doc.InputSnapshots[0]
+	if got.Kind != "pnpm-lock-file" || got.Path != file || got.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(data)) {
+		t.Fatalf("snapshot: %+v", got)
 	}
 }
