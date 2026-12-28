@@ -7,7 +7,7 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/anchore/go-rpmdb v0.2.2
 	github.com/aws/aws-sdk-go-v2 v1.51.2
-	github.com/aws/aws-sdk-go-v2/config v1.34.2
+	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.354.0
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.3
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.109.2
@@ -35,16 +35,16 @@ require (
 	github.com/DataDog/zstd v1.5.7 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.2 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.16 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.3 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.17 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.20 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.20 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.20 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.32 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.20 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.3 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.3 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
