@@ -687,13 +687,27 @@ def root_dependencies_metric(doc, pairs, pop, gold):
         if pop['ecosystem']=='nuget':
             platform=components[edge['to']].get('platform')
             scopes=re.findall(r'(?:^| && )tfm=(.*?)(?=$| && )',condition)
+            if not platform and not scopes and edge.get('evidence', {}).get('collector') == 'nuget-project':
+                # A single TargetFramework equality names one possible scope.
+                match = re.fullmatch(
+                    r"msbuild='\$\(TargetFramework\)' == '(net(?:standard|coreapp)?[0-9]+(?:\.[0-9]+)*(?:-[a-zA-Z0-9.]+)?)'",
+                    condition)
+                if match:
+                    platform = match[1]
             if not platform or (scopes and scopes!=[platform]) or (project_edge and components[edge['from']].get('platform')!=platform):
                 unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
             else: got.add((pairs[edge['to']],'nuget',platform))
             continue
         if pop['ecosystem'] == 'maven':
             scopes = re.findall(r'(?:^| && )scope=([^& ]+)(?=$| && )',condition)
-            if len(set(scopes))>1 or any(s not in {'compile','runtime','test','provided','system'} for s in scopes):
+            saved_tree = edge.get('evidence', {}).get('collector') == 'maven-tree'
+            if saved_tree and not scopes:
+                # Ordinary saved-tree edges carry compile/runtime on the component.
+                match = re.fullmatch(r'scopes=(compile|runtime)', components[edge['to']].get('context', ''))
+                if match:
+                    scopes = [match[1]]
+            if ((saved_tree and not scopes) or len(set(scopes)) > 1 or
+                    any(s not in {'compile', 'runtime', 'test', 'provided', 'system'} for s in scopes)):
                 unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
                 continue
             got.add((pairs[edge['to']],'maven',scopes[0] if scopes else 'compile'))

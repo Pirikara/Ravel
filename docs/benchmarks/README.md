@@ -291,7 +291,10 @@ the per-population counts and differences.
 The pinned [RPM](https://github.com/package-url/purl-spec/blob/main/types/rpm-definition.json)
 and [DEB](https://github.com/package-url/purl-spec/blob/main/types/deb-definition.json)
 fixtures without a vendor must omit the PURL. Neither their file names nor
-their package formats identify a distribution. The local shard and the gemspec
+their package formats identify a distribution. For Debian and Alpine rootfs
+fixtures, the scorer reads the vendor and release from the hashed
+`etc/os-release` and the architecture from the matching installed record.
+The local shard and the gemspec
 with an unresolved project version also lack evidence for a remote package ID.
 
 For a full Git commit and repository URL, expect a `vcs_url` qualifier.
@@ -309,6 +312,10 @@ contribute both stages to one scan. The native scorer reports records from
 the other stage under `other_lifecycle_components`. Missing lifecycle evidence
 fails closed populations. The cross-tool comparison still reports the full
 fixture projection for every producer.
+
+The native scorer can read a target framework from a project edge with one
+`TargetFramework` equality. Compound MSBuild expressions need explicit
+framework evidence.
 
 Where a population requests `declared_origins`, the adapter compares explicit
 registry URLs, archive URLs, Git refs, and source subdirectories separately from
