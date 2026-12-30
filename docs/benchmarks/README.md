@@ -27,6 +27,7 @@ go test -count=1 ./cmd/ravel -run '^TestUpstreamRepositoryBenchmark$'
 | How do Ravel, Syft, and Trivy compare on the same inputs? | [Three-tool comparison](comparison.md) |
 | Which cases detect distinct failures? | [Benchmark effectiveness](effectiveness.md) |
 | How are results checked against package-manager records? | [Ground-truth checks](ground-truth.md) |
+| How often do the formal inventory profiles reach a decision on real inputs? | [Applicability pilot and consumer checks](../../verification/applicability/README.md) |
 
 ## Start a run
 

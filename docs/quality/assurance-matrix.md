@@ -5,6 +5,10 @@ Follow the links in the first column for acceptance examples and focused
 checks. The evidence column describes the v0.3.39 baseline. The last column
 is a recommended next step, with priority set by the [strategy](strategy.md#investment-order).
 
+Since that baseline, the [inventory pilot and reader checks](../../verification/applicability/README.md)
+have measured the two formal profiles and tested both standard exports on
+fixed npm graphs. The pilot reports its sample and limitations separately.
+
 ## From input to native facts
 
 | Decision | Plausible silent error | Current evidence and limits | Next check to prioritize |

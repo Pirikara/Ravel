@@ -6,6 +6,10 @@ can be traced back to that population. Define whether the population is a
 declaration, resolved record, installed record or measured file before
 assigning a score.
 
+The [applicability pilot](../../../verification/applicability/README.md)
+measures both formal profiles on pinned inputs and reports independent
+reference comparisons separately.
+
 ## Lock records
 
 For a single supported npm v2 or v3 lock, check each non-root placement,

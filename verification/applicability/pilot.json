@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "selection": "Convenience sample frozen before scanning. Six GitHub Actions and six JavaScript projects with a root lock, plus four Docker Official Images on linux/amd64. See README for the selection protocol.",
+  "oracle": "docker.io/library/debian@sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7",
+  "samples": {
+    "npm-lock-v2v3-inventory-v1": [
+      {
+        "id": "actions-cache",
+        "repository": "actions/cache",
+        "commit": "3edfce9056124e459a23f683a21433670d47daca",
+        "sha256": "0e7403ab337f133a5e0dd357c764ceb088f9a68b5ef467efec6e107b2bc3f96d"
+      },
+      {
+        "id": "actions-checkout",
+        "repository": "actions/checkout",
+        "commit": "f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a",
+        "sha256": "4f8c64aa3807a20365c0b9c1ef4c4639549146a1ebd9ebe379e8fde1dff7938e"
+      },
+      {
+        "id": "actions-setup-java",
+        "repository": "actions/setup-java",
+        "commit": "b56ac6b525152af1c4d92b3c8b41a3d9746ef98c",
+        "sha256": "51cb8939be398d8f28710e3f1031d801910f71598192786387844a9a4197f992"
+      },
+      {
+        "id": "actions-setup-go",
+        "repository": "actions/setup-go",
+        "commit": "41e2045f44d1441a8cb244d4c0502659aa3d7960",
+        "sha256": "d9a0d5a1d74c932747c333eae36848a26cc7f96ad869c5fab13f8a772d5ae4eb"
+      },
+      {
+        "id": "actions-setup-python",
+        "repository": "actions/setup-python",
+        "commit": "bb5e5575e12eb054fcabfc659449102a2e4d0c9d",
+        "sha256": "02eb124a8ef98e8ecf3b3d39dc573bd980d8a98a9665086d46a110ea60fe6b5e"
+      },
+      {
+        "id": "actions-upload-artifact",
+        "repository": "actions/upload-artifact",
+        "commit": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+        "sha256": "1d91c8ae4f454eb20c364e8c6498258c467daf11d48b703d007a7010b3c85415"
+      },
+      {
+        "id": "markedjs-marked",
+        "repository": "markedjs/marked",
+        "commit": "19afa1e301fbbaff36f4ef8b66c2a900f4d178da",
+        "sha256": "10228957df2efc1ecccd7cf00172e57dbcf5ecb2b000a242b97ffbd283980c64"
+      },
+      {
+        "id": "chaijs-chai",
+        "repository": "chaijs/chai",
+        "commit": "6fec1de83c68e0fc1c28f9200ed9898fa7fdc888",
+        "sha256": "169d76f5b635bfbcd38a05f465ff8e86c8099bef80cdc7dd0906bc4e815cfd94"
+      },
+      {
+        "id": "jquery-jquery",
+        "repository": "jquery/jquery",
+        "commit": "1bb74a971d615351d3b9af62ef8a0f0e4b1a6286",
+        "sha256": "22c78fa805934cf189c5f994bb986702c317b6bac1c87bdf11a6286bd5d46683"
+      },
+      {
+        "id": "nodejs-undici",
+        "repository": "nodejs/undici",
+        "commit": "b749f194264bdd12c79d2b8567e0b976f852ce7c",
+        "sha256": "fb8a07718eea45e50c8053ba377e3bb18bbeb0dca9a64f712bf64ad02abea8e3"
+      },
+      {
+        "id": "axios-axios",
+        "repository": "axios/axios",
+        "commit": "e9c14fc86c19d0ae803f6b4f0cb318e6c94b1787",
+        "sha256": "88b5383fc2f9d6aaa410b0f5c6bd6d57d62b07c7ef5dc79b4e238ce91d64d6fc"
+      },
+      {
+        "id": "lodash-lodash",
+        "repository": "lodash/lodash",
+        "commit": "2b5e6f7399a7b48005140b5d5c6bc6c0e62919a8",
+        "sha256": "f8ea883685909c1248fc51b12575fa93ff607d217ff62ea7ed5d810337892e1f"
+      }
+    ],
+    "dpkg-status-inventory-v1": [
+      {
+        "id": "memcached",
+        "reference": "docker.io/library/memcached@sha256:f82170c338e4fd8de9818fc97eb22df6be91f4568ab174cfe649d034ff3dcfa1",
+        "platform": "linux/amd64",
+        "statusSha256": "f97b4c31b7484c0072ca43a1d3da0a847ffd3298dd177ff40d7658e3413a2eff",
+        "installed": 93,
+        "inventorySha256": "320d0ac9342b98b29c8b06503239ab0abe909ac397ca67e95e750e7a40070a45"
+      },
+      {
+        "id": "httpd",
+        "reference": "docker.io/library/httpd@sha256:cc4c94eb4e9c3d94ac2147cb9ce8057096362de83fa12b7aeecd4c0c3d5d1f21",
+        "platform": "linux/amd64",
+        "statusSha256": "c1404ff6d0ca011618df25ac3b1b5e816f240f6db8025b982504d045b3d8ec05",
+        "installed": 116,
+        "inventorySha256": "e9ec78e6fda98795599950753b96ef1eaa17c76b79d0d754134340a7bd449efb"
+      },
+      {
+        "id": "haproxy",
+        "reference": "docker.io/library/haproxy@sha256:ea333907b42acad3ef6e538399c2724b508cc1f443ca258b0949eadea68d28fe",
+        "platform": "linux/amd64",
+        "statusSha256": "066fd058d1d404f8bb8e39fec52a3b31bff70c81549bd2dbb9182e435570e9c7",
+        "installed": 92,
+        "inventorySha256": "f87ff3b2d8020b87cfb21f468861f82b805dc22f375af7b61becc625c5c3077f"
+      },
+      {
+        "id": "caddy",
+        "reference": "docker.io/library/caddy@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83",
+        "platform": "linux/amd64",
+        "statusSha256": null
+      }
+    ]
+  }
+}
