@@ -161,14 +161,13 @@ def installed_edges(actual):
     for owner, kind, target in actual['edges']:
         if not owner:
             continue
-        field, condition = {
-            'prod': ('dependencies', ''),
-            'peer': ('peerDependencies', 'peer && '),
-            'optional': ('optionalDependencies', 'optional && '),
-        }[kind]
+        field = {'prod': 'dependencies', 'peer': 'peerDependencies', 'optional': 'optionalDependencies'}[kind]
         name = target.split('/')[-1]
-        condition += 'constraint=(^1.0.0)' if name == 'shared' else 'resolution=ancestor_lookup'
-        yield owner, target, 'depends_on', condition, f'/{field}/{name}'
+        # npm selected a matching private shared@1.1.0 for each ^1.0.0 request.
+        conditions = [] if kind == 'prod' else [kind]
+        if target != f'{owner}/node_modules/{name}':
+            conditions.append('resolution=ancestor_lookup')
+        yield owner, target, 'depends_on', ' && '.join(conditions), f'/{field}/{name}'
 
 
 def check_image(doc, actual, files, digest, omitted):

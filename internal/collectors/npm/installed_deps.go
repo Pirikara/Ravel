@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"deps.dev/util/semver"
@@ -136,7 +137,11 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: record.Component.Name})
 						continue
 					}
-					conditions = append(conditions, "constraint=("+specifier+")")
+					// A satisfied range on a physical child establishes a
+					// manifest dependency. Keep every other condition intact.
+					if !known || len(conditions) != 0 || !directInstalledCaret(record.MetadataPath, &target, name, specifier) {
+						conditions = append(conditions, "constraint=("+specifier+")")
+					}
 					if !known {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: record.Component.Name})
 					}
@@ -156,6 +161,35 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 			}
 		}
 	}
+}
+
+// Only promote a checked ^M.m.p for the requester's own node_modules.
+// The resolver also reports some store, symlink and system lookups as direct.
+func directInstalledCaret(requester string, target *InstalledRecord, name, specifier string) bool {
+	lower, ok := strings.CutPrefix(specifier, "^")
+	if !ok || !plainNodeVersion(lower) || !plainNodeVersion(target.Component.Version) {
+		return false
+	}
+	return strings.Contains("/"+requester, "/node_modules/") &&
+		!IsPnpmStorePackagePath(requester) &&
+		target.MetadataPath == path.Join(path.Dir(requester), "node_modules", name, "package.json")
+}
+
+// The range parser accepts spellings npm rejects, including leading zeros.
+// Leave room for npm to increment a component for the exclusive upper bound.
+func plainNodeVersion(version string) bool {
+	const maxSafeInteger = 1<<53 - 1
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		n, err := strconv.ParseUint(part, 10, 53)
+		if err != nil || n == maxSafeInteger || len(part) > 1 && part[0] == '0' {
+			return false
+		}
+	}
+	return true
 }
 
 // Keep unsupported ranges and non-semver package versions unverified.

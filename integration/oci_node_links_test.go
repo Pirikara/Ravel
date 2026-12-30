@@ -124,6 +124,49 @@ func TestOCIPnpmHiddenHoist(t *testing.T) {
 	}
 }
 
+func TestOCINodeInstalledCaretExports(t *testing.T) {
+	const base = "app/node_modules/"
+	const child = base + "consumer/node_modules/"
+	const leaf = `{"name":"@demo/leaf","version":"1.3.0"}`
+	entries := []ociTestEntry{
+		{name: base + "consumer/package.json", data: []byte(`{"name":"consumer","version":"1.0.0","dependencies":{"@demo/leaf":"^1.2.0","common":"^2.0.0"},"optionalDependencies":{"extra":"^1.0.0"}}`)},
+		{name: child + "@demo/leaf/package.json", data: []byte(leaf)},
+		{name: base + "@demo/leaf/package.json", data: []byte(leaf)},
+		{name: child + "extra/package.json", data: []byte(`{"name":"extra","version":"1.2.0"}`)},
+		{name: base + "common/package.json", data: []byte(`{"name":"common","version":"2.2.0"}`)},
+	}
+	layout := ociTestLayout(t)
+	ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+	doc, output, code := ociTestScan(t, layout)
+	if code != 0 || len(doc.Components) != len(entries) {
+		t.Fatalf("scan failed: code=%d output=%s", code, output)
+	}
+	ids := map[string]string{}
+	for _, c := range doc.Components {
+		_, location, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
+		ids[location] = c.ID
+	}
+	want := map[string]struct{ condition, pointer string }{
+		ids[child+"@demo/leaf/package.json"]: {"", "/dependencies/@demo~1leaf"},
+		ids[child+"extra/package.json"]:      {"optional && constraint=(^1.0.0)", "/optionalDependencies/extra"},
+		ids[base+"common/package.json"]:      {"resolution=ancestor_lookup && constraint=(^2.0.0)", "/dependencies/common"},
+	}
+	for _, e := range doc.Edges {
+		if e.From != ids[base+"consumer/package.json"] {
+			continue
+		}
+		w, ok := want[e.To]
+		if !ok || e.Kind != "depends_on" || e.Condition != w.condition || e.Evidence.Pointer != w.pointer {
+			t.Fatalf("unexpected installed edge: %+v", e)
+		}
+		delete(want, e.To)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing installed edges: %v", want)
+	}
+	checkImageExports(t, layout, doc)
+}
+
 // The closest package shadows matching versions further up the tree.
 // A version conflict must not produce a manifest edge to either target.
 func TestOCINodeInstalledRangeConflict(t *testing.T) {
