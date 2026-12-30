@@ -64,6 +64,50 @@ def conan_qualifiers(raw, name, version):
     return {'user': user, 'channel': channel, 'rrev': rev} if user else {'rrev': rev}
 
 
+def installed_linux_identity(case, family, name, version, read_input):
+    """Require a vendor, release and unique architecture from the authored rootfs."""
+    vendor, database, fields = {
+        'deb': ('debian', 'var/lib/dpkg/status', ('Package', 'Version', 'Architecture')),
+        'apk': ('alpine', 'lib/apk/db/installed', ('P', 'V', 'A')),
+    }[family]
+    target = case['descriptor']['target']
+    if target.get('layout') != 'rootfs':
+        return None
+    paths = {f['path'].removeprefix(target['directory'] + '/') for f in target.get('files', [])}
+    if not {database, 'etc/os-release'} <= paths:
+        return None
+
+    release = defaultdict(list)
+    for line in read_input('etc/os-release').splitlines():
+        key, sep, value = line.partition('=')
+        if sep and key in {'ID', 'VERSION_ID'}:
+            if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+                value = value[1:-1]
+            release[key].append(value)
+    releases = release['VERSION_ID']
+    if release['ID'] != [vendor] or len(releases) != 1 or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', releases[0]):
+        return None
+
+    architectures = []
+    name_field, version_field, arch_field = fields
+    for stanza in re.split(r'\n[ \t]*\n', read_input(database)):
+        record = defaultdict(list)
+        for line in stanza.splitlines():
+            key, sep, value = line.partition(':')
+            if sep and key in fields:
+                record[key].append(value.strip())
+        if name not in record[name_field] or version not in record[version_field]:
+            continue
+        arch = record[arch_field]
+        if (record[name_field] != [name] or record[version_field] != [version] or
+                len(arch) != 1 or not re.fullmatch(r'[a-z0-9_-]+', arch[0])):
+            return None
+        architectures.extend(arch)
+    if len(architectures) != 1:
+        return None
+    return vendor, releases[0], architectures[0]
+
+
 def expected(case, pop, package, record, read_input):
     """Return the identifier, '' for required absence, or None for a missing rule."""
     cid, family = case['descriptor']['id'], pop['ecosystem']
@@ -148,10 +192,7 @@ def expected(case, pop, package, record, read_input):
             return None
         family, name, q = 'generic', 'helm/' + name, {}
     elif family in {'deb', 'apk'}:
-        # os-release plus the package's native Architecture / A field.
-        distro = {'dpkg-epoch-status-contract': ('debian', '12', 'all'),
-                  'apk-fuzzy-boundary-contract': ('alpine', '3.22', 'aarch64'),
-                  'apk-v2-installed-records-contract': ('alpine', '3.21', 'aarch64')}.get(cid)
+        distro = installed_linux_identity(case, family, name, version, read_input)
         if not distro:
             return None
         vendor, release, arch = distro

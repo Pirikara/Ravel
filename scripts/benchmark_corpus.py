@@ -693,7 +693,14 @@ def root_dependencies_metric(doc, pairs, pop, gold):
             continue
         if pop['ecosystem'] == 'maven':
             scopes = re.findall(r'(?:^| && )scope=([^& ]+)(?=$| && )',condition)
-            if len(set(scopes))>1 or any(s not in {'compile','runtime','test','provided','system'} for s in scopes):
+            saved_tree = edge.get('evidence', {}).get('collector') == 'maven-tree'
+            if saved_tree and not scopes:
+                # Ordinary saved-tree edges carry compile/runtime on the component.
+                match = re.fullmatch(r'scopes=(compile|runtime)', components[edge['to']].get('context', ''))
+                if match:
+                    scopes = [match[1]]
+            if ((saved_tree and not scopes) or len(set(scopes)) > 1 or
+                    any(s not in {'compile', 'runtime', 'test', 'provided', 'system'} for s in scopes)):
                 unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
                 continue
             got.add((pairs[edge['to']],'maven',scopes[0] if scopes else 'compile'))

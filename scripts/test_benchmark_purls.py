@@ -22,6 +22,43 @@ def check(case, doc):
 
 
 class PURLTests(unittest.TestCase):
+    def test_rootfs_purls_follow_distribution_and_matching_database_record(self):
+        inputs = [
+            ('deb', 'dpkg-status', 'debian', '12', 'var/lib/dpkg/status',
+             'Package: sample\nVersion: 2:1.2-3\nArchitecture: arm64\n', '2:1.2-3', 'arm64'),
+            ('apk', 'apk-installed', 'alpine', '3.21', 'lib/apk/db/installed',
+             'P:sample\nV:1.2-r0\nA:aarch64\n', '1.2-r0', 'aarch64'),
+        ]
+        for family, collector, vendor, release, database, record, version, arch in inputs:
+            with self.subTest(family=family), tempfile.TemporaryDirectory() as directory:
+                purl = f'pkg:{family}/{vendor}/sample@{version}?arch={arch}&distro={vendor}-{release}'
+                case, doc = fixture(family, 'sample', version, collector, purl)
+                case['home'] = Path(directory)
+                case['expected']['populations'][0]['lifecycle'] = 'installed-metadata'
+                target = case['descriptor']['target']
+                target.update(layout='rootfs', files=[])
+
+                def set_input(path, raw):
+                    filename = 'input/' + path
+                    file = case['home'] / filename
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    data = raw.encode()
+                    file.write_bytes(data)
+                    target['files'][:] = [r for r in target['files'] if r['path'] != filename]
+                    target['files'].append({'path': filename, 'sha256': hashlib.sha256(data).hexdigest()})
+
+                set_input('etc/os-release', f'ID={vendor}\nVERSION_ID="{release}"\n')
+                set_input(database, record)
+                doc['components'][0]['evidence'][0]['inputPath'] = 'oci:layer!/' + database
+                self.assertEqual(check(case, doc)['status'], 'passed')
+                doc['components'][0]['purl'] = purl.replace(arch, 'wrong')
+                detail = check(case, doc)
+                self.assertEqual(detail['metrics']['purls']['differences'][0]['reason'], 'wrong_purl')
+                doc['components'][0]['purl'] = purl
+                set_input(database, record + '\n' + record.replace(arch, 'amd64'))
+                detail = check(case, doc)
+                self.assertEqual(detail['metrics']['purls']['differences'][0]['reason'], 'undefined_expectation')
+
     def test_installed_gem_uses_hashed_spec_platform_without_lock(self):
         for platform in ['ruby', 'arm64-linux']:
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as root:

@@ -291,7 +291,10 @@ the per-population counts and differences.
 The pinned [RPM](https://github.com/package-url/purl-spec/blob/main/types/rpm-definition.json)
 and [DEB](https://github.com/package-url/purl-spec/blob/main/types/deb-definition.json)
 fixtures without a vendor must omit the PURL. Neither their file names nor
-their package formats identify a distribution. The local shard and the gemspec
+their package formats identify a distribution. For Debian and Alpine rootfs
+fixtures, the scorer reads the vendor and release from the hashed
+`etc/os-release` and the architecture from the matching installed record.
+The local shard and the gemspec
 with an unresolved project version also lack evidence for a remote package ID.
 
 For a full Git commit and repository URL, expect a `vcs_url` qualifier.
