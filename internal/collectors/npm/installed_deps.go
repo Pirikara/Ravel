@@ -122,6 +122,15 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					continue
 				}
 				specifier := strings.TrimSpace(dependencies[name])
+				exact := installedNodeExactVersion.MatchString(specifier)
+				wildcard := specifier == "*" || specifier == ""
+				versionRange := !exact && !wildcard && len(specifier) <= 128 && installedNodeSafeRange.MatchString(specifier)
+				var rangeMatches, rangeKnown bool
+				if versionRange {
+					rangeMatches, rangeKnown = installedNodeRangeMatches(specifier, target.Component.Version)
+				}
+				satisfiedCaret := rangeKnown && rangeMatches && plainInstalledCaret(specifier, target.Component.Version)
+
 				var conditions []string
 				if field == "optionalDependencies" {
 					conditions = append(conditions, "optional")
@@ -129,9 +138,10 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					conditions = append(conditions, "peer")
 				}
 				if !direct {
-					exact := field == "dependencies" && location == target.MetadataPath &&
-						target.Component.Name == name && specifier == target.Component.Version && plainNodeVersion(specifier)
-					if !exact || !inNpmAncestorTree(byPath, linkedManifests, pnpmModules, record.MetadataPath, location, name) {
+					satisfiedPin := exact && specifier == target.Component.Version && plainNodeVersion(specifier)
+					eligible := field == "dependencies" && location == target.MetadataPath &&
+						target.Component.Name == name && (satisfiedPin || satisfiedCaret)
+					if !eligible || !inNpmAncestorTree(byPath, linkedManifests, pnpmModules, record.MetadataPath, location, name) {
 						conditions = append(conditions, "resolution=ancestor_lookup")
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_resolution_unverified", Name: name, Scope: record.Component.Name})
 					}
@@ -141,24 +151,24 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_package_alias_unverified", Name: name, Scope: record.Component.Name})
 				}
 				switch {
-				case installedNodeExactVersion.MatchString(specifier):
+				case exact:
 					if specifier != target.Component.Version {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: record.Component.Name})
 						continue
 					}
-				case specifier == "*" || specifier == "":
-				case len(specifier) <= 128 && installedNodeSafeRange.MatchString(specifier):
-					matches, known := installedNodeRangeMatches(specifier, target.Component.Version)
-					if known && !matches {
+				case wildcard:
+				case versionRange:
+					if rangeKnown && !rangeMatches {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: record.Component.Name})
 						continue
 					}
-					// A satisfied range on a physical child establishes a
-					// manifest dependency. Keep every other condition intact.
-					if !known || len(conditions) != 0 || !directInstalledCaret(record.MetadataPath, target, name, specifier) {
+					// Ancestor candidates without a condition have already
+					// passed the tree and version checks above.
+					if !satisfiedCaret || len(conditions) != 0 ||
+						(direct && !physicalInstalledChild(record.MetadataPath, target, name)) {
 						conditions = append(conditions, "constraint=("+specifier+")")
 					}
-					if !known {
+					if !rangeKnown {
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: record.Component.Name})
 					}
 				default:
@@ -212,13 +222,14 @@ func inNpmAncestorTree(byPath map[string]*InstalledRecord, linkedManifests, pnpm
 	}
 }
 
-// Only promote a checked ^M.m.p for the requester's own node_modules.
-// The resolver also reports some store, symlink and system lookups as direct.
-func directInstalledCaret(requester string, target *InstalledRecord, name, specifier string) bool {
+// Limit caret declarations to the numeric syntax validated against npm.
+func plainInstalledCaret(specifier, version string) bool {
 	lower, ok := strings.CutPrefix(specifier, "^")
-	if !ok || !plainNodeVersion(lower) || !plainNodeVersion(target.Component.Version) {
-		return false
-	}
+	return ok && plainNodeVersion(lower) && plainNodeVersion(version)
+}
+
+// The resolver also reports some store, symlink and system lookups as direct.
+func physicalInstalledChild(requester string, target *InstalledRecord, name string) bool {
 	return strings.Contains("/"+requester, "/node_modules/") &&
 		!IsPnpmStorePackagePath(requester) &&
 		target.MetadataPath == path.Join(path.Dir(requester), "node_modules", name, "package.json")

@@ -2,6 +2,7 @@ package npm
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
@@ -18,7 +19,13 @@ func TestInstalledCaretConditions(t *testing.T) {
 		{"zero minor", "dependencies", "^0.0.1", "0.0.1", ""},
 		{"optional", "optionalDependencies", "^1.2.0", "1.2.0", "optional && constraint=(^1.2.0)"},
 		{"peer", "peerDependencies", "^1.2.0", "1.2.0", "peer && constraint=(^1.2.0)"},
-		{"hoisted", "dependencies", "^1.2.0", "1.2.0", "resolution=ancestor_lookup && constraint=(^1.2.0)"},
+		{"hoisted", "dependencies", "^1.2.0", "1.3.0", ""},
+		{"hoisted peer", "peerDependencies", "^1.2.0", "1.2.0", "peer && resolution=ancestor_lookup && constraint=(^1.2.0)"},
+		{"hoisted optional", "optionalDependencies", "^1.2.0", "1.2.0", "optional && resolution=ancestor_lookup && constraint=(^1.2.0)"},
+		{"hoisted leading zero", "dependencies", "^01.0.0", "1.2.0", "resolution=ancestor_lookup && constraint=(^01.0.0)"},
+		{"hoisted partial", "dependencies", "^1", "1.2.0", "resolution=ancestor_lookup && constraint=(^1)"},
+		{"hoisted upper bound overflow", "dependencies", "^9007199254740991.0.0", "9007199254740991.0.0", "resolution=ancestor_lookup && constraint=(^9007199254740991.0.0)"},
+		{"hoisted prerelease", "dependencies", "^1.2.0-alpha", "1.2.0-beta", "resolution=ancestor_lookup && constraint=(^1.2.0-alpha)"},
 		{"different name", "dependencies", "^1.2.0", "1.2.0", "alias=unverified && constraint=(^1.2.0)"},
 		{"symlink", "dependencies", "^1.2.0", "1.2.0", "constraint=(^1.2.0)"},
 		{"leading zero", "dependencies", "^01.0.0", "1.2.0", "constraint=(^01.0.0)"},
@@ -44,11 +51,12 @@ func TestInstalledCaretConditions(t *testing.T) {
 			switch tc.label {
 			case "different name":
 				child.Component.Name = "other"
-			case "hoisted":
-				child.MetadataPath = base + "leaf/package.json"
 			case "symlink":
 				child.MetadataPath = "another/node_modules/leaf/package.json"
 				aliases[nested] = child.MetadataPath
+			}
+			if strings.HasPrefix(tc.label, "hoisted") {
+				child.MetadataPath = base + "leaf/package.json"
 			}
 			var doc model.Document
 			LinkInstalledDependencies(&doc, []InstalledRecord{parent, child}, aliases, nil)
