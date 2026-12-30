@@ -84,12 +84,19 @@ func TestArchiveDiscoveryWithNestedNpmBundles(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
+	if hasArchiveIssue(doc, "archive_inventory_partial") {
+		t.Fatalf("manifest-only npm package left the inventory partial: %s", data)
+	}
 	names := map[string]string{}
 	parents := map[string]string{}
 	for _, c := range doc.Components {
 		names[c.ID] = c.Name
 		if c.Name == "@a/lib" && (c.PURL != "pkg:npm/%40a/lib@2.0.0" || c.PURLBasis != "ecosystem_inferred") {
 			t.Fatalf("bundled npm package lost its identity: %#v", c)
+		}
+		if c.Name == "empty" && (c.PURL != "pkg:npm/empty@4.0.0" || len(c.Evidence) != 1 ||
+			c.Evidence[0].Pointer != "/package/node_modules/empty/package.json") {
+			t.Fatalf("manifest-only npm package lost its identity or evidence: %#v", c)
 		}
 		if c.Name == "outer" && (len(c.ArchiveReferences) != 1 || c.ArchiveReferences[0].Name != "other") {
 			t.Fatal(c)
@@ -101,7 +108,26 @@ func TestArchiveDiscoveryWithNestedNpmBundles(t *testing.T) {
 		}
 		parents[names[e.To]] = names[e.From]
 	}
-	if len(names) != 3 || len(doc.Edges) != 2 || parents["inner"] != "@a/lib" || parents["@a/lib"] != "outer" || !hasArchiveIssue(doc, "archive_inventory_partial") {
+	if len(names) != 4 || len(doc.Edges) != 3 || parents["inner"] != "@a/lib" || parents["@a/lib"] != "outer" || parents["empty"] != "outer" {
+		t.Fatal(string(data))
+	}
+}
+
+func TestNpmArchivePayloadWithoutManifestRemainsPartial(t *testing.T) {
+	root := t.TempDir()
+	archive := writeSdist(t, root, "bundle.tgz",
+		sdistMember{"package/package.json", `{"name":"outer","version":"1.0.0"}`},
+		sdistMember{"package/node_modules/empty/package.json", `{"name":"empty","version":"4.0.0"}`},
+		sdistMember{"package/node_modules/unknown/index.js", "module.exports = 1"})
+	data, err := exec.Command(executable, "scan", archive, "--format", "ravel-json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc model.Document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Components) != 2 || len(doc.Edges) != 1 || !hasArchiveIssue(doc, "archive_inventory_partial") {
 		t.Fatal(string(data))
 	}
 }
