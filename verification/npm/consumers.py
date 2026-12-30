@@ -5,27 +5,13 @@
 """Replay the pinned npm graphs through two independent SBOM readers."""
 import argparse
 from collections import Counter
-from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 
-from cyclonedx.model.bom import Bom
-from spdx_tools.spdx.parser.parse_anything import parse_file
-
-from test_graph import CASES, expected, lock, pointer, unique
-
-MARKER = 'ravel:conditionalEdge'
-
-
-def check(ok, label):
-    if not ok:
-        raise ValueError(label)
-
-
-def read(path):
-    return json.loads(path.read_bytes(), object_pairs_hook=unique)
+from readers import check, cyclonedx, identifier, project, read, spdx
+from test_graph import CASES, expected, lock, pointer
 
 
 def native(case, doc):
@@ -48,54 +34,11 @@ def native(case, doc):
     return ids, nodes, edges
 
 
-def cyclonedx(path):
-    bom = Bom.from_json(read(path))
-    nodes, edges = [], []
-    for component in [bom.metadata.component, *bom.components]:
-        ref = str(component.bom_ref)
-        nodes.append((ref, component.name, component.version or ''))
-        for prop in component.properties:
-            if prop.name == MARKER:
-                annotation = json.loads(prop.value, object_pairs_hook=unique)
-                edges.append((ref, annotation['to'], annotation['kind'], annotation['condition']))
-    for dep in bom.dependencies:
-        edges.extend((str(dep.ref), str(child.ref), '', '') for child in dep.dependencies)
-    return nodes, edges
-
-
-def spdx(path):
-    doc = parse_file(str(path))
-    nodes = [(p.spdx_id, p.name, p.version or '') for p in doc.packages]
-    edges = []
-    for rel in doc.relationships:
-        source, target = rel.spdx_element_id, rel.related_spdx_element_id
-        kind = rel.relationship_type.name
-        if kind == 'DESCRIBES':
-            check(source == doc.creation_info.spdx_id and target == 'SPDXRef-Root', 'described root')
-        elif kind == 'DEPENDS_ON':
-            edges.append((source, target, '', ''))
-        else:
-            check(kind == 'OTHER' and rel.comment.startswith(MARKER+'='), 'unexpected relationship')
-            annotation = json.loads(rel.comment.split('=', 1)[1], object_pairs_hook=unique)
-            edges.append((source, target, annotation['kind'], annotation['condition']))
-    return nodes, edges
-
-
-def identifier(fmt, ref):
-    if fmt == 'cyclonedx-json':
-        return ref
-    if ref == 'root':
-        return 'SPDXRef-Root'
-    return 'SPDXRef-Package-' + sha256(ref.encode()).hexdigest()
-
-
 def verify(fmt, graph, report, imported):
     _, nodes, edges = graph
     actual, relations = imported
-    expected_nodes = [(identifier(fmt, ref), name, version) for ref, name, version in nodes]
+    expected_nodes, mapping = project(fmt, nodes, edges)
     check(Counter(actual) == Counter(expected_nodes), 'imported occurrences')
-    mapping = [(identifier(fmt, source), identifier(fmt, target), kind if condition else '', condition)
-               for source, target, kind, condition in edges]
     check(Counter(relations) == Counter(mapping), 'imported relationships')
     losses = [x['count'] for x in report.get('outputLosses', []) if x['code'] == 'conditional_edges_annotated']
     count = sum(bool(condition) for _, _, _, condition in edges)

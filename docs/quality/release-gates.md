@@ -42,7 +42,8 @@ as `dpkg-verifier-linux-amd64` for 14 days. Use the latter for verification.
 
 The manual CI input `quality_evaluation` adds the
 [inventory pilot and independent reader suite](../../verification/applicability/README.md)
-and [paired npm graph comparisons](../../verification/applicability/npm-graphs.md).
+and [paired npm graph comparisons](../../verification/applicability/npm-graphs.md)
+through native output, standard exports and independent readers.
 It defaults to off. A measurement failure or disagreement requires
 investigation in that run. The ordinary PR job tests the accounting and
 report checks offline. Release requirements are unchanged.

@@ -152,7 +152,7 @@ jobs:
             "$RUNNER_TEMP/unpacked/dpkg-verifier/ravel-verify" --fetch \
             --npm-root "$RUNNER_TEMP/npm-replay/package" --inputs "$RUNNER_TEMP/quality-inputs" \
             --output "$RUNNER_TEMP/quality-results" | tee -a "$GITHUB_STEP_SUMMARY" || inventory=$?
-          python3 scripts/benchmark_npm_graphs.py "$RUNNER_TEMP/ravel-dpkg" --fetch \
+          "$uv" run scripts/benchmark_npm_graphs.py "$RUNNER_TEMP/ravel-dpkg" --fetch --consumers \
             --npm-root "$RUNNER_TEMP/npm-replay/package" --pilot-inputs "$RUNNER_TEMP/quality-inputs" \
             --inputs "$RUNNER_TEMP/graph-inputs" --output "$RUNNER_TEMP/graph-results" | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$((readers || inventory))"

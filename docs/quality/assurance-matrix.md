@@ -8,7 +8,9 @@ is a recommended next step, with priority set by the [strategy](strategy.md#inve
 The [inventory and reader checks](../../verification/applicability/README.md)
 cover the two formal profiles and both standard exports on fixed npm graphs.
 The [npm graph checks](../../verification/applicability/npm-graphs.md)
-compare locks with and without the root manifest.
+compare locks with and without the root manifest. The manual evaluation
+[follows those graphs through both exports](../../verification/applicability/npm-graphs.md#follow-the-graph-through-both-exports)
+and checks the coverage reports and the facts recovered by each reader.
 
 ## From input to native facts
 

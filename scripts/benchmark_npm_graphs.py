@@ -1,6 +1,11 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["cyclonedx-python-lib==11.5.0", "spdx-tools==0.8.3"]
+# ///
 """Compare isolated lock and lock-plus-manifest scans against npm's virtual graph."""
 import argparse
 from collections import Counter
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -10,6 +15,7 @@ import tempfile
 
 from applicability_inputs import FILES, MAX_BYTES, NPM, fetch_npm_file, load, require, selection, sha, unique
 from benchmark_applicability import PILOT, digest, inventory, placement_diff, pointer
+import npm_exports
 
 LOCK, MANIFEST = FILES[NPM], 'package.json'
 MODES = ('lock', 'paired')
@@ -78,7 +84,21 @@ def compare_graph(observation, subject, raw, manifest):
                 unresolved=sorted(i['name'] for i in doc['coverage']['issues'] if i['code'] == 'unresolved_dependency'))
 
 
-def compare(cli, npm_root, folder, raw, manifest):
+def export_reference(obs, doc):
+    # Only use these bindings after the native graph and its evidence match.
+    ids = {pointer(''): 'root'}
+    for component in doc['components']:
+        ev, = [e for e in component['evidence'] if e['collector'] == 'npm-lock']
+        ids[ev['pointer']] = component['id']
+    root = doc.get('root') or {}
+    nodes = [('root', root.get('name') or doc['project'], root.get('version', ''))]
+    nodes.extend((ids[pointer(path)], name, version) for path, name, version in obs['rows'])
+    edges = [(ids[source], ids[target], role, condition)
+             for source, target, role, condition in set(projected(*edge) for edge in obs['edges'])]
+    return nodes, edges
+
+
+def compare(cli, npm_root, folder, raw, manifest, *, consumers=False):
     # Neither reader can see the other reader's output or a sibling project.
     def read(cmd, name):
         with tempfile.TemporaryDirectory() as tmp:
@@ -98,11 +118,24 @@ def compare(cli, npm_root, folder, raw, manifest):
     diff = compare_graph(obs, subject, raw, manifest)
     (folder/'differences.json').write_text(json.dumps(diff, indent=2)+'\n')
     mismatch = any(d['missing'] or d['extra'] for d in (diff, diff['placements']))
-    return dict(status='mismatch' if mismatch else 'match', subjectSha256=sha(subject),
-                observationSha256=sha(reference), npm=obs['npm'], arborist=obs['arborist'], node=obs['node'],
-                placements=diff['placements']['expected'], matchedPlacements=diff['placements']['matched'],
-                expected=diff['expected'], reported=diff['reported'], matched=diff['matched'],
-                unmatched=len(diff['unmatched']), unresolved=len(diff['unresolved']))
+    result = dict(status='mismatch' if mismatch else 'match', subjectSha256=sha(subject),
+                  observationSha256=sha(reference), npm=obs['npm'], arborist=obs['arborist'], node=obs['node'],
+                  placements=diff['placements']['expected'], matchedPlacements=diff['placements']['matched'],
+                  expected=diff['expected'], reported=diff['reported'], matched=diff['matched'],
+                  unmatched=len(diff['unmatched']), unresolved=len(diff['unresolved']))
+    if consumers and not mismatch:
+        doc = inventory.decode(subject)
+        nodes, edges = export_reference(obs, doc)
+        result['exports'] = {}
+        for fmt in npm_exports.FORMATS:
+            report = (folder/(fmt+'-report.json')).resolve()
+            try:
+                read([cli, 'scan', LOCK, '--format', fmt, '--report', report], fmt)
+                outcome = npm_exports.evaluate(fmt, folder/(fmt+'.json'), report, nodes, edges, doc['coverage'])
+            except (OSError, subprocess.SubprocessError) as exc:
+                outcome = dict(status='failed', reason=str(exc))
+            result['exports'][fmt] = outcome
+    return result
 
 
 def evaluate(args, group, case, mode):
@@ -125,7 +158,7 @@ def evaluate(args, group, case, mode):
         require(path.stat().st_size <= MAX_BYTES, 'oversized manifest')
         manifest = path.read_bytes()
         require(sha(manifest) == case['manifestSha256'], 'companion digest mismatch')
-    return compare(args.ravel, args.npm_root, folder, raw, manifest)
+    return compare(args.ravel, args.npm_root, folder, raw, manifest, consumers=args.consumers)
 
 
 def summarize(rows):
@@ -142,6 +175,7 @@ def main():
     parser.add_argument('--inputs', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--fetch', action='store_true')
+    parser.add_argument('--consumers', action='store_true', help='Check both exports with pinned readers via uv')
     parser.add_argument('--pilot-inputs', type=Path, help='Reuse pinned pilot locks during fetch')
     parser.add_argument('--group', choices=[*GROUPS, 'all'], default='all')
     args = parser.parse_args()
@@ -159,6 +193,10 @@ def main():
     cases = {c['id']: c for group in groups.values() for c in group}
     report = dict(schemaVersion=1, scannerSha256=digest(args.ravel), pinsSha256=sha(pins),
                   cases=cases, rows=rows, complete=False)
+    if args.consumers:
+        report['readers'] = {pkg: importlib.metadata.version(pkg) for pkg in ('cyclonedx-python-lib', 'spdx-tools')}
+        for row in rows:
+            row['exports'] = {fmt: dict(status='pending') for fmt in npm_exports.FORMATS}
 
     def save():
         tmp = args.output/'summary.tmp'
@@ -171,8 +209,11 @@ def main():
             row.update(evaluate(args, row['group'], cases[row['id']], row['mode']))
         except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError, subprocess.SubprocessError) as exc:
             row.update(status='failed', reason=str(exc))
+        if args.consumers and row['status'] != 'match':
+            row['exports'] = {fmt: dict(status='blocked') for fmt in npm_exports.FORMATS}
         save()
-    report['complete'] = all(r['status'] != 'failed' for r in rows)
+    statuses = {item['status'] for row in rows for item in (row, *row.get('exports', {}).values())}
+    report['complete'] = statuses <= {'match', 'mismatch'}
     report['groups'] = {}
     print('\n## npm graph comparison with Arborist\n')
     print('| Group | Mode | Selected | Matched | Mismatched | Failed | Matched / expected edges | Reported |')
@@ -185,10 +226,21 @@ def main():
             counts = totals['outcomes']
             print(f"| {g} | {mode} | {len(group)} | {counts['match']} | {counts['mismatch']} | "
                   f"{counts['failed']} | {totals['matched']} / {totals['expected']} | {totals['reported']} |")
+    if args.consumers:
+        print('\n## npm export and reader checks\n')
+        print('| Mode | Format | Selected | Matched | Mismatched | Failed | Blocked by native check |')
+        print('| --- | --- | ---: | ---: | ---: | ---: | ---: |')
+        report['exports'] = {}
+        for mode in MODES:
+            for fmt in npm_exports.FORMATS:
+                counts = Counter(r['exports'][fmt]['status'] for r in rows if r['mode'] == mode)
+                report['exports'][mode+'/'+fmt] = dict(selected=counts.total(), outcomes=counts)
+                print(f"| {mode} | {fmt} | {counts.total()} | {counts['match']} | {counts['mismatch']} | "
+                      f"{counts['failed']} | {counts['blocked']} |")
     save()
     if not report['complete']:
         return 1
-    return 2 if any(r['status'] == 'mismatch' for r in rows) else 0
+    return 2 if 'mismatch' in statuses else 0
 
 
 if __name__ == '__main__':
