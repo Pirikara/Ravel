@@ -252,6 +252,7 @@ func (w imageInventory) spdx(b imageSPDX) error {
 }
 
 func TestOCIModelLayers(t *testing.T) {
+	t.Parallel()
 	runImageModel(t, "layers", 4096, []string{"012", "012", "012", "012", "012", "012"}, []string{"layered", "reversed-gzip", "flat"}, func(layout string, index int, row, variant string) error {
 		doc, err := modelImage(t, layout, renderImageLayers(index, variant)...)
 		if err != nil {
