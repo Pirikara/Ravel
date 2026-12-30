@@ -32,6 +32,25 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_maven_tree_ordinary_edge_uses_recorded_scope(self):
+        case = case_for([{'id': 'p', 'name': 'org.example:leaf', 'version': '1.0'}],
+                        ['root_dependencies'], family='maven', lifecycle='resolved-declaration')
+        case['expected']['populations'][0]['root_dependencies'] = [{'to': 'p', 'scope': 'maven', 'name': 'runtime'}]
+        leaf = package('leaf', 'org.example:leaf', family='maven', collector='maven-tree')
+        leaf['context'] = 'scopes=runtime'
+        edge = {'from': 'root', 'to': 'leaf', 'kind': 'direct', 'evidence': {'collector': 'maven-tree'}}
+        doc = {'schemaVersion': '0.1', 'components': [leaf], 'edges': [edge]}
+        self.assertEqual(benchmark.score_document(doc, case)[0]['status'], 'passed')
+        for value in ('', 'scopes=compile,runtime', 'scopes=provided'):
+            with self.subTest(value=value):
+                leaf['context'] = value
+                result = benchmark.score_document(doc, case)[0]
+                self.assertEqual(result['status'], 'mismatch')
+                self.assertEqual(len(result['metrics']['root_dependencies']['unclassified_scopes']), 1)
+        leaf['context'] = 'scopes=compile'
+        result = benchmark.score_document(doc, case)[0]
+        self.assertEqual(result['metrics']['root_dependencies']['extra'][0][2], 'compile')
+
     def test_dpkg_control_records_do_not_establish_installation(self):
         gold = [{'id': 'one', 'name': 'sample', 'version': '1.0'}]
         metadata = case_for(gold, family='deb', lifecycle='installed-metadata')
