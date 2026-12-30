@@ -13,11 +13,10 @@ import (
 )
 
 const (
-	nodeClient        = "pkg:npm/client@1.0.0"
-	pythonClient      = "pkg:pypi/client@1.0.0"
-	ancestorCondition = "resolution=ancestor_lookup"
-	modelSite         = "opt/venv/lib/python3.12/site-packages/"
-	modelModules      = "app/node_modules/"
+	nodeClient   = "pkg:npm/client@1.0.0"
+	pythonClient = "pkg:pypi/client@1.0.0"
+	modelSite    = "opt/venv/lib/python3.12/site-packages/"
+	modelModules = "app/node_modules/"
 )
 
 type imageSlot struct {
@@ -105,11 +104,7 @@ func expectedImageInventory(row string) imageInventory {
 		purl := fmt.Sprintf(s.purl, v)
 		paths[purl] = s.filename(v)
 		if s.client != "" {
-			condition := ""
-			if s.client == nodeClient {
-				condition = ancestorCondition
-			}
-			links[imageLink{s.client, purl, condition}]++
+			links[imageLink{s.client, purl, ""}]++
 		}
 	}
 	for purl := range paths {

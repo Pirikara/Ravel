@@ -129,7 +129,7 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 				if versionRange {
 					rangeMatches, rangeKnown = installedNodeRangeMatches(specifier, target.Component.Version)
 				}
-				satisfiedCaret := rangeKnown && rangeMatches && plainInstalledCaret(specifier, target.Component.Version)
+				satisfiedRange := rangeKnown && rangeMatches && plainInstalledRange(specifier, target.Component.Version)
 
 				var conditions []string
 				if field == "optionalDependencies" {
@@ -139,8 +139,9 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 				}
 				if !direct {
 					satisfiedPin := exact && specifier == target.Component.Version && plainNodeVersion(specifier)
+					satisfiedWildcard := specifier == "*" && plainNodeVersion(target.Component.Version)
 					eligible := field == "dependencies" && location == target.MetadataPath &&
-						target.Component.Name == name && (satisfiedPin || satisfiedCaret)
+						target.Component.Name == name && (satisfiedPin || satisfiedRange || satisfiedWildcard)
 					if !eligible || !inNpmAncestorTree(byPath, linkedManifests, pnpmModules, record.MetadataPath, location, name) {
 						conditions = append(conditions, "resolution=ancestor_lookup")
 						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_resolution_unverified", Name: name, Scope: record.Component.Name})
@@ -164,7 +165,7 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					}
 					// Ancestor candidates without a condition have already
 					// passed the tree and version checks above.
-					if !satisfiedCaret || len(conditions) != 0 ||
+					if !satisfiedRange || len(conditions) != 0 ||
 						(direct && !physicalInstalledChild(record.MetadataPath, target, name)) {
 						conditions = append(conditions, "constraint=("+specifier+")")
 					}
@@ -222,10 +223,13 @@ func inNpmAncestorTree(byPath map[string]*InstalledRecord, linkedManifests, pnpm
 	}
 }
 
-// Limit caret declarations to the numeric syntax validated against npm.
-func plainInstalledCaret(specifier, version string) bool {
-	lower, ok := strings.CutPrefix(specifier, "^")
-	return ok && plainNodeVersion(lower) && plainNodeVersion(version)
+// Limit verified ranges to one plain major or a caret or tilde on a
+// three-component version.
+func plainInstalledRange(specifier, version string) bool {
+	if strings.HasPrefix(specifier, "^") || strings.HasPrefix(specifier, "~") {
+		return plainNodeVersion(specifier[1:]) && plainNodeVersion(version)
+	}
+	return plainNodeNumber(specifier) && plainNodeVersion(version)
 }
 
 // The resolver also reports some store, symlink and system lookups as direct.
@@ -238,18 +242,22 @@ func physicalInstalledChild(requester string, target *InstalledRecord, name stri
 // The range parser accepts spellings npm rejects, including leading zeros.
 // Leave room for npm to increment a component for the exclusive upper bound.
 func plainNodeVersion(version string) bool {
-	const maxSafeInteger = 1<<53 - 1
 	parts := strings.Split(version, ".")
 	if len(parts) != 3 {
 		return false
 	}
 	for _, part := range parts {
-		n, err := strconv.ParseUint(part, 10, 53)
-		if err != nil || n == maxSafeInteger || len(part) > 1 && part[0] == '0' {
+		if !plainNodeNumber(part) {
 			return false
 		}
 	}
 	return true
+}
+
+func plainNodeNumber(part string) bool {
+	const maxSafeInteger = 1<<53 - 1
+	n, err := strconv.ParseUint(part, 10, 53)
+	return err == nil && n < maxSafeInteger && (len(part) < 2 || part[0] != '0')
 }
 
 // Keep unsupported ranges and non-semver package versions unverified.

@@ -24,7 +24,7 @@ PACKAGES = [
     dict(name='left', version=ONE, dependencies=dict(shared='^1.0.0', common='^1.0.0')),
     dict(name='right', version=ONE, dependencies=dict(shared='^1.0.0', common=ONE)),
     dict(name='plugin', version=ONE, peerDependencies=dict(host=ONE), optionalDependencies=dict(extra=ONE)),
-    dict(name='tool', version=ONE, dependencies=dict(common=ONE)),
+    dict(name='tool', version=ONE, dependencies=dict(common='*')),
     *[dict(name=name, version=ONE) for name in ('host', 'common', 'extra')],
     *[dict(name='shared', version=v) for v in (ONE, '1.1.0', '2.0.0')],
 ]
@@ -163,8 +163,8 @@ def installed_edges(actual):
             continue
         field = {'prod': 'dependencies', 'peer': 'peerDependencies', 'optional': 'optionalDependencies'}[kind]
         name = target.split('/')[-1]
-        # The fixture has matching private and hoisted caret requests and
-        # exact hoisted requests. Its other hoisted requests retain their roles.
+        # The private caret requests and hoisted caret, exact and wildcard
+        # requests in this fixture are all verified for ordinary dependencies.
         conditions = [] if kind == 'prod' else [kind]
         if kind != 'prod' and target != f'{owner}/node_modules/{name}':
             conditions.append('resolution=ancestor_lookup')
