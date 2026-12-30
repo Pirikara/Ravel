@@ -362,7 +362,7 @@ func TestOCINodeInstalledAncestorExports(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		for _, selector := range []string{"1.0.0", "^1.0.0"} {
+		for _, selector := range []string{"1.0.0", "^1.0.0", "~1.0.0", "1", "*"} {
 			t.Run(tc.name+"/"+selector, func(t *testing.T) {
 				manifest := fmt.Sprintf(`{"name":%q,"version":"1.0.0","dependencies":{"leaf":%q}}`, tc.clientName, selector)
 				entries := append([]ociTestEntry{
@@ -382,7 +382,7 @@ func TestOCINodeInstalledAncestorExports(t *testing.T) {
 				}
 				count := 0
 				wantCondition := tc.condition
-				if wantCondition != "" && strings.HasPrefix(selector, "^") {
+				if wantCondition != "" && selector != "1.0.0" && selector != "*" {
 					wantCondition += " && constraint=(" + selector + ")"
 				}
 				for _, e := range doc.Edges {
@@ -414,6 +414,8 @@ func TestOCINodeInstalledRangeConflict(t *testing.T) {
 		{"^1.2.0", "1.1.0", false},
 		{"^1.2.0", "1.3.0-rc.1", false},
 		{"^0.0.1", "0.0.2", false},
+		{"~1.2.0", "1.3.0", false},
+		{"1", "2.0.0", false},
 		{"^2.0.0 || ~3.2.1", "3.2.5", true},
 		{"^1.2.0", "1.2.0+build.2", true},
 	} {

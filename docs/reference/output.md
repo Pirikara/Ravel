@@ -75,16 +75,16 @@ The native `depends_on` edge has no condition and the two exports use
 the original selector. The edge describes an installed dependency and
 does not establish which files a runtime will load.
 
-This rule covers a caret followed by three plain decimal components and
-an installed version in the same numeric form.
-
-A regular dependency with a satisfied numeric caret range or a matching
-exact three-part numeric version can also establish a standard relationship
-through an ancestor lookup. The nearest match must be a physical, same-name
-installation in the requesting package's own npm tree. Ravel checks the
-containing package manifests and requires the destination to sit under a
-`node_modules` directory in that chain. A scope name may be part of a package
-path. A `node_modules` inside the scope directory itself is outside the chain.
+A regular dependency can also establish a standard relationship through an
+ancestor lookup. Ravel checks an exact three-part pin, a bare major version,
+or a caret or tilde with three numeric components against an installed
+version with three plain numeric components. An explicit `*` can establish
+the relationship for the same installed versions. The nearest match must be a
+physical, same-name installation in the requesting package's own npm tree.
+Ravel checks the containing package manifests and requires the destination
+to sit under a `node_modules` directory in that chain. A scope name may be
+part of a package path. A `node_modules` inside the scope directory itself is
+outside the chain.
 
 Other ranges, unverified ancestor lookups, optional or peer requests,
 aliases, pnpm trees and system lookups keep their

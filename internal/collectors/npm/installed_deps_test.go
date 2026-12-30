@@ -8,7 +8,7 @@ import (
 	"github.com/Pirikara/Ravel/internal/model"
 )
 
-func TestInstalledCaretConditions(t *testing.T) {
+func TestInstalledRangeConditions(t *testing.T) {
 	const base = "app/node_modules/"
 	const nested = base + "parent/node_modules/leaf/package.json"
 	for _, tc := range []struct {
@@ -20,6 +20,15 @@ func TestInstalledCaretConditions(t *testing.T) {
 		{"optional", "optionalDependencies", "^1.2.0", "1.2.0", "optional && constraint=(^1.2.0)"},
 		{"peer", "peerDependencies", "^1.2.0", "1.2.0", "peer && constraint=(^1.2.0)"},
 		{"hoisted", "dependencies", "^1.2.0", "1.3.0", ""},
+		{"hoisted tilde", "dependencies", "~1.2.0", "1.2.9", ""},
+		{"hoisted major", "dependencies", "1", "1.4.0", ""},
+		{"hoisted wildcard", "dependencies", "*", "1.4.0", ""},
+		{"hoisted wildcard version not verified", "dependencies", "*", "1.4.0-beta.1", "resolution=ancestor_lookup"},
+		{"hoisted wildcard peer", "peerDependencies", "*", "1.4.0", "peer && resolution=ancestor_lookup"},
+		{"hoisted empty selector", "dependencies", "", "1.4.0", "resolution=ancestor_lookup"},
+		{"hoisted major peer", "peerDependencies", "1", "1.4.0", "peer && resolution=ancestor_lookup && constraint=(1)"},
+		{"hoisted major leading zero", "dependencies", "01", "1.4.0", "resolution=ancestor_lookup && constraint=(01)"},
+		{"hoisted partial tilde", "dependencies", "~1.2", "1.2.9", "resolution=ancestor_lookup && constraint=(~1.2)"},
 		{"hoisted peer", "peerDependencies", "^1.2.0", "1.2.0", "peer && resolution=ancestor_lookup && constraint=(^1.2.0)"},
 		{"hoisted optional", "optionalDependencies", "^1.2.0", "1.2.0", "optional && resolution=ancestor_lookup && constraint=(^1.2.0)"},
 		{"hoisted leading zero", "dependencies", "^01.0.0", "1.2.0", "resolution=ancestor_lookup && constraint=(^01.0.0)"},
