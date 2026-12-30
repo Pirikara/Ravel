@@ -54,6 +54,7 @@ const (
 	maxNodeMetadataFiles               = 20000
 	maxNodeMetadataTotal               = 128 << 20
 	maxNodePackageLinks                = 20000
+	maxNodePackagePaths                = maxNodeMetadataFiles + maxNodePackageLinks
 	maxJavaArchiveFiles                = 1000
 	maxJavaArchiveTotal                = 256 << 20
 	manifestMediaType                  = "application/vnd.oci.image.manifest.v1+json"
@@ -320,6 +321,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	pipVendor := map[string]databaseState{}
 	nodeMetadata := map[string]databaseState{}
 	nodePackageLinks := map[string]string{}
+	nodePackagePaths := map[string]struct{}{}
 	rubySpecs := map[string]databaseState{}
 	rDescriptions := map[string]databaseState{}
 	wordpressHeaders := map[string]databaseState{}
@@ -472,6 +474,9 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 					break
 				}
 			}
+		}
+		for name := range nodePackagePaths {
+			markProjectPath(name)
 		}
 		for name := range javaArchives {
 			for current := name; ; current = path.Dir(current) {
@@ -760,6 +765,10 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			} else {
 				nodePackageLinks[name] = target
 			}
+		}
+		applyNodePackagePaths(nodePackagePaths, change.nodePackagePaths, change.nodePathRemovals)
+		if len(nodePackagePaths) > maxNodePackagePaths {
+			return model.Document{}, errors.New("OCI image has too many installed Node package paths")
 		}
 		for name, data := range change.python {
 			pythonMetadata[name] = databaseState{data: data, layer: layer.Digest}
@@ -1435,7 +1444,13 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	}
 	sort.Strings(nodeNames)
 	var installedNodeRecords []npm.InstalledRecord
-	var invalidNodePaths []string
+	var blockedNodePaths []string
+	for name := range nodePackagePaths {
+		manifest := name + "/package.json"
+		if _, present := nodeMetadata[manifest]; !present {
+			blockedNodePaths = append(blockedNodePaths, manifest)
+		}
+	}
 	reachableStore := map[string]bool{}
 	for _, physical := range nodeAliases {
 		reachableStore[physical] = true
@@ -1449,7 +1464,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		evidencePath := "oci:" + state.layer + "!/" + name
 		installed, err := npm.CollectInstalledPackage(state.data, evidencePath, project, name)
 		if err != nil {
-			invalidNodePaths = append(invalidNodePaths, name)
+			blockedNodePaths = append(blockedNodePaths, name)
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_installed_metadata_invalid", Name: name})
 			continue
 		}
@@ -1464,7 +1479,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			}
 		}
 	}
-	npm.LinkInstalledDependencies(&doc, installedNodeRecords, nodeAliases, invalidNodePaths)
+	npm.LinkInstalledDependencies(&doc, installedNodeRecords, nodeAliases, blockedNodePaths)
 	linkSystemNodeOwners(&doc, installedNodeRecords, dpkgLists, dpkgNodeListLimited)
 	rubyNames := make([]string, 0, len(rubySpecs))
 	for name := range rubySpecs {
@@ -2054,6 +2069,8 @@ type layerChange struct {
 	dotnetAssemblyLimited    bool
 	node                     map[string][]byte
 	nodeLinks                map[string]string
+	nodePackagePaths         map[string]struct{}
+	nodePathRemovals         map[string]struct{}
 	rubySpecs                map[string][]byte
 	rDescriptions            map[string][]byte
 	wordpressHeaders         map[string][]byte
@@ -2105,6 +2122,8 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	reader := layer.reader
 	change := layerChange{nodeRuntimeBinaries: make(map[string]nodeRuntimeBinaryState), files: map[string]databaseChange{}, osReleases: map[string]osReleaseChange{}, dpkgLists: map[string]dpkgFileListState{}, python: map[string][]byte{}, setuptoolsVendor: map[string][]byte{}, pythonEggRequirements: map[string]pythonEggRequirementsState{}, pipVendor: map[string][]byte{}, composerInstalled: map[string]composerInstalledState{}, condaMetadata: map[string]condaMetadataState{}, composerPackageManifests: map[string]composerPackageManifestState{}, dotnetDeps: map[string]dotnetDepsState{}, dotnetAssemblies: map[string]dotnetAssemblyState{}, node: map[string][]byte{}, nodeLinks: map[string]string{}, rubySpecs: map[string][]byte{}, rDescriptions: map[string][]byte{}, wordpressHeaders: map[string][]byte{}, rStartup: map[string][]byte{}, java: map[string]javaArchiveState{}, elfBinaries: map[string]elfBinaryState{}, rustBinaries: map[string]rustAuditableState{}, pythonRuntimes: map[string]pythonRuntimeState{}, rubyRuntimes: map[string]rubyRuntimeState{}, rubyPlatformConfigs: map[string]rubyPlatformConfigState{}}
 	change.denoBinaries = map[string]denoBinaryState{}
+	change.nodePackagePaths = map[string]struct{}{}
+	change.nodePathRemovals = map[string]struct{}{}
 	change.projectFiles = map[string]imageProjectFile{}
 	change.systemFiles = map[string]imageSystemFile{}
 	systemBytes := 0
@@ -2177,8 +2196,15 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 		}
 		if header.Typeflag != tar.TypeDir {
 			nonDirectoryPaths[name] = true
+			if relevantLanguagePaths[name] {
+				change.nodePathRemovals[name] = struct{}{}
+			}
 		} else if relevantLanguagePaths[name] {
 			change.directoryEntries = append(change.directoryEntries, name)
+		}
+		recordNodePackagePaths(change.nodePackagePaths, name)
+		if len(change.nodePackagePaths) > maxNodePackagePaths {
+			return layerChange{}, "", errors.New("OCI layer has too many installed Node package paths")
 		}
 		base := path.Base(name)
 		if strings.HasPrefix(base, ".wh.") {
@@ -2194,6 +2220,7 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 			}
 			if relevantLanguagePaths[deletedPath] {
 				change.whiteouts = append(change.whiteouts, deletedPath)
+				change.nodePathRemovals[deletedPath] = struct{}{}
 			}
 			for _, target := range trackedDatabasePaths {
 				if ancestorOfTarget(deletedPath, target) {
@@ -3192,6 +3219,14 @@ func scanLayer(layout string, item descriptor, diffID string, relevantLanguagePa
 	for target := range parentReplaced {
 		if seenDatabase[target] {
 			return layerChange{}, "", fmt.Errorf("OCI layer replaces database parent directory and %s together", target)
+		}
+	}
+	for name := range change.nodePackagePaths {
+		for ancestor := path.Dir(name); ancestor != "."; ancestor = path.Dir(ancestor) {
+			if nonDirectoryPaths[ancestor] {
+				delete(change.nodePackagePaths, name)
+				break
+			}
 		}
 	}
 	for name := range change.projectFiles {

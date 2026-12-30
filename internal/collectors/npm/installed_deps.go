@@ -29,15 +29,15 @@ var (
 
 // LinkInstalledDependencies links declared package dependencies to observed
 // manifests in the same node_modules tree. Aliases map final filesystem
-// symlink locations to the physical package.json they reach. Invalid paths
-// are present in the final image and stop lookup without yielding a package.
+// symlink locations to the physical package.json they reach. Blocked paths
+// represent installed locations without a usable manifest and stop lookup.
 // Ancestor lookup and unverified version ranges remain conditional.
-func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, aliases map[string]string, invalidPaths []string) {
-	byPath := make(map[string]*InstalledRecord, len(records)+len(aliases)+len(invalidPaths))
+func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, aliases map[string]string, blockedPaths []string) {
+	byPath := make(map[string]*InstalledRecord, len(records)+len(aliases)+len(blockedPaths))
 	for i := range records {
 		byPath[records[i].MetadataPath] = &records[i]
 	}
-	for _, name := range invalidPaths {
+	for _, name := range blockedPaths {
 		byPath[name] = nil
 	}
 	for alias, target := range aliases {
@@ -230,7 +230,7 @@ func resolveInstalledNode(byPath map[string]*InstalledRecord, metadataPath, name
 		if path.Base(base) != "node_modules" {
 			candidate := path.Join(base, "node_modules", name, "package.json")
 			if target, found := byPath[candidate]; found {
-				// A nil entry represents a present but invalid manifest.
+				// A nil entry blocks lookup at an occupied location.
 				return target, first || candidate == pnpmDependencyPath
 			}
 		}

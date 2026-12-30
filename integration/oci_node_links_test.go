@@ -170,7 +170,8 @@ func TestOCINodeInstalledCaretExports(t *testing.T) {
 func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 	const base = "app/node_modules/"
 	const client = base + "client/package.json"
-	const near = base + "client/node_modules/leaf/package.json"
+	const nearDir = base + "client/node_modules/leaf"
+	const near = nearDir + "/package.json"
 	const far = base + "leaf/package.json"
 	const symlinkTarget = "other/node_modules/leaf/package.json"
 	const leaf = `{"name":"leaf","version":"1.0.0"}`
@@ -185,6 +186,14 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 	}{
 		{
 			name: "missing", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+		},
+		{
+			name: "empty package directory", wantUnresolved: true,
+			layers: []ociTestLayer{{entries: []ociTestEntry{{name: nearDir, typeflag: tar.TypeDir}}}},
+		},
+		{
+			name: "implicit directory without manifest", wantUnresolved: true,
+			layers: []ociTestLayer{{entries: []ociTestEntry{{name: nearDir + "/lib/index.js", data: []byte("module.exports = 1")}}}},
 		},
 		{
 			name: "matching", wantTarget: near,
@@ -206,10 +215,45 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 			}}},
 		},
 		{
+			name: "symlink to empty directory", wantUnresolved: true,
+			layers: []ociTestLayer{{entries: []ociTestEntry{
+				{name: nearDir, typeflag: tar.TypeSymlink, linkname: "/other/node_modules/leaf"},
+				{name: "other/node_modules/leaf", typeflag: tar.TypeDir},
+			}}},
+		},
+		{
 			name: "removed package", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
 			layers: []ociTestLayer{
 				{entries: []ociTestEntry{{name: near, data: []byte("{")}}},
 				{entries: []ociTestEntry{{name: base + "client/node_modules/.wh.leaf"}}},
+			},
+		},
+		{
+			name: "removed manifest only", wantUnresolved: true,
+			layers: []ociTestLayer{
+				{entries: []ociTestEntry{{name: near, data: []byte(leaf)}}},
+				{entries: []ociTestEntry{{name: nearDir + "/.wh.package.json"}}},
+			},
+		},
+		{
+			name: "opaque package directory", wantUnresolved: true,
+			layers: []ociTestLayer{
+				{entries: []ociTestEntry{{name: near, data: []byte(leaf)}}},
+				{entries: []ociTestEntry{{name: nearDir + "/.wh..wh..opq"}}},
+			},
+		},
+		{
+			name: "opaque parent directory", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+			layers: []ociTestLayer{
+				{entries: []ociTestEntry{{name: nearDir, typeflag: tar.TypeDir}}},
+				{entries: []ociTestEntry{{name: base + "client/node_modules/.wh..wh..opq"}}},
+			},
+		},
+		{
+			name: "package path replaced by file", wantUnresolved: true,
+			layers: []ociTestLayer{
+				{entries: []ociTestEntry{{name: near, data: []byte(leaf)}}},
+				{entries: []ociTestEntry{{name: nearDir}}},
 			},
 		},
 	} {

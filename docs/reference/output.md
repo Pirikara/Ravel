@@ -80,8 +80,8 @@ an installed version in the same numeric form. It requires an immediate
 physical child with the requested name. Other ranges, ancestor lookup,
 optional and peer requests, aliases, store links and system lookups keep
 their [existing conditions](limitations.md). If the nearest observed
-manifest is invalid or identifies a conflicting version, Ravel reports
-the issue and omits the manifest dependency.
+installation location lacks a usable manifest or contains a conflicting
+version, Ravel reports the issue and omits the manifest dependency.
 
 ## Coverage report example
 
