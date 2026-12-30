@@ -12,6 +12,22 @@ import check_graph_seeds
 
 
 class EffectivenessTests(unittest.TestCase):
+    def test_comparison_selects_the_corpus_from_the_measured_run(self):
+        source, measured = 'a'*40, 'b'*40
+        with tempfile.TemporaryDirectory() as td:
+            artifact = Path(td)/'comparison.zip'
+            data = {'metadata': {'ravel_commit': source, 'corpus_commit': measured}}
+            with zipfile.ZipFile(artifact, 'w') as output:
+                output.writestr('comparison-results/results.json', json.dumps(data))
+            self.assertEqual(analysis.comparison_corpus_commit(artifact, source), measured)
+            with self.assertRaisesRegex(corpus.CorpusError, 'artifact source mismatch'):
+                analysis.comparison_corpus_commit(artifact, 'c'*40)
+            data['metadata']['corpus_commit'] = 'main'
+            with zipfile.ZipFile(artifact, 'w') as output:
+                output.writestr('comparison-results/results.json', json.dumps(data))
+            with self.assertRaisesRegex(corpus.CorpusError, 'full corpus commit SHA'):
+                analysis.comparison_corpus_commit(artifact, source)
+
     def test_package_strata_follow_the_inputs(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

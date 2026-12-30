@@ -16,6 +16,10 @@ on:
         description: Per-producer scan timeout in seconds (1-1800)
         type: number
         default: 300
+      corpus_revision:
+        description: Corpus revision (latest, pinned, or a full commit SHA)
+        type: string
+        default: latest
 
 permissions:
   contents: read
@@ -32,6 +36,7 @@ jobs:
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
+      BENCHMARK_CORPUS_REVISION: ${{ inputs.corpus_revision }}
       GOMAXPROCS: '2'
       GOMEMLIMIT: 512MiB
     steps:
@@ -43,22 +48,21 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, sys
           sys.path.insert(0, 'scripts')
-          import benchmark_corpus
+          import benchmark_revision
           import compare_benchmark as comparison
           case = os.environ['BENCHMARK_CASE']
           import re
           assert not case or re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}', case), 'invalid case ID'
           assert os.environ['BENCHMARK_SUITE'] in {'all-contracts', 'reviewed20'}, 'invalid suite'
           assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800, 'invalid timeout'
-          assert re.fullmatch('[0-9a-f]{40}', benchmark_corpus.CORPUS_COMMIT), 'full immutable corpus SHA required'
-          refs = dict(CORPUS_COMMIT=benchmark_corpus.CORPUS_COMMIT,
+          refs = dict(CORPUS_COMMIT=benchmark_revision.resolve(os.environ['BENCHMARK_CORPUS_REVISION']),
                       SYFT_IMAGE=comparison.SYFT_IMAGE, TRIVY_IMAGE=comparison.TRIVY_IMAGE,
                       JAVA_DB_REFERENCE=comparison.JAVA_DB_REFERENCE)
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               for key, value in refs.items():
                   f.write(key+'='+value+'\n')
           request = {key: os.environ[key] for key in (
-              'GITHUB_SHA', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT')}
+              'GITHUB_SHA', 'BENCHMARK_CORPUS_REVISION', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT')}
           request.update(refs)
           (pathlib.Path(os.environ['RUNNER_TEMP'])/'comparison-request.json').write_text(json.dumps(request, indent=2)+'\n')
           PY

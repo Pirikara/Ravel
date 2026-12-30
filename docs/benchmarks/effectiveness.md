@@ -1,9 +1,11 @@
 # Evaluate benchmark effectiveness
 
 Run **SBOM benchmark effectiveness** without a comparison ID to measure source
-fault detection on the pinned corpus. Supply a full coordinate-comparison run
-ID to also analyze cross-tool results and propose a smoke suite. Both modes
-leave the full benchmark gate and shared data unchanged.
+fault detection. That mode resolves corpus `main` by default. Set
+`corpus_revision` to `pinned` for the release baseline or use a full SHA for an
+exact replay. To analyze cross-tool results and propose a smoke suite, supply
+a full coordinate-comparison run ID. The workflow uses the corpus SHA recorded
+in that comparison artifact.
 
 ```sh
 gh workflow run benchmark-effectiveness.yml --repo Pirikara/Ravel --ref main \
@@ -20,9 +22,9 @@ formats and edits. The artifact contains the same report in
 Regular CI reports the smaller graph suite, [OCI image models](#oci-image-models) and Lean table checks separately.
 It does not run the source edits.
 
-For cross-tool analysis add `-f comparison_run_id="$RUN_ID"`. Use a successful
-run of `benchmark-compare.yml` for the consumer's current corpus
-and output-adapter revision. The workflow verifies the artifact digest, corpus
+For cross-tool analysis add `-f comparison_run_id="$RUN_ID"` and leave
+`corpus_revision` blank. Use a successful run of `benchmark-compare.yml` whose
+output-adapter revision matches the consumer's. The workflow verifies the artifact digest, corpus
 hash chain, producer references, scan resources and raw output/log hashes. It
 replays every common projection and the native Ravel assertions before analysis.
 Artifacts from an expired run or different adapter revision cannot silently

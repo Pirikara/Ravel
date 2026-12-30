@@ -14,6 +14,7 @@ import zipfile
 
 import benchmark_corpus as corpus
 import benchmark_faults as faults
+import benchmark_revision
 from benchmark_inventory import inventory_difference
 import benchmark_summary as report
 import compare_benchmark as comparison
@@ -74,6 +75,17 @@ class Results:
     def close(self):
         if self.zip:
             self.zip.close()
+
+
+def comparison_corpus_commit(path, source_commit):
+    """Read the corpus revision from a comparison artifact for a verified run."""
+    reader = Results(path)
+    try:
+        metadata = reader.json('results.json')['metadata']
+        corpus.need(metadata['ravel_commit'] == source_commit, 'artifact source mismatch')
+        return benchmark_revision.checked_commit(metadata.get('corpus_commit'))
+    finally:
+        reader.close()
 
 
 def format_stratum(case):
@@ -284,11 +296,11 @@ def minimum_witnesses(seeds):
     return list(best[full])
 
 
-def source_fault_evidence(path, cases, catalog_sha256):
+def source_fault_evidence(path, cases, catalog_sha256, corpus_commit=corpus.CORPUS_COMMIT):
     if path is None:
         return {'state': 'not_run', 'faults': []}
     data = corpus.read_json(path/'results.json')
-    corpus.need(data.get('state') == 'completed' and data.get('corpus_commit') == corpus.CORPUS_COMMIT,
+    corpus.need(data.get('state') == 'completed' and data.get('corpus_commit') == corpus_commit,
                 'source fault run is incomplete or uses another corpus')
     corpus.need(data.get('catalog_sha256') == catalog_sha256, 'source fault catalog mismatch')
     if 'consumer_sha256' in data:
@@ -393,12 +405,12 @@ def package_comparison_cases(all_cases):
     return cases, excluded
 
 
-def evaluate(root, reader, fault_path=None):
+def evaluate(root, reader, fault_path=None, corpus_commit=corpus.CORPUS_COMMIT):
     cases, excluded = package_comparison_cases(corpus.load_corpus(root))
     result = reader.json('results.json')
     metadata = result['metadata']
     corpus.need(re.fullmatch('[0-9a-f]{40}', metadata.get('ravel_commit', '')), 'invalid measured source revision')
-    corpus.need(metadata['corpus_commit'] == corpus.CORPUS_COMMIT and
+    corpus.need(metadata['corpus_commit'] == corpus_commit and
                 metadata['catalog_sha256'] == corpus.digest(root/'catalog.json'), 'corpus pin mismatch')
     rows = result['cases']
     corpus.need(len(rows) == len(cases) and {r['id'] for r in rows} == set(cases), 'analysis requires the complete authored suite')
@@ -409,7 +421,7 @@ def evaluate(root, reader, fault_path=None):
         corpus.need(metadata[field] == corpus.digest(Path(__file__).with_name(filename)), 'adapter revision differs from measured results')
     for tool, reference in [('syft', comparison.SYFT_IMAGE), ('trivy', comparison.TRIVY_IMAGE)]:
         corpus.need(metadata['tools'][tool]['reference'] == reference, 'producer reference changed')
-    source = source_fault_evidence(fault_path, cases, metadata['catalog_sha256'])
+    source = source_fault_evidence(fault_path, cases, metadata['catalog_sha256'], corpus_commit)
     model_rows, pair_universe = interaction_rows(root, cases)
     coverage, costs, summaries = {}, {}, []
     signatures, expectations, identical_inputs = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -497,7 +509,7 @@ def evaluate(root, reader, fault_path=None):
         for tool in TOOLS:
             buckets = [metrics[tool+'/coordinates'] for metrics in stats[dimension].values()]
             macro[dimension][tool] = sum(c['exact']/sum(c.values()) for c in buckets)/len(buckets)
-    return {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT, 'comparison_metadata': metadata,
+    return {'schema_version': 1, 'corpus_commit': corpus_commit, 'comparison_metadata': metadata,
             'catalog_sha256': metadata['catalog_sha256'], 'interaction_models_sha256': corpus.digest(root/'interaction-models.json'),
             'authored_cases': len(cases), 'observed_images_excluded': excluded['observed_image'],
             'runtime_only_cases_excluded': excluded['runtime_only'], 'case_summaries': summaries,
@@ -593,6 +605,7 @@ def write_report(path, result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
+    parser.add_argument('--corpus-commit', default=corpus.CORPUS_COMMIT)
     parser.add_argument('--comparison', type=Path, help='comparison directory or artifact ZIP')
     parser.add_argument('--source-faults', type=Path)
     parser.add_argument('--graph-results', type=Path, help='Completed expanded graph and edit measurements')
@@ -604,16 +617,14 @@ def main():
     graphs = report.load_graphs(args.graph_results, expanded=True) if args.graph_results else None
     if not args.comparison and (not args.source_faults or args.artifact_metadata):
         parser.error('without --comparison, provide --source-faults and omit --artifact-metadata')
-    corpus.need(subprocess.check_output(['git', '-C', str(args.corpus), 'rev-parse', 'HEAD'], text=True).strip() == corpus.CORPUS_COMMIT,
-                'wrong corpus checkout revision')
-    corpus.need(subprocess.run(['git', '-C', str(args.corpus), 'diff', '--quiet', 'HEAD', '--']).returncode == 0, 'modified corpus checkout')
+    benchmark_revision.verify_checkout(args.corpus, args.corpus_commit)
     corpus.need(not args.output.resolve().is_relative_to(args.corpus.resolve()), 'output inside corpus')
     args.output.mkdir(parents=True, exist_ok=False)
     if not args.comparison:
         cases, _ = package_comparison_cases(corpus.load_corpus(args.corpus.resolve()))
         digest = corpus.digest(args.corpus/'catalog.json')
-        summary = mutation_summary(source_fault_evidence(args.source_faults, cases, digest))
-        corpus.dump(args.output/'results.json', {'schema_version': 1, 'corpus_commit': corpus.CORPUS_COMMIT,
+        summary = mutation_summary(source_fault_evidence(args.source_faults, cases, digest, args.corpus_commit))
+        corpus.dump(args.output/'results.json', {'schema_version': 1, 'corpus_commit': args.corpus_commit,
             'catalog_sha256': digest, 'analyzer_sha256': corpus.digest(Path(__file__)), 'source_mutation': summary,
             'generated_graphs': graphs})
         lines = [*report.mutation_overview(summary, graphs), *mutation_report(summary)]
@@ -621,7 +632,7 @@ def main():
         return mutation_exit_code(summary)
     reader = Results(args.comparison)
     try:
-        result = evaluate(args.corpus.resolve(), reader, args.source_faults)
+        result = evaluate(args.corpus.resolve(), reader, args.source_faults, args.corpus_commit)
         result['generated_graphs'] = graphs
         if args.artifact_metadata:
             artifact = corpus.read_json(args.artifact_metadata)
