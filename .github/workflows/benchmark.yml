@@ -7,6 +7,9 @@ on:
       timeout_seconds:
         type: number
         default: 300
+      corpus_revision:
+        type: string
+        default: pinned
   workflow_dispatch:
     inputs:
       suite:
@@ -22,6 +25,10 @@ on:
         description: Per-scan timeout in seconds (1-1800)
         type: number
         default: 300
+      corpus_revision:
+        description: Corpus revision (latest, pinned, or a full commit SHA)
+        type: string
+        default: latest
 
 permissions:
   contents: read
@@ -38,6 +45,7 @@ jobs:
       BENCHMARK_SUITE: ${{ inputs.suite || 'all' }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
+      BENCHMARK_CORPUS_REVISION: ${{ inputs.corpus_revision }}
       GOMAXPROCS: '2'
       GOMEMLIMIT: 512MiB
       CGO_ENABLED: '0'
@@ -51,18 +59,17 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, re, sys
           sys.path.insert(0, 'scripts')
-          import benchmark_corpus
-          os.environ['CORPUS_COMMIT'] = benchmark_corpus.CORPUS_COMMIT
-          assert re.fullmatch('[0-9a-f]{40}', os.environ['CORPUS_COMMIT']), 'full immutable corpus SHA required'
+          import benchmark_revision
+          os.environ['CORPUS_COMMIT'] = benchmark_revision.resolve(os.environ['BENCHMARK_CORPUS_REVISION'])
           with open(os.environ['GITHUB_ENV'], 'a') as output:
-              output.write('CORPUS_COMMIT='+benchmark_corpus.CORPUS_COMMIT+'\n')
+              output.write('CORPUS_COMMIT='+os.environ['CORPUS_COMMIT']+'\n')
           assert os.environ['BENCHMARK_SUITE'] in {'all', 'contracts', 'images', 'runtimes'}
           case = os.environ['BENCHMARK_CASE']
           assert not case or re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}', case), 'invalid case ID'
           assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800
           path = pathlib.Path(os.environ['RUNNER_TEMP']) / 'ravel-benchmark-request.json'
           path.write_text(json.dumps({key: os.environ[key] for key in (
-              'GITHUB_SHA', 'CORPUS_COMMIT', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT'
+              'GITHUB_SHA', 'CORPUS_COMMIT', 'BENCHMARK_CORPUS_REVISION', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT'
           )}, indent=2) + '\n')
           PY
       - uses: actions/checkout@v7.0.1
@@ -130,6 +137,7 @@ jobs:
           set -o pipefail
           python3 scripts/benchmark_inventory.py \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --corpus-commit "$CORPUS_COMMIT" \
             --output "$RUNNER_TEMP/ravel-benchmark-results" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Recover interrupted case checkpoints
         if: always() && (steps.score.outcome == 'failure' || steps.score.outcome == 'cancelled')

@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 
 import benchmark_corpus as corpus
+import benchmark_revision
 import compare_benchmark as comparison
 
 
@@ -28,9 +29,9 @@ def inventory_difference(doc, case):
             for (family, role), (missing, extra) in sorted(grouped.items()) if missing or extra]
 
 
-def check_results(cases, output):
+def check_results(cases, output, corpus_commit=corpus.CORPUS_COMMIT):
     results = corpus.read_json(output/'results.json')
-    corpus.need(results['metadata']['corpus_commit'] == corpus.CORPUS_COMMIT, 'incorrect corpus revision')
+    corpus.need(results['metadata']['corpus_commit'] == corpus_commit, 'incorrect corpus revision')
     selected = {r['id']: r for r in results['cases']}
     corpus.need(selected and len(selected) == len(results['cases']) and
                 all(r['status'] == 'passed' for r in results['cases']), 'incomplete baseline')
@@ -56,9 +57,11 @@ def check_results(cases, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
+    parser.add_argument('--corpus-commit', default=corpus.CORPUS_COMMIT)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    rows = check_results(corpus.load_corpus(args.corpus.resolve()), args.output)
+    benchmark_revision.verify_checkout(args.corpus, args.corpus_commit)
+    rows = check_results(corpus.load_corpus(args.corpus.resolve()), args.output, args.corpus_commit)
     failed = [r for r in rows if r['differences']]
     corpus.dump(args.output/'inventory.json', {'cases': rows})
     print('### 入力全体のパッケージ名と版の照合\n')

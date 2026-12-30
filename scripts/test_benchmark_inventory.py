@@ -60,6 +60,12 @@ class InventoryTests(unittest.TestCase):
         self.assertTrue(rows[0]['differences'])
         with self.assertRaises(corpus.CorpusError):
             inventory.check_results(cases[1:], self.home)
+        updated_commit = 'b'*40
+        results['metadata']['corpus_commit'] = updated_commit
+        (self.home/'results.json').write_text(json.dumps(results))
+        self.assertEqual(inventory.check_results(cases, self.home, updated_commit), rows)
+        with self.assertRaisesRegex(corpus.CorpusError, 'incorrect corpus revision'):
+            inventory.check_results(cases, self.home)
         (self.home/'case'/'ravel.json').write_text('{}')
         with self.assertRaisesRegex(corpus.CorpusError, 'changed fixture or saved output'):
-            inventory.check_results(cases, self.home)
+            inventory.check_results(cases, self.home, updated_commit)

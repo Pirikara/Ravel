@@ -48,6 +48,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/benchmark.yml
+    with:
+      corpus_revision: pinned
 
   verify:
     needs: [assemble, smoke, benchmark]

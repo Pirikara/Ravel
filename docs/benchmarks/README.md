@@ -32,8 +32,13 @@ go test -count=1 ./cmd/ravel -run '^TestUpstreamRepositoryBenchmark$'
 ## Start a run
 
 Open **Actions → SBOM benchmark → Run workflow**, then select the Ravel branch
-or tag to build. The default inputs run all cases from corpus commit
-`ce1da804bc0c9de6bef38faa6f6a800b47689529`: **704 authored cases and 16 observed images**, with 706 package populations.
+or tag to build. Manual runs default to all cases on the corpus repository's
+`main` branch. Each run resolves the branch once to a full commit SHA and
+records that SHA in the request and results.
+
+Release checks use the baseline in [`CORPUS_COMMIT`](../../scripts/benchmark_corpus.py).
+The current baseline is `ce1da804bc0c9de6bef38faa6f6a800b47689529`, with
+704 authored cases, 16 observed images, and 706 package populations.
 Eight archive cases score immediate containment and member-level declarations or lock records separately. Two additional cases compare each embedded JAR by parent, path, SHA-256 and identity, including file-only records. These metrics are part of the Ravel contract run. The cross-tool comparison keeps its existing coordinate and dependency projections.
 The workflow also checks the saved package inventory across lifecycles for each
 selected authored package case. See [inventory checks](effectiveness.md#graph-checks-and-selection)
@@ -52,6 +57,7 @@ on loopback inside the isolated benchmark container.
 | `suite` | `all` | `contracts`, `images`, `runtimes`, or `all`. |
 | `case_id` | Empty | Optional exact case ID within the selected suite. |
 | `timeout_seconds` | `300` | Per-scan limit, from 1 to 1800 seconds. |
+| `corpus_revision` | `latest` | Resolve corpus `main`, use `pinned` for the release baseline, or replay an exact commit by passing its full SHA. |
 
 For example, with GitHub CLI:
 
@@ -63,11 +69,11 @@ gh workflow run benchmark.yml --repo Pirikara/Ravel --ref main \
 ```
 
 An unknown case, empty selection, modified corpus checkout, invalid hash, or
-unsupported data contract fails the run. Advance the pinned corpus revision in
-the workflow through a pull request, after reviewing the changed inputs and
-expectations. A new revision must retain the version-1 contract understood by
-the consumer. The dispatch form selects cases and the Ravel revision, not an
-arbitrary external checkout.
+unsupported data contract fails the run. A new revision must retain the
+version-1 contract understood by the consumer. To reproduce a run, pass the
+recorded corpus SHA and select the measured Ravel revision. Each dispatch or
+rerun with `latest` resolves `main` again. Advance the release baseline through
+a pull request after reviewing the changed inputs and expectations.
 
 ## Execution and resources
 

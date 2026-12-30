@@ -11,6 +11,7 @@ import tempfile
 import uuid
 
 import benchmark_corpus as corpus
+import benchmark_revision
 
 # Each seed changes exactly one production expression. Match-count and compile
 # failures are invalid experiments, not detected faults.
@@ -141,10 +142,7 @@ def run(args):
     source_sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
     corpus.need(subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--', 'cmd', 'internal',
                                'go.mod', 'go.sum'], cwd=repo).returncode == 0, 'modified production source')
-    corpus.need(subprocess.check_output(['git', '-C', str(args.corpus), 'rev-parse', 'HEAD'],
-                                       text=True).strip() == corpus.CORPUS_COMMIT, 'wrong corpus revision')
-    corpus.need(subprocess.run(['git', '-C', str(args.corpus), 'diff', '--quiet', 'HEAD', '--']).returncode == 0,
-                'modified corpus checkout')
+    benchmark_revision.verify_checkout(args.corpus, args.corpus_commit)
     cases = corpus.load_corpus(args.corpus)
     cases = [c for c in cases if any(eligible(c, f) for f in FAULTS.values())]
     corpus.need(cases, 'no source-seed inputs')
@@ -154,7 +152,7 @@ def run(args):
     result = {'schema_version': 1, 'source_commit': source_sha,
               'runner_sha256': corpus.digest(Path(__file__)),
               'consumer_sha256': corpus.digest(Path(corpus.__file__)),
-              'corpus_commit': corpus.CORPUS_COMMIT,
+              'corpus_commit': args.corpus_commit,
               'catalog_sha256': corpus.digest(args.corpus/'catalog.json'),
               'kind': 'bounded source regression seeds', 'baseline': [], 'faults': [],
               'resources': {'cpus': 2, 'memory_swap_bytes': 1024**3, 'network': 'none'},
@@ -234,6 +232,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus', type=Path, required=True)
+    parser.add_argument('--corpus-commit', default=corpus.CORPUS_COMMIT)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--go', default='go')
     parser.add_argument('--timeout-seconds', type=int, default=60)

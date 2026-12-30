@@ -11,6 +11,10 @@ on:
         description: Check the bounded dependency graphs and replay source regression seeds
         type: boolean
         default: true
+      corpus_revision:
+        description: Source-only corpus (latest, pinned, or a full commit SHA). Leave blank with a comparison run ID.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,36 +30,23 @@ jobs:
     timeout-minutes: 35
     env:
       COMPARISON_RUN_ID: ${{ inputs.comparison_run_id }}
+      BENCHMARK_CORPUS_REVISION: ${{ inputs.corpus_revision }}
       GOMAXPROCS: '2'
       GOMEMLIMIT: 512MiB
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Export the consumer's immutable corpus reference
+      - name: Validate evaluation inputs
         run: |
           if [[ -z "$COMPARISON_RUN_ID" && "${{ inputs.source_faults }}" != true ]]; then
             echo 'Select source faults or supply a comparison run ID.'
             exit 1
           fi
-          python3 - <<'PY'
-          import os, sys
-          sys.path.insert(0, 'scripts')
-          import benchmark_corpus
-          with open(os.environ['GITHUB_ENV'], 'a') as output:
-              output.write('CORPUS_COMMIT='+benchmark_corpus.CORPUS_COMMIT+'\n')
-          PY
-      - uses: actions/checkout@v7.0.1
-        with:
-          repository: Pirikara/sbom-benchmark
-          ref: ${{ env.CORPUS_COMMIT }}
-          path: .benchmark-corpus
-          persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
-        if: inputs.source_faults
-        with:
-          go-version-file: go.mod
-          cache: true
+          if [[ -n "$COMPARISON_RUN_ID" && -n "$BENCHMARK_CORPUS_REVISION" ]]; then
+            echo 'Leave corpus_revision blank when selecting a comparison run.'
+            exit 1
+          fi
       - name: Download and verify the selected comparison artifact
         if: inputs.comparison_run_id != ''
         env:
@@ -85,6 +76,33 @@ jobs:
           (home/'comparison-artifact.json').write_text(json.dumps(artifact,indent=2)+'\n')
           (home/'comparison-run.json').write_text(json.dumps(run,indent=2)+'\n')
           PY
+      - name: Resolve the immutable corpus revision
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+          sys.path.insert(0, 'scripts')
+          import benchmark_revision
+          home = pathlib.Path(os.environ['RUNNER_TEMP'])/'benchmark-effectiveness'
+          if os.environ['COMPARISON_RUN_ID']:
+              from benchmark_effectiveness import comparison_corpus_commit
+              run = json.loads((home/'comparison-run.json').read_text())
+              commit = comparison_corpus_commit(home/'comparison.zip', run['head_sha'])
+          else:
+              commit = benchmark_revision.resolve(os.environ['BENCHMARK_CORPUS_REVISION'] or 'latest')
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('CORPUS_COMMIT='+commit+'\n')
+          PY
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: Pirikara/sbom-benchmark
+          ref: ${{ env.CORPUS_COMMIT }}
+          path: .benchmark-corpus
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        if: inputs.source_faults
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Test the analysis and source fault controls
         id: controls
         run: python3 -m unittest discover -s scripts -p 'test_*benchmark*.py'
@@ -111,6 +129,7 @@ jobs:
           export TMPDIR="$RUNNER_TEMP"
           mkdir -p "$RUNNER_TEMP/benchmark-effectiveness"
           python3 scripts/benchmark_faults.py --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --corpus-commit "$CORPUS_COMMIT" \
             --output "$RUNNER_TEMP/benchmark-effectiveness/source-faults" \
             2>&1 | tee "$RUNNER_TEMP/benchmark-effectiveness/source-faults.log"
       - name: Analyze the selected measurements
@@ -125,6 +144,7 @@ jobs:
               --graph-results "$RUNNER_TEMP/benchmark-effectiveness/graphs")
           fi
           python3 scripts/benchmark_effectiveness.py --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" \
+            --corpus-commit "$CORPUS_COMMIT" \
             --output "$RUNNER_TEMP/benchmark-effectiveness/analysis" "${extra[@]}"
       - name: Publish the measured limits and subset proposal
         if: always()
