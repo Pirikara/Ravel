@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -80,12 +79,13 @@ FAULTS = {
 
 def graph_faults():
     """Control for lost edges separately from incorrect reachability diagnostics."""
-    for manager, filename, deps in [
-        ('npm', 'package-lock.json', 'entry.data.Dependencies'),
-        ('bun', 'bun.lock', 'entry.meta.Dependencies'),
+    for manager, filename, deps, lost in [
+        ('npm', 'package-lock.json', 'addEdges(from, location, kind, pkg.Dependencies)',
+         'if location == "" { addEdges(from, location, kind, pkg.Dependencies) }'),
+        ('bun', 'bun.lock', 'entry.meta.Dependencies', 'nil'),
     ]:
         for mode, before, after in [
-            ('lost-edges', deps, 'nil'),
+            ('lost-edges', deps, lost),
             ('direct-only', 'queue = append(queue, to)', 'continue'),
             ('silent-orphans', '!reachable[component.ID]', 'false'),
         ]:

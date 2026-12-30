@@ -32,6 +32,34 @@ Find your ecosystem under [projects and package archives](#projects-and-package-
 | Swift | `Package.resolved` v1–v3 | Static pins do not establish package dependency edges. Source-control pins retain their Git source and revision. Revision-only pins use a versionless Swift PURL qualified by the recorded VCS locator; the repository name retains its source URL's case. A known resolver version can also supply a repository-qualified Swift PURL; resolver evidence hashes its JSON output. |
 | WordPress plugins | Main `.php` file or source plugin directory; conventional `wp-content/plugins` and `wp-content/mu-plugins` trees with `--all --recursive` | Reads names and literal versions from the first 8 KiB of PHP files without executing PHP. Includes loose plugins and top-level MU plugins. Missing versions remain unknown. `Requires Plugins` links are conditional and require one matching slug in the same observed plugins directory. |
 
+### npm lockfiles and root overrides
+
+For v2 and v3, keep the root `package.json` beside the lock when scanning
+a project that uses [npm overrides](https://docs.npmjs.com/cli/v12/configuring-npm/package-json/#overrides).
+Ravel checks the four root dependency groups and any shared name and version
+before using the rules. A discrepancy leaves the lock selectors in effect
+and reports `manifest_freshness_unverified`. Agreement cannot establish
+that npm generated the lock with those exact rules.
+
+Ravel checks the nearest recorded placement against an unqualified package
+rule, its `"."` value or a rule under the immediate requester’s name.
+For example, `{"overrides":{"plugin":{"nyc":"$nyc"}}}` uses the root
+declaration of `nyc` for requests from `plugin`. Ravel can check registry
+ranges, named npm aliases with a range, and in-project `file:` directories
+resolved from the root. It leaves bundled targets on their original selector.
+Version-qualified keys, deeper ancestry, ambiguous scopes, conflicting
+direct rules and unsupported replacement selectors can leave coverage
+partial with `unsupported_lock_feature`. Ravel retains the original
+selector where it cannot establish a replacement.
+
+For each name, project development dependencies take precedence, followed
+by optional, ordinary and peer dependencies. Installed packages omit their
+development dependencies. A link to a named local record without a version
+retains the record and reports `version_unresolved`. If the local manifest
+is absent, a versioned record can use its directory name when the link name
+agrees. An explicit empty link target with the root package name can satisfy
+a relative `file:` request back to the root.
+
 ### Repository discovery and runtime declarations
 
 With `--all --recursive`, directory scans also read installed Python distributions in `site-packages` and `dist-packages`, including `.venv` and other environment prefixes. Distribution metadata supplies exact installed identities, licenses, and declared source repositories without running Python. `Requires-Dist` and legacy egg-info `requires.txt` link packages within the same environment; markers and unverified version constraints remain conditional. Installed occurrences and lockfile or requirements declarations remain separate. A `site-packages` or `dist-packages` directory can also be scanned directly with `--all`.

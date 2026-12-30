@@ -8,9 +8,9 @@ SOURCE = ROOT/'internal/collectors/npm/npm.go'
 
 # A failed scan or build never counts as a rejected inventory.
 EDITS = {
-    'skip-nested': ('if location == "" {\n\t\t\tcontinue',
-                    'if location == "" || strings.Count(location, "node_modules/") > 1 {\n\t\t\tcontinue'),
-    'include-root': ('if location == "" {\n\t\t\tcontinue', 'if false {\n\t\t\tcontinue'),
+    'skip-nested': ('if location == "" || meta.Link {',
+                    'if location == "" || meta.Link || strings.Count(location, "node_modules/") > 1 {'),
+    'include-root': ('if location == "" || meta.Link {', 'if meta.Link {'),
     'strip-scope': ('name = nameFromLocation(location)', 'name = filepath.Base(nameFromLocation(location))'),
     'change-version': ('Name: name, Version: meta.Version,', 'Name: name, Version: meta.Version + "-edited",'),
     'reuse-pointer': ('escapePointer(location)\n\t\tev := lockEvidence.At(pointer)',

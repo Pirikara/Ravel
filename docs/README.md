@@ -20,6 +20,7 @@ These pages follow `main`. To read the documentation for an installed release, r
 | An AWS account with ECS, EKS, Lambda, or EC2 workloads | [Inventory AWS workloads](guides/aws.md) |
 
 For a particular ecosystem, look up its [supported formats and versions](reference/supported-inputs.md) and [known limits](reference/limitations.md).
+For npm, see [how a sibling manifest affects dependency resolution](reference/supported-inputs.md#npm-lockfiles-and-root-overrides).
 
 ## Work with the result
 

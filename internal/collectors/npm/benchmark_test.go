@@ -20,7 +20,7 @@ func BenchmarkCollect(b *testing.B) {
 				name := fmt.Sprintf("package-%d", i)
 				pkg := lockPackage{
 					Version:  "1.0.0",
-					Resolved: "https://registry.npmjs.org/" + name + "/-/" + name + "-1.0.0.tgz",
+					Resolved: new("https://registry.npmjs.org/" + name + "/-/" + name + "-1.0.0.tgz"),
 				}
 				if i+1 < size {
 					pkg.Dependencies = map[string]string{fmt.Sprintf("package-%d", i+1): "1.0.0"}
