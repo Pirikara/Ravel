@@ -22,6 +22,24 @@ describes publication and dry runs.
 
 ## Additional evaluation after v0.3.39
 
+### Required CI check
+
+The `go` and `verifier` jobs run independently on the same revision.
+The former runs the script tests, lint, Go tests and vet. Go tests use
+checked-in expectations. The latter regenerates those expectations with
+Lean, builds the CLI and verifier, checks merge behavior and tests the
+unpacked archive. Its package checks use up to three workers. To reproduce
+the same concurrency locally, set `RAVEL_VERIFY_JOBS=3` when running
+[`package.sh`](../../verification/lean/package.sh). The default is one.
+
+Branch protection and the [release check](../../scripts/release_ci.py)
+require the job named `test`. It runs even if a prerequisite fails and
+requires success from both jobs. After verifying the SHA-256 digest of
+the one-day `verifier-candidate` artifact, it publishes the tested archive
+as `dpkg-verifier-linux-amd64` for 14 days. Use the latter for verification.
+
+### Manual evaluation
+
 The manual CI input `quality_evaluation` adds the
 [inventory pilot and independent reader suite](../../verification/applicability/README.md)
 and [paired npm graph comparisons](../../verification/applicability/npm-graphs.md).

@@ -33,6 +33,7 @@ class SummaryTests(unittest.TestCase):
         text = '\n'.join(report.regular_report(graphs, self.root))
         self.assertIn(f"{12*len(report.MODES)}件すべて合格", text)
         self.assertIn('到達判定 128', text)
+        self.assertNotIn('再生成に成功', text)
         self.assertIn('計 256 出力', text)
         self.assertNotIn('種類すべて検出', text)
         (self.root/'TestGoSelection.json').unlink()

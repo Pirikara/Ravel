@@ -24,14 +24,5 @@ tar -xzf "$archive" -C "$work/extracted"
 unpacked="$work/extracted/dpkg-verifier"
 (cd "$unpacked" && shasum -a 256 -c SHA256SUMS >/dev/null)
 cmp "$unpacked/axioms.txt" verification/lean/axioms.expected
-python3 -B verification/lean/test_native.py "$cli" "$unpacked/dpkg-reader"
-python3 -B verification/lean/test_verify.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/dpkg/graph_check.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/oci/test_identity.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/git/test_discovery.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/npm/test_graph.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/pnpm/test_graph.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/python/test_graph.py "$cli" "$unpacked/ravel-verify"
-python3 -B verification/yarn/test_graph.py "$cli" "$unpacked/ravel-verify"
 shift 3
-python3 -B verification/npm/test_inventory.py "$cli" "$unpacked/ravel-verify" "$@"
+python3 -B scripts/check_packaged_verifier.py "$cli" "$unpacked" "$@"

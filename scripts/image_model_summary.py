@@ -48,7 +48,7 @@ def summary(events):
         lines.append(f'| {label} | {completed} / {expected:,} | {status} |')
     lines += ['', '最初の3行は人工イメージの走査回数です。同じ最終状態を異なる層構成でも検証します。'
                   '最後の行は検証器のテストで、走査回数に含めません。',
-              'Leanで参照モデルを検証し、生成した期待値をGo実装と照合します。実イメージの検出率は測定していません。']
+              'Go 実装を保存済みの期待値と照合します。Lean による再生成は verifier ジョブで確認します。実イメージの検出率は測定していません。']
     if errors:
         lines += ['', '### 確認が必要な検査', '', *errors]
     return '\n'.join(lines), not errors
