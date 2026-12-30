@@ -57,6 +57,7 @@ type expected struct {
 }
 
 func TestCLIAndCycloneDXSchema(t *testing.T) {
+	t.Parallel()
 	compiler := jsonschema.NewCompiler()
 	const schemaID = "http://cyclonedx.org/schema/bom-1.7.schema.json"
 	for _, name := range []string{"bom-1.7.schema.json", "jsf-0.82.schema.json", "cryptography-defs.schema.json", "spdx.schema.json"} {

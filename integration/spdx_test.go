@@ -17,6 +17,7 @@ import (
 )
 
 func TestSPDX23AllFixtures(t *testing.T) {
+	t.Parallel()
 	schemaBytes, err := os.ReadFile(filepath.Join("..", "internal", "sbomschema", "spdx-2.3.schema.json"))
 	if err != nil {
 		t.Fatal(err)
