@@ -36,6 +36,19 @@ This [draft](../../../spec/npm-lock-v2v3-graph-v1.md) permits unsatisfied
 requests with no edge. Verification can coexist with partial graph coverage.
 A live install under a chosen environment needs separate observation.
 
+### Real npm projects
+
+Run the [paired Arborist comparison](../../../verification/applicability/npm-graphs.md)
+before expanding the formal profile. Use the same lock with and without
+the root manifest. Inspect mismatches by requester, target, role and
+condition. In the pilot, adding the manifest explained seven missing edges
+across three locks. Repeated declarations also produced an extra peer edge
+in both modes. Package counts alone exposed neither error.
+
+Preserve each first comparison before changing either reader. After a
+correction, retain a reduced test and rerun the entire pinned population.
+Use fresh projects to estimate how often a new problem appears.
+
 ## Other resolution boundaries
 
 - [dpkg](../../../spec/dpkg-dependency-graph-v1.md) retains eligible

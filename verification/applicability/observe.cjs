@@ -12,14 +12,36 @@ assert.equal(arborist, expected.arborist)
 assert.equal(fromNpm('npm-package-arg/package.json').version, expected.npmPackageArg)
 
 async function main() {
+  const graph = process.argv[3] === '--graph'
   const tree = await new Arborist({path: process.cwd(), offline: true, ignoreScripts: true}).loadVirtual()
   const rows = []
   for (const node of tree.inventory.values()) {
     if (node.isRoot || node.isLink) continue
-    assert(node.location && node.package.name && node.version, 'incomplete virtual placement')
+    // Local link targets can be named without a package version. Keep
+    // Arborist's empty version in graph observations. Inventory-only
+    // comparisons retain their existing version requirement.
+    const versionlessLink = graph && node.linksIn.size && node.version === ''
+    assert(node.location && node.package.name && (node.version || versionlessLink),
+      'incomplete virtual placement')
     rows.push([node.location, node.package.name, node.version])
   }
-  console.log(JSON.stringify({node: process.version, npm, arborist, rows}))
+  const result = {node: process.version, npm, arborist, rows}
+  if (graph) {
+    result.edges = []
+    result.unmatched = []
+    for (const node of tree.inventory.values()) {
+      if (node.isLink) continue
+      for (const edge of node.edgesOut.values()) {
+        if (edge.type === 'workspace') continue
+        if (edge.valid && edge.to) {
+          result.edges.push([node.location, edge.type, edge.to.target.location])
+        } else {
+          result.unmatched.push([node.location, edge.type, edge.name, edge.error])
+        }
+      }
+    }
+  }
+  console.log(JSON.stringify(result))
 }
 
 main().catch(err => { console.error(err); process.exitCode = 1 })

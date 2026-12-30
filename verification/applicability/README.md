@@ -5,6 +5,9 @@ how often an inventory profile can decide a case. The reference comparisons
 measure agreement on particular facts. A lock outside the profile can still
 be compared with npm. Neither rate measures general SBOM accuracy.
 
+The [npm graph comparison](npm-graphs.md) separately evaluates placements
+and dependencies with and without the root manifest.
+
 ## First measurement
 
 The [pilot manifest](pilot.json) was frozen before running the scanner or
@@ -80,8 +83,8 @@ a known sample.
 ## Reproduce
 
 For a manual [CI run](../../.github/workflows/ci.yml), enable
-`quality_evaluation`. This adds the reader tests and pilot to the manual
-suite. The `inventory-applicability` artifact retains the manifest, summary,
+`quality_evaluation`. This adds the reader tests, pilot and npm graph
+comparisons. The `inventory-applicability` artifact retains the manifest, summary,
 verifier reports and placement differences for 14 days. Normal pull requests
 run the [offline harness tests](../../scripts/test_benchmark_applicability.py).
 The pilot adds no threshold to releases.

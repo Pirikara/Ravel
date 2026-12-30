@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       quality_evaluation:
-        description: Run the pinned inventory sample and independent SBOM readers
+        description: Run the inventory sample, npm graph comparisons and independent SBOM readers
         type: boolean
         default: false
   push:
@@ -118,11 +118,15 @@ jobs:
           uv="$RUNNER_TEMP/quality-tools/bin/uv"
           readers=0
           "$uv" run verification/npm/consumers.py "$RUNNER_TEMP/ravel-dpkg" | tee -a "$GITHUB_STEP_SUMMARY" || readers=$?
+          inventory=0
           "$uv" run scripts/benchmark_applicability.py "$RUNNER_TEMP/ravel-dpkg" \
             "$RUNNER_TEMP/unpacked/dpkg-verifier/ravel-verify" --fetch \
             --npm-root "$RUNNER_TEMP/npm-replay/package" --inputs "$RUNNER_TEMP/quality-inputs" \
-            --output "$RUNNER_TEMP/quality-results" | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "$readers"
+            --output "$RUNNER_TEMP/quality-results" | tee -a "$GITHUB_STEP_SUMMARY" || inventory=$?
+          python3 scripts/benchmark_npm_graphs.py "$RUNNER_TEMP/ravel-dpkg" --fetch \
+            --npm-root "$RUNNER_TEMP/npm-replay/package" --pilot-inputs "$RUNNER_TEMP/quality-inputs" \
+            --inputs "$RUNNER_TEMP/graph-inputs" --output "$RUNNER_TEMP/graph-results" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$((readers || inventory))"
       - uses: actions/upload-artifact@v7.0.2
         if: always() && steps.quality.outcome != 'skipped' && inputs.quality_evaluation
         with:
@@ -132,6 +136,15 @@ jobs:
             ${{ runner.temp }}/quality-results/summary.json
             ${{ runner.temp }}/quality-results/*/report.json
             ${{ runner.temp }}/quality-results/*/differences.json
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && steps.quality.outcome != 'skipped' && inputs.quality_evaluation
+        with:
+          name: npm-graph-comparisons
+          path: |
+            ${{ runner.temp }}/graph-results/summary.json
+            ${{ runner.temp }}/graph-results/*/*/differences.json
           if-no-files-found: warn
           retention-days: 14
       - name: Summarize SBOM checks
