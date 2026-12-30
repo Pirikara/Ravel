@@ -8,72 +8,30 @@ be compared with npm. Neither rate measures general SBOM accuracy.
 The [npm graph comparison](npm-graphs.md) separately evaluates placements
 and dependencies with and without the root manifest.
 
-## First measurement
+## Fixed inputs and independent references
 
-The [pilot manifest](pilot.json) was frozen before running the scanner or
-classifying support. The local run used the v0.3.39 scanner sources
-(`7e20ead0f853851833c3a0b080d088f174006aed`), Go 1.27.4, Lean 4.25.0,
-Python 3.12.10 and Node 24.18.0 on macOS arm64. All 16 snapshots were
-accounted for. The sample is small and deliberately selected.
+The [pilot manifest](pilot.json) pins a convenience sample of root npm
+locks and Linux amd64 images for repeatable regression checks. It includes
+locks outside the supported generation and images without a dpkg database.
+Keep these cases in the denominator. Evaluate changes in applicability on
+a separate sample chosen before running the scanner.
 
-| Selected population | Valid formal decisions | Verified | Independent observation |
-| --- | ---: | ---: | --- |
-| 11 npm v3 locks | 0/11 | 0/11 | All 6,596 placements agreed with Arborist on location, name and version. |
-| 1 npm v1 lock | 0/1 | 0/1 | Outside both v2/v3 comparisons. |
-| 4 Linux amd64 images | 3/4 | 3/4 | Three status files contained 301 installed records in total. All matched the dpkg-query references. One export had no main database. |
-
-All twelve locks returned `unsupported`. There were zero conclusive npm
-decisions, so the mismatch rate among decisions is undefined. The three
-available databases all verified. This result covers the extracted records.
-It does not verify layer reconstruction, actual file presence or the entire
-image. The independent dpkg reference only labels records. Independent
-classification of full dpkg input grammar remains undecided.
-
-### What limits npm coverage
-
-The independent [Python inventory rules](../npm/inventory.py) stopped on a
-dependency selector in seven files, a version in three, a name in one and the
-lockfile generation in one. The first reason hides overlapping exclusions.
-As a diagnostic, the runner also checks each v2/v3 package record in isolation
-with the required root. Each record contributes its first rejection only.
-These probes never change the result on the original lock.
-
-| Record-level exclusion | v3 locks with this reason | Locks with only this reason observed |
-| --- | ---: | ---: |
-| Version outside ordinary numeric triples | 11 | 1 |
-| Dependency protocol, alias or path | 9 | 0 |
-| Alias or ambiguous name | 9 | 0 |
-| Special record such as a link or bundled package | 9 | 0 |
-
-Supporting more version spellings alone could recover **at most one** of
-these eleven locks. Keep the broad placement comparison while evaluating
-which additional rules are well specified enough to verify together. Any
-new profile should also be evaluated on fresh projects. This pilot is now
-a known sample.
-
-### Selection and reference data
-
-- We selected six GitHub Actions and six JavaScript projects with a root
-  `package-lock.json` at pinned commits. The Actions were chosen directly.
-  The other six were the first available root locks in a convenience list
-  of libraries and tools. This favors projects that commit locks. Only
-  availability was considered when choosing the locks. A truncated download
-  was restored from the same commit and the twelve Git blob IDs were checked
-  before measurement. Replays require the pinned file hashes.
-- The four Docker Official Images came from `memcached:1.6-bookworm`,
-  `httpd:2.4-bookworm`, `haproxy:3.2-bookworm` and `caddy:2.10-alpine`.
-  Each manifest digest pins the Linux amd64 variant. We included a different
-  base distribution to exercise absence. The [input reader](../../scripts/applicability_inputs.py)
-  inspects the exported filesystem of a created, stopped container. It never
-  starts a target image. Only a successful export and a matching absence
-  record count as a missing database. A missing local file is an acquisition
-  failure.
-- For each present database, we followed the [dpkg-query protocol](../dpkg/README.md#reference-data)
-  with the pinned arm64 Debian oracle and dpkg-query 1.22.22. To audit these
-  flat snapshots, mount the directory containing `status` as `/db`. The
+- For npm, verify the lock digest at the pinned commit. The independent
+  [Python inventory rules](../npm/inventory.py) classify the whole lock.
+  To diagnose overlapping exclusions the runner also checks each v2/v3
+  record with the required root. Each probe reports its first rejection
+  and leaves the decision on the original lock unchanged.
+- For images, the [input reader](../../scripts/applicability_inputs.py)
+  inspects the exported filesystem of a stopped container. Only a successful
+  export and matching absence record establish a missing database. A
+  missing local file is an acquisition failure.
+- For each present database, follow the [dpkg-query protocol](../dpkg/README.md#reference-data)
+  with the pinned arm64 Debian oracle and dpkg-query 1.22.22. To audit a
+  flat snapshot, mount the directory containing `status` as `/db`. The
   [baseline](../dpkg/baseline.py) checks the sorted inventory against the
   pinned count and digest before comparing occurrences, evidence lines
-  and installed membership with the native file.
+  and installed membership with the native file. This checks the extracted
+  records. It cannot establish which files exist in the final image.
 - [Arborist 10.0.2](observe.cjs) from npm 12.0.2 reads the virtual tree
   offline with scripts disabled. For v2/v3 we compare non-root, non-link
   nodes with components by escaped location, package name and version as
@@ -92,21 +50,24 @@ The pilot adds no threshold to releases.
 For a local run use Go, Python 3.11+, uv, Node 24.18.0, Docker, curl 7.71+ and
 the [Lean build tools](../lean/README.md#build-and-run). On macOS put the
 system compiler ahead of Lean's bundled clang on PATH for the Go build.
-Run from the repository root with a temporary directory outside Git.
+Run from the repository root. Keep the tools in a temporary directory
+and local evidence under the ignored `comparison/` directory.
 
 ```sh
 set -eu
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
+mkdir -p comparison
+run=$(mktemp -d "$PWD/comparison/inventory.XXXXXXXX")
 go build -o "$work/ravel" ./cmd/ravel
 bash verification/lean/build.sh "$work/tools"
 bash verification/npm/replay.sh "$work/npm-replay"
 uv run verification/npm/consumers.py "$work/ravel"
 uv run scripts/benchmark_applicability.py "$work/ravel" "$work/tools/ravel-verify" \
-  --fetch --inputs "$work/inputs" --output "$work/first" --npm-root "$work/npm-replay/package"
+  --fetch --inputs "$run/inputs" --output "$run/first" --npm-root "$work/npm-replay/package"
 uv run --offline scripts/benchmark_applicability.py "$work/ravel" "$work/tools/ravel-verify" \
-  --inputs "$work/inputs" --output "$work/replay" --npm-root "$work/npm-replay/package"
-echo "$work"
+  --inputs "$run/inputs" --output "$run/replay" --npm-root "$work/npm-replay/package"
+echo "$run"
 ```
 
 The second run reuses the snapshots and cached Python dependencies.
@@ -144,9 +105,9 @@ The [reader checks](../npm/consumers.py) separately replay all eight
 [fixed graphs](../npm/fixtures/graphs.json) in npm v2 and v3. They check the
 native occurrence and edge mapping, then import CycloneDX 1.7 using
 cyclonedx-python-lib 11.5.0 and SPDX 2.3 using spdx-tools 0.8.3. Both
-readers exposed the expected identities, ordinary edges and conditional
-annotations in all 32 imports. The comparison interprets Ravel annotations
-explicitly. A generic reader may ignore them.
+readers must expose the expected identities, ordinary edges and conditional
+annotations. The comparison interprets Ravel annotations explicitly.
+A generic reader may ignore them.
 
 Twelve negative controls exercise a redirected dependency between equal
 coordinates, a conditional edge promoted to unconditional and a missing

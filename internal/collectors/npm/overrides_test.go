@@ -39,7 +39,7 @@ func hasIssue(doc model.Document, code string) bool {
 	return false
 }
 
-// Reduced from the seven unresolved requests in the original three project locks.
+// An incompatible placement needs a matching override to justify the edge.
 func TestNpmManifestOverrides(t *testing.T) {
 	for _, tc := range []struct{ owner, name, request, record, override string }{
 		{"@jest/reporters", "glob", "^13.0.6", `"version":"11.1.0"`, "^11.1.0"},
@@ -161,7 +161,7 @@ func TestNpmRootDevShadowsPeer(t *testing.T) {
 }
 
 func TestNpmVersionlessLocalLink(t *testing.T) {
-	// mocha's local test loader has a name but no version in its lock.
+	// The link target has a name but no version in the lock.
 	const packages = `{"":{"devDependencies":{"@test/loader":"./fixtures/loader"}},
         "node_modules/@test/loader":{"link":true,"resolved":"fixtures/loader"},
         "fixtures/loader":{"name":"@test/loader"}}`

@@ -24,6 +24,8 @@ Keep identity, dependency, origin, and coverage claims tied to source evidence. 
 
 Open a pull request with a short explanation of the behavior, the evidence used, and the tests you ran. The [assurance matrix](docs/quality/assurance-matrix.md) lists focused checks for each domain. The [review questions](docs/quality/strategy.md#applying-this-in-a-change) can help describe a change in scope or evidence. CI runs the full Go test suite and `go vet` on pull requests.
 
+Keep exploratory investigations and their measurements in the ignored `comparison/` directory. Commit repeatable checks, required input pins and reduced regression tests. See [where to keep evidence](docs/quality/strategy.md#where-to-keep-evidence).
+
 ## Update the documentation
 
 Link new user-facing features from the [documentation index](docs/README.md). Put task instructions in `docs/guides/`, field definitions and coverage limits in `docs/reference/`, evaluation methods in `docs/benchmarks/`, and contributor procedures in `docs/maintainers/`. When a command has a dedicated guide, link to it from the [CLI guide](docs/cli.md).

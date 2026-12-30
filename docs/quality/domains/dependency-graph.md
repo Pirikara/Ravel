@@ -41,12 +41,12 @@ A live install under a chosen environment needs separate observation.
 Run the [paired Arborist comparison](../../../verification/applicability/npm-graphs.md)
 before expanding the formal profile. Use the same lock with and without
 the root manifest. Inspect mismatches by requester, target, role and
-condition. In the pilot, adding the manifest explained seven missing edges
-across three locks. Repeated declarations also produced an extra peer edge
-in both modes. Package counts alone exposed neither error.
+condition. Check that a supported override explains any change in target
+eligibility. Exercise overlapping ordinary and peer declarations in both
+modes. Package counts alone cannot detect a duplicate or misdirected edge.
 
-Preserve each first comparison before changing either reader. After a
-correction, retain a reduced test and rerun the entire pinned population.
+Save the first results in `comparison/` before changing either reader.
+After a correction, retain a reduced test and rerun the entire pinned population.
 Use fresh projects to estimate how often a new problem appears.
 
 ## Other resolution boundaries
