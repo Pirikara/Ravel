@@ -44,6 +44,8 @@ The manual CI input `quality_evaluation` adds the
 [inventory pilot and independent reader suite](../../verification/applicability/README.md)
 and [paired npm graph comparisons](../../verification/applicability/npm-graphs.md)
 through native output, standard exports and independent readers.
+It also checks [npm resolution and installation](../../verification/applicability/npm-installs.md)
+against installed metadata in an OCI layout.
 It defaults to off. A measurement failure or disagreement requires
 investigation in that run. The ordinary PR job tests the accounting and
 report checks offline. Release requirements are unchanged.

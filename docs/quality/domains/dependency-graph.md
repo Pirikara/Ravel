@@ -34,7 +34,10 @@ Then [follow the range example into the exports](export.md#follow-the-npm-exampl
 
 This [draft](../../../spec/npm-lock-v2v3-graph-v1.md) permits unsatisfied
 requests with no edge. Verification can coexist with partial graph coverage.
-A live install under a chosen environment needs separate observation.
+The [npm installation check](../../../verification/applicability/npm-installs.md)
+compares a fresh resolution with clean installs under different omission
+settings. It checks which dependencies Ravel recovers from the installed
+manifests in an OCI layer after removing both npm lock indexes.
 
 ### Real npm projects
 

@@ -6,7 +6,8 @@ measure agreement on particular facts. A lock outside the profile can still
 be compared with npm. Neither rate measures general SBOM accuracy.
 
 The [npm graph comparison](npm-graphs.md) separately evaluates placements
-and dependencies with and without the root manifest.
+and dependencies with and without the root manifest. The [installation
+check](npm-installs.md) follows a fresh resolution to installed OCI metadata.
 
 ## Fixed inputs and independent references
 
@@ -41,8 +42,8 @@ a separate sample chosen before running the scanner.
 ## Reproduce
 
 For a manual [CI run](../../.github/workflows/ci.yml), enable
-`quality_evaluation`. This adds the reader tests, pilot and npm graph
-comparisons. The `inventory-applicability` artifact retains the manifest, summary,
+`quality_evaluation`. This adds the reader tests, pilot, npm graph
+comparisons and installation check. The `inventory-applicability` artifact retains the manifest, summary,
 verifier reports and placement differences for 14 days. Normal pull requests
 run the [offline harness tests](../../scripts/test_benchmark_applicability.py).
 The pilot adds no threshold to releases.
