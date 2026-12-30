@@ -22,7 +22,7 @@ go vet ./...
 
 Keep identity, dependency, origin, and coverage claims tied to source evidence. If an input cannot establish a fact, preserve that uncertainty instead of filling it in from convention. New collectors and parser changes should include representative real-format fixtures and assertions for both supported and ambiguous cases. The [development guide](docs/maintainers/development.md) describes the integration suite.
 
-Open a pull request with a short explanation of the behavior, the evidence used, and the tests you ran. CI runs the full Go test suite and `go vet` on pull requests.
+Open a pull request with a short explanation of the behavior, the evidence used, and the tests you ran. The [assurance matrix](docs/quality/assurance-matrix.md) lists focused checks for each domain. The [review questions](docs/quality/strategy.md#applying-this-in-a-change) can help describe a change in scope or evidence. CI runs the full Go test suite and `go vet` on pull requests.
 
 ## Update the documentation
 
