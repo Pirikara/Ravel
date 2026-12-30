@@ -51,7 +51,7 @@ func TestInstalledCaretConditions(t *testing.T) {
 				aliases[nested] = child.MetadataPath
 			}
 			var doc model.Document
-			LinkInstalledDependencies(&doc, []InstalledRecord{parent, child}, aliases)
+			LinkInstalledDependencies(&doc, []InstalledRecord{parent, child}, aliases, nil)
 			if len(doc.Edges) != 1 {
 				t.Fatalf("edges=%v issues=%v", doc.Edges, doc.Coverage.Issues)
 			}

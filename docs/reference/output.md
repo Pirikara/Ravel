@@ -79,8 +79,9 @@ This rule covers a caret followed by three plain decimal components and
 an installed version in the same numeric form. It requires an immediate
 physical child with the requested name. Other ranges, ancestor lookup,
 optional and peer requests, aliases, store links and system lookups keep
-their [existing conditions](limitations.md). A conflicting nearer version
-prevents a manifest edge even when a compatible version exists higher up.
+their [existing conditions](limitations.md). If the nearest observed
+manifest is invalid or identifies a conflicting version, Ravel reports
+the issue and omits the manifest dependency.
 
 ## Coverage report example
 

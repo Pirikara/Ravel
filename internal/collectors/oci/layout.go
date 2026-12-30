@@ -1435,6 +1435,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 	}
 	sort.Strings(nodeNames)
 	var installedNodeRecords []npm.InstalledRecord
+	var invalidNodePaths []string
 	reachableStore := map[string]bool{}
 	for _, physical := range nodeAliases {
 		reachableStore[physical] = true
@@ -1448,6 +1449,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 		evidencePath := "oci:" + state.layer + "!/" + name
 		installed, err := npm.CollectInstalledPackage(state.data, evidencePath, project, name)
 		if err != nil {
+			invalidNodePaths = append(invalidNodePaths, name)
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_installed_metadata_invalid", Name: name})
 			continue
 		}
@@ -1462,7 +1464,7 @@ func collectImageChoice(layout, project string, sources []string, choice imageCh
 			}
 		}
 	}
-	npm.LinkInstalledDependencies(&doc, installedNodeRecords, nodeAliases)
+	npm.LinkInstalledDependencies(&doc, installedNodeRecords, nodeAliases, invalidNodePaths)
 	linkSystemNodeOwners(&doc, installedNodeRecords, dpkgLists, dpkgNodeListLimited)
 	rubyNames := make([]string, 0, len(rubySpecs))
 	for name := range rubySpecs {
