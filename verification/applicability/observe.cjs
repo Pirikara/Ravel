@@ -1,5 +1,6 @@
-// Observe virtual placements independently of both Ravel and the profile checker.
+// Observe npm placements independently of both Ravel and the profile checker.
 const { createRequire } = require('node:module')
+const { existsSync } = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 const expected = require('../npm/fixtures/npm12.json')
@@ -12,8 +13,15 @@ assert.equal(arborist, expected.arborist)
 assert.equal(fromNpm('npm-package-arg/package.json').version, expected.npmPackageArg)
 
 async function main() {
-  const graph = process.argv[3] === '--graph'
-  const tree = await new Arborist({path: process.cwd(), offline: true, ignoreScripts: true}).loadVirtual()
+  const actual = process.argv[3] === '--actual'
+  const graph = actual || process.argv[3] === '--graph'
+  if (actual) {
+    for (const file of ['package-lock.json', 'npm-shrinkwrap.json', 'node_modules/.package-lock.json']) {
+      assert(!existsSync(file), 'installed observation requires a lock-free directory')
+    }
+  }
+  const reader = new Arborist({path: process.cwd(), offline: true, ignoreScripts: true})
+  const tree = actual ? await reader.loadActual() : await reader.loadVirtual()
   const rows = []
   for (const node of tree.inventory.values()) {
     if (node.isRoot || node.isLink) continue
