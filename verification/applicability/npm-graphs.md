@@ -71,7 +71,48 @@ Inspect `<id>/<mode>/differences.json`, the raw observations and logs.
 Exit 1 indicates an incomplete evaluation, exit 2 a completed evaluation
 with differences and exit 0 complete agreement on the checked facts.
 
+## Follow the graph through both exports
+
+Add `--consumers` and run with uv to use the same pinned readers as the
+[fixed cases](README.md#consumer-regression-suite). Reuse the inputs above.
+
+```sh
+uv run scripts/benchmark_npm_graphs.py "$work/ravel" --consumers \
+  --npm-root "$work/npm-replay/package" --inputs "$run/inputs" --output "$run/exports"
+```
+
+Each lock and each lock with its manifest contributes one row per format.
+The native comparison must first establish a unique mapping from npm
+placements to Ravel IDs. A failed or mismatched native check leaves both
+exports `blocked` and the evaluation incomplete. Otherwise the runner scans
+fresh copies of the same inputs for CycloneDX 1.7 and SPDX 2.3.
+
+Read `rows[].exports` in `summary.json`. Each format has a separate result
+and digests for the exported file and its coverage report. Inspect the
+following checks when investigating a disagreement.
+
+| Check | What it compares |
+| --- | --- |
+| `emitted` | Occurrences and directed relationships in the JSON before a library can merge duplicates. |
+| `imported` | The same expected facts against objects read by cyclonedx-python-lib or spdx-tools. |
+| `coverage` | The requested format, package and edge counts against npm, manager, totals, graph and origin states and issues against the native scan, and loss counts for annotated conditions, omitted edge kinds and omitted coverage issues. |
+
+The [expected graph](../../scripts/benchmark_npm_graphs.py) uses the npm
+observation for non-root names, versions and edge endpoints. The native
+document supplies opaque IDs and the root metadata. The occurrence count
+includes the root. Ordinary links collapse by directed pair. Conditional
+annotations also retain role and condition. Loss counts refer to source
+records before that collapse. The [reader adapters](../npm/readers.py)
+explicitly interpret Ravel annotations. A consumer following only
+`dependsOn` or `DEPENDS_ON` recovers the ordinary links.
+
+A failed scan or parser counts as a failed check. A completed comparison
+with missing or extra facts is a mismatch. Check each stage separately.
+These checks do not establish schema validity, correct coverage judgments,
+installation behavior or support in other consumers.
+
 Manual [CI](../../.github/workflows/ci.yml) with `quality_evaluation`
-reuses the original pilot locks via `--pilot-inputs` and retains the summary
-and differences in `npm-graph-comparisons` for 14 days. Ordinary pull
-requests exercise the [offline controls](../../scripts/test_benchmark_npm_graphs.py).
+enables `--consumers`, reuses pilot locks via `--pilot-inputs` and retains
+the summary and differences in `npm-graph-comparisons` for 14 days. Ordinary
+pull requests run the offline [graph](../../scripts/test_benchmark_npm_graphs.py)
+and [export](../../scripts/test_npm_exports.py) controls without external readers.

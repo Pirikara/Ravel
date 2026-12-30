@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -93,8 +94,49 @@ class GraphComparison(unittest.TestCase):
                     result = bench.compare('ravel', 'npm', Path(tmp), self.raw, manifest)
                     self.assertEqual(result['status'], 'match')
 
+    def test_export_reference_follows_observed_placements(self):
+        self.doc['root'] = dict(name='app')
+        self.doc['edges'][0]['to'] = 'two'
+        nodes, edges = bench.export_reference(self.obs, self.doc)
+        self.assertCountEqual(nodes, [('root', 'app', ''), ('one', 'x', '1'), ('two', 'x', '1')])
+        self.assertCountEqual(edges, [('root', 'one', 'direct', ''),
+                                      ('one', 'two', 'peer_requirement', 'peer_requirement')])
+
+    def test_scan_failure_keeps_native_and_other_format(self):
+        self.doc['root'] = dict(name='app')
+        outputs = [json.dumps(dict(self.obs, npm='12', arborist='10', node='24')).encode(),
+                   json.dumps(self.doc).encode(), subprocess.TimeoutExpired('scan', 60), b'{}']
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(bench.subprocess, 'check_output', side_effect=outputs), \
+                patch.object(bench.npm_exports, 'evaluate', return_value=dict(status='match')) as score:
+            result = bench.compare('ravel', 'npm', Path(tmp), self.raw, None, consumers=True)
+            self.assertEqual(result['status'], 'match')
+            self.assertEqual(result['exports']['cyclonedx-json']['status'], 'failed')
+            self.assertEqual(result['exports']['spdx-json']['status'], 'match')
+            self.assertEqual(score.call_args.args[0], 'spdx-json')
+
 
 class GraphSamples(unittest.TestCase):
+    def test_export_outcomes_drive_exit_and_keep_denominators(self):
+        for native, export, code in [('match', 'match', 0), ('match', 'mismatch', 2), ('match', 'failed', 1),
+                                     ('mismatch', 'blocked', 1), ('failed', 'blocked', 1)]:
+            with self.subTest(native=native, export=export), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp)/'results'
+                argv = ['benchmark', __file__, '--npm-root', tmp, '--inputs', tmp,
+                        '--output', str(output), '--consumers']
+                result = dict(status=native)
+                if native == 'match':
+                    result['exports'] = {fmt: dict(status=export) for fmt in bench.npm_exports.FORMATS}
+                with patch.object(sys, 'argv', argv), patch.object(bench.importlib.metadata, 'version', return_value='1'), \
+                        patch.object(bench, 'samples', return_value={'pilot': [dict(id='example')]}), \
+                        patch.object(bench, 'evaluate', return_value=result), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(bench.main(), code)
+                report = json.loads((output/'summary.json').read_bytes())
+                self.assertEqual(report['complete'], code != 1)
+                self.assertEqual(len(report['exports']), 4)
+                for counts in report['exports'].values():
+                    self.assertEqual(counts, dict(selected=1, outcomes={export: 1}))
+
     def test_frozen_groups(self):
         data = (bench.PILOT/'npm-graphs.json').read_bytes()
         groups = bench.samples(data)

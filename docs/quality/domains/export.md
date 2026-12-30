@@ -72,6 +72,10 @@ same pair can independently justify a standard edge.
 
 The [consumer regression suite](../../../verification/applicability/README.md#consumer-regression-suite)
 uses pinned readers on this example and on a graph with repeated coordinates.
+The [npm export checks](../../../verification/applicability/npm-graphs.md#follow-the-graph-through-both-exports)
+also follow Arborist observations from pinned projects through each file,
+its coverage report and the imported graph.
+
 For a new reader, record which occurrences, standard edges and annotations
 it can return. Compare a reader that follows
 only standard edges against the four direct targets. If a workflow needs
