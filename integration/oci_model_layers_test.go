@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	nodeClient   = "pkg:npm/client@1.0.0"
-	pythonClient = "pkg:pypi/client@1.0.0"
-	modelSite    = "opt/venv/lib/python3.12/site-packages/"
-	modelModules = "app/node_modules/"
+	nodeClient        = "pkg:npm/client@1.0.0"
+	pythonClient      = "pkg:pypi/client@1.0.0"
+	ancestorCondition = "peer && resolution=ancestor_lookup"
+	modelSite         = "opt/venv/lib/python3.12/site-packages/"
+	modelModules      = "app/node_modules/"
 )
 
 type imageSlot struct {
@@ -52,7 +53,7 @@ func (s imageSlot) filename(v string) string { return strings.ReplaceAll(s.file,
 func renderImageLayers(mask int, variant string) []ociTestLayer {
 	low := []ociTestEntry{
 		{name: "etc/os-release", data: []byte("ID=debian\nVERSION_ID=12\n")},
-		{name: modelModules + "client/package.json", data: []byte(`{"name":"client","version":"1.0.0","dependencies":{"shared":"*"}}`)},
+		{name: modelModules + "client/package.json", data: []byte(`{"name":"client","version":"1.0.0","peerDependencies":{"shared":"*"}}`)},
 		{name: modelSite + "client-1.0.0.dist-info/METADATA", data: []byte("Metadata-Version: 2.3\nName: client\nVersion: 1.0.0\nRequires-Dist: shared\n")},
 	}
 	high := []ociTestEntry{{name: "fixture", data: []byte("metadata")}}
@@ -104,7 +105,11 @@ func expectedImageInventory(row string) imageInventory {
 		purl := fmt.Sprintf(s.purl, v)
 		paths[purl] = s.filename(v)
 		if s.client != "" {
-			links[imageLink{s.client, purl, ""}]++
+			condition := ""
+			if s.client == nodeClient {
+				condition = ancestorCondition
+			}
+			links[imageLink{s.client, purl, condition}]++
 		}
 	}
 	for purl := range paths {

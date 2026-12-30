@@ -257,7 +257,11 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		for _, selector := range []string{"1.0.0", "^1.0.0"} {
+		selectors := []string{"1.0.0", "^1.0.0"}
+		if tc.wantUnresolved {
+			selectors = append(selectors, "*")
+		}
+		for _, selector := range selectors {
 			t.Run(tc.name+"/"+selector, func(t *testing.T) {
 				layout := ociTestLayout(t)
 				layers := append([]ociTestLayer{{entries: []ociTestEntry{
