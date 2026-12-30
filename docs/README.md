@@ -39,4 +39,6 @@ For a particular ecosystem, look up its [supported formats and versions](referen
 
 ## Evaluation and maintenance
 
+Start with the [SBOM quality assurance strategy](quality/strategy.md) to see what each check establishes. The [assurance matrix](quality/assurance-matrix.md) maps individual claims to their tests, proofs and remaining limits.
+
 Use the [benchmark guide](benchmarks/README.md) to score Ravel against a pinned corpus, compare tools, or investigate a regression. For a code change, start with [contributing](../CONTRIBUTING.md) and the [development guide](maintainers/development.md). Maintainers can follow the [release procedure](maintainers/releasing.md). See the [release notes in this repository](releases/) or find published versions and binaries in [GitHub Releases](https://github.com/Pirikara/Ravel/releases).

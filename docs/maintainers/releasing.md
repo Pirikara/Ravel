@@ -2,6 +2,8 @@
 
 Stable releases use `vX.Y.Z` tags and are published as normal GitHub Releases marked Latest. Beta releases use `vX.Y.Z-beta.N` tags and remain GitHub prereleases. The [Release workflow](../../.github/workflows/release.yml) handles the full release from one manual run.
 
+See [SBOM checks and release decisions](../quality/release-gates.md) for the checks run at each stage and guidance on investigating a disagreement.
+
 1. Merge the changes to `main`. The release checks the CI run triggered by that push.
 2. In GitHub Actions, open **Release**, select **Run workflow** on `main`, and enter the new tag (for example `v0.1.0`). Alternatively, run `gh workflow run release.yml --ref main -f tag=v0.1.0`.
 3. Watch the workflow. It runs the [full SBOM benchmark](../benchmarks/README.md) on the release commit alongside the five platform builds. Each target runs its packaged CLI on a native runner and checks the version and a sample SBOM. The workflow verifies the checksums and Homebrew formula, then requires a successful `test` job in the matching main push CI run. This includes the Lean, Go, Python and lint checks. A missing, skipped or unsuccessful check blocks publication. If CI failed, fix the cause or rerun the original push CI before retrying the release.

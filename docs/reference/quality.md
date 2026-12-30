@@ -4,6 +4,10 @@ Ravel records what it can observe and keeps missing information visible. A
 well-formed SBOM can still omit dependencies or describe the wrong artifact;
 document validation alone cannot establish inventory accuracy.
 
+See the [quality assurance strategy](../quality/strategy.md) for how Ravel
+checks claims against source records, preserves them across formats and
+distinguishes scan coverage from independent verification.
+
 ## Generation metadata
 
 `scan`, `merge`, and `enrich` attach the Ravel build version, a UTC generation
