@@ -21,9 +21,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  go:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.quality_evaluation && 50 || github.event_name == 'workflow_dispatch' && 35 || 20 }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -37,6 +37,48 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12
           docker run --rm --entrypoint shellcheck -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 install.sh scripts/publish-release.sh scripts/imagemodel/oracle.sh verification/lean/*.sh verification/merge/check.sh verification/npm/replay.sh
+      - name: Run Go tests
+        id: gotests
+        run: |
+          mkdir "$RUNNER_TEMP/graphs"
+          export RAVEL_GRAPH_RESULTS_DIR="$RUNNER_TEMP/graphs"
+          if ! go test -p 2 ./... -count=1 -json > "$RUNNER_TEMP/go-tests.jsonl"; then
+            jq -r 'select(.Output) | .Output | rtrimstr("\n")' "$RUNNER_TEMP/go-tests.jsonl"
+            exit 1
+          fi
+      - run: go vet ./...
+        id: vet
+      - name: Summarize Go tests and SBOM checks
+        if: always()
+        run: |
+          if [[ "${{ steps.gotests.outcome }}" != success ]]; then
+            echo '## Go テストは未完了です。最初に失敗したステップを確認してください。' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ steps.vet.outcome }}" != success ]]; then
+            echo '## Go テストは通過しましたが、go vet が完了していません。' >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 scripts/benchmark_summary.py "$RUNNER_TEMP/graphs" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
+            python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
+            python3 scripts/image_model_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ steps.gotests.outcome }}" == success ]]; then
+            echo 'Goテストの計測結果がありません。' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.quality_evaluation && 50 || github.event_name == 'workflow_dispatch' && 35 || 20 }}
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
       - uses: actions/setup-node@v7.2.0
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -53,6 +95,9 @@ jobs:
           set -euo pipefail
           lean_dir=$(mktemp -d)
           trap 'rm -rf "$lean_dir"' EXIT
+          # Compile the CLI while Lean downloads and checks the models.
+          go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel &
+          build_pid=$!
           bash verification/lean/setup-linux.sh "$lean_dir"
           export PATH="$lean_dir/bin:$PATH"
           bash scripts/graphmodel/oracle.sh
@@ -60,19 +105,8 @@ jobs:
           bash verification/lean/build.sh "$RUNNER_TEMP/dpkg-tools"
           python3 -B verification/lean/test_reader.py "$RUNNER_TEMP/dpkg-tools/dpkg-reader" \
             | tee "$RUNNER_TEMP/dpkg-reader.txt"
-          go build -p 2 -o "$RUNNER_TEMP/ravel-dpkg" ./cmd/ravel
+          wait "$build_pid"
           bash verification/merge/check.sh "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/merge-check.txt"
-      - name: Run Go tests
-        id: gotests
-        run: |
-          mkdir "$RUNNER_TEMP/graphs"
-          export RAVEL_GRAPH_RESULTS_DIR="$RUNNER_TEMP/graphs"
-          if ! go test -p 2 ./... -count=1 -json > "$RUNNER_TEMP/go-tests.jsonl"; then
-            jq -r 'select(.Output) | .Output | rtrimstr("\n")' "$RUNNER_TEMP/go-tests.jsonl"
-            exit 1
-          fi
-      - run: go vet ./...
-        id: vet
       - name: Check dpkg inventory against fixed inputs and altered output
         id: dpkg
         shell: bash
@@ -81,6 +115,8 @@ jobs:
           python3 verification/dpkg/baseline.py "$RUNNER_TEMP/ravel-dpkg" | tee "$RUNNER_TEMP/dpkg-baseline.txt"
       - name: Check native Ravel documents with the packaged dpkg, npm, pnpm, Yarn Berry, uv, Poetry, Git and OCI verifier
         id: candidate
+        env:
+          RAVEL_VERIFY_JOBS: '3'
         shell: bash
         run: |
           set -euo pipefail
@@ -100,13 +136,6 @@ jobs:
         run: |
           go run ./verification/oci "$RUNNER_TEMP/ravel-dpkg" \
             "$RUNNER_TEMP/unpacked/dpkg-verifier/ravel-verify" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: dpkg-verifier-linux-amd64
-          path: ${{ runner.temp }}/dpkg-verifier-linux-amd64.tar.gz
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
       - name: Compare independent readers and measure inventory applicability
         if: github.event_name == 'workflow_dispatch' && inputs.quality_evaluation
         id: quality
@@ -147,22 +176,14 @@ jobs:
             ${{ runner.temp }}/graph-results/*/*/differences.json
           if-no-files-found: warn
           retention-days: 14
-      - name: Summarize SBOM checks
+      - name: Summarize verification
         if: always()
         run: |
-          if [[ "${{ steps.oracle.outcome }}" != success ]]; then
-            echo '## SBOMの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
-            echo '事前検査またはLeanの証明と正解表の再生成が完了していません。最初に失敗したステップを確認してください。' >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "${{ steps.gotests.outcome }}" != success ]]; then
-            echo '## SBOMの検証は未完了' >> "$GITHUB_STEP_SUMMARY"
-            echo '正解表の検査は通りました。Goのテスト結果は Run Go tests のログを確認してください。' >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "${{ steps.vet.outcome }}" != success ]]; then
-            echo '## Goテストは通過しましたが、go vet が完了していません。' >> "$GITHUB_STEP_SUMMARY"
-          else
-            python3 scripts/benchmark_summary.py "$RUNNER_TEMP/graphs" >> "$GITHUB_STEP_SUMMARY"
-          fi
           if [[ "${{ steps.oracle.outcome }}" == success ]]; then
             {
+              echo '## Lean の証明と正解表の再生成'
+              echo '依存グラフとイメージの正解表を再生成し、保存済みの表との一致を確認しました。'
+              echo
               echo '## 結合と出力変換の検証'
               echo 'Lean の証明対象は正規化したグラフです。JSON の読み取りと形式変換は CLI の実出力でテストしました。'
               echo
@@ -173,6 +194,8 @@ jobs:
               echo
               cat "$RUNNER_TEMP/dpkg-reader.txt"
             } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## Lean の証明、正解表の再生成、結合検査は未完了です。' >> "$GITHUB_STEP_SUMMARY"
           fi
           if [[ "${{ steps.dpkg.outcome }}" == success ]]; then
             echo '## dpkg 目録の回帰検証（固定入力）' >> "$GITHUB_STEP_SUMMARY"
@@ -191,10 +214,51 @@ jobs:
           else
             echo '## 配布用検証器の照合は未完了です。' >> "$GITHUB_STEP_SUMMARY"
           fi
-          if test -s "$RUNNER_TEMP/go-tests.jsonl"; then
-            python3 scripts/go_test_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
-            python3 scripts/image_model_summary.py "$RUNNER_TEMP/go-tests.jsonl" >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "${{ steps.gotests.outcome }}" == success ]]; then
-            echo 'Goテストの計測結果がありません。' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+      - name: Record tested archive digest
+        id: digest
+        run: |
+          sha=$(sha256sum "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz")
+          echo "sha256=${sha%% *}" >> "$GITHUB_OUTPUT"
+      - name: Stage tested archive for the required check
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: verifier-candidate
+          path: ${{ runner.temp }}/dpkg-verifier-linux-amd64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  # Branch protection and scripts/release_ci.py both require this exact name.
+  # A skipped job can satisfy a required check, so evaluate both results explicitly.
+  test:
+    needs: [go, verifier]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require successful tests and verification
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+          VERIFIER_RESULT: ${{ needs.verifier.result }}
+        run: |
+          echo "go=$GO_RESULT verifier=$VERIFIER_RESULT"
+          [[ "$GO_RESULT" == success && "$VERIFIER_RESULT" == success ]]
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: verifier-candidate
+          path: ${{ runner.temp }}
+      - name: Check the exact tested archive before publishing
+        env:
+          EXPECTED: ${{ needs.verifier.outputs.sha256 }}
+        run: |
+          sha=$(sha256sum "$RUNNER_TEMP/dpkg-verifier-linux-amd64.tar.gz")
+          [[ -n "$EXPECTED" && "${sha%% *}" == "$EXPECTED" ]]
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dpkg-verifier-linux-amd64
+          path: ${{ runner.temp }}/dpkg-verifier-linux-amd64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
