@@ -58,8 +58,9 @@ investigation, retain measurements under the ignored `comparison/` directory.
   a dependency to the other copy or retaining a redundant condition must
   fail even if the package name, version and all totals stay the same.
 - A hoisted package is needed by production and development requesters.
-  Omitting the development tool must preserve that package. A plugin
-  requests one optional package and one peer. When npm omits either,
+  Their exact version requests must link to the shared placement with
+  ordinary dependencies. Omitting the development tool must preserve that
+  package. A plugin requests one optional package and one peer. When npm omits either,
   the scanner must retain the unresolved conditional diagnostic.
 - The expected projection of the lock onto installed paths is specific
   to these independent omissions. The fixture does not cover arbitrary

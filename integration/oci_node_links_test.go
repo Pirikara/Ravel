@@ -179,13 +179,12 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 		name           string
 		layers         []ociTestLayer
 		wantTarget     string
-		wantCondition  string
 		invalidPath    string
 		wantUnresolved bool
 		wantMismatch   bool
 	}{
 		{
-			name: "missing", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+			name: "missing", wantTarget: far,
 		},
 		{
 			name: "empty package directory", wantUnresolved: true,
@@ -222,7 +221,7 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 			}}},
 		},
 		{
-			name: "removed package", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+			name: "removed package", wantTarget: far,
 			layers: []ociTestLayer{
 				{entries: []ociTestEntry{{name: near, data: []byte("{")}}},
 				{entries: []ociTestEntry{{name: base + "client/node_modules/.wh.leaf"}}},
@@ -243,7 +242,7 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 			},
 		},
 		{
-			name: "opaque parent directory", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+			name: "opaque parent directory", wantTarget: far,
 			layers: []ociTestLayer{
 				{entries: []ociTestEntry{{name: nearDir, typeflag: tar.TypeDir}}},
 				{entries: []ociTestEntry{{name: base + "client/node_modules/.wh..wh..opq"}}},
@@ -287,7 +286,7 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 				}
 				count++
 				if tc.wantTarget == "" || e.To != ids[tc.wantTarget] || e.Kind != "depends_on" ||
-					e.Condition != tc.wantCondition || e.Evidence.Pointer != "/dependencies/leaf" {
+					e.Condition != "" || e.Evidence.Pointer != "/dependencies/leaf" {
 					t.Fatalf("unexpected dependency: %+v", e)
 				}
 			}
@@ -304,6 +303,91 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 				ociPnpmHasIssue(doc, "unresolved_dependency") != tc.wantUnresolved ||
 				ociPnpmHasIssue(doc, "dependency_constraint_mismatch") != tc.wantMismatch {
 				t.Fatalf("unexpected coverage issues: %+v", doc.Coverage.Issues)
+			}
+			checkImageExports(t, layout, doc)
+		})
+	}
+}
+
+func TestOCINodeInstalledExactAncestorExports(t *testing.T) {
+	const base = "app/node_modules/"
+	const leaf = `{"name":"leaf","version":"1.0.0"}`
+	const ancestorCondition = "resolution=ancestor_lookup"
+	const scopeClient = `{"name":"@demo/client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`
+	rootLeaf := ociTestEntry{name: base + "leaf/package.json", data: []byte(leaf)}
+	for _, tc := range []struct {
+		name, requester, manifest, target, condition string
+		extra                                        []ociTestEntry
+	}{
+		{
+			name: "scoped requester", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			target: base + "leaf/package.json",
+		},
+		{
+			name: "scope directory lookup", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			target: base + "@demo/node_modules/leaf/package.json", condition: ancestorCondition,
+			extra: []ociTestEntry{rootLeaf},
+		},
+		{
+			name:      "nearest ancestor with duplicate identity",
+			requester: base + "owner/node_modules/client/package.json",
+			manifest:  `{"name":"client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`,
+			target:    base + "owner/node_modules/leaf/package.json",
+			extra: []ociTestEntry{
+				{name: base + "owner/package.json", data: []byte(`{"name":"owner","version":"1.0.0"}`)},
+				rootLeaf,
+			},
+		},
+		{
+			name:      "unverified parent placement",
+			requester: base + "owner/node_modules/client/package.json",
+			manifest:  `{"name":"client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`,
+			target:    base + "leaf/package.json", condition: ancestorCondition,
+		},
+		{
+			name: "different node_modules tree", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			target: "node_modules/leaf/package.json", condition: ancestorCondition,
+		},
+		{
+			name: "symlink target", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			target: "elsewhere/node_modules/leaf/package.json", condition: ancestorCondition,
+			extra: []ociTestEntry{{name: base + "leaf", typeflag: tar.TypeSymlink, linkname: "/elsewhere/node_modules/leaf"}},
+		},
+		{
+			name: "symlink requester", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			target: base + "leaf/package.json", condition: ancestorCondition,
+			extra: []ociTestEntry{{name: base + "alias", typeflag: tar.TypeSymlink, linkname: "@demo/client"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := append([]ociTestEntry{
+				{name: tc.requester, data: []byte(tc.manifest)},
+				{name: tc.target, data: []byte(leaf)},
+			}, tc.extra...)
+			layout := ociTestLayout(t)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 {
+				t.Fatalf("scan failed: %s", output)
+			}
+			ids := map[string]string{}
+			for _, c := range doc.Components {
+				_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
+				ids[p] = c.ID
+			}
+			count := 0
+			for _, e := range doc.Edges {
+				if e.From != ids[tc.requester] {
+					continue
+				}
+				count++
+				if e.To != ids[tc.target] || e.Kind != "depends_on" || e.Condition != tc.condition ||
+					e.Evidence.Pointer != "/dependencies/leaf" {
+					t.Fatalf("unexpected dependency: %+v", e)
+				}
+			}
+			if count != 1 || ociPnpmHasIssue(doc, "node_resolution_unverified") != (tc.condition != "") {
+				t.Fatalf("dependencies=%d, issues=%+v", count, doc.Coverage.Issues)
 			}
 			checkImageExports(t, layout, doc)
 		})

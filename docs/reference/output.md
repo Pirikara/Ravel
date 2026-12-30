@@ -77,11 +77,21 @@ does not establish which files a runtime will load.
 
 This rule covers a caret followed by three plain decimal components and
 an installed version in the same numeric form. It requires an immediate
-physical child with the requested name. Other ranges, ancestor lookup,
-optional and peer requests, aliases, store links and system lookups keep
-their [existing conditions](limitations.md). If the nearest observed
-installation location lacks a usable manifest or contains a conflicting
-version, Ravel reports the issue and omits the manifest dependency.
+physical child with the requested name.
+
+A regular dependency with an exact three-part numeric version can also
+establish a standard relationship through an ancestor lookup. The nearest
+match must be a physical, same-name installation in the requesting
+package's own npm tree. Ravel checks the containing package manifests and
+requires the destination to sit under a `node_modules` directory in that
+chain. A scope name may be part of a package path. A `node_modules` inside
+the scope directory itself is outside the chain.
+
+Other ranges, unverified ancestor lookups, optional or peer requests,
+aliases, pnpm trees and system lookups keep their
+[existing conditions](limitations.md). If the nearest observed installation
+location lacks a usable manifest or contains a conflicting version, Ravel
+reports the issue and omits the manifest dependency.
 
 ## Coverage report example
 
