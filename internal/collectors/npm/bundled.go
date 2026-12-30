@@ -87,6 +87,7 @@ func addBundles(doc *model.Document, files common.ArchiveFiles, payload map[stri
 	}
 	root := doc.Components[0]
 	ids := map[string]string{"package": root.ID}
+	unidentifiedPayloads := len(payload)
 	var dirs []string
 	for member := range files.Data {
 		if strings.HasSuffix(member, "/package.json") {
@@ -99,13 +100,20 @@ func addBundles(doc *model.Document, files common.ArchiveFiles, payload map[stri
 		data := files.Data[member]
 		var pkg archiveManifest
 		parent := ids[dir[:strings.LastIndex(dir, "/node_modules/")]]
-		if parent == "" || payload[dir] == "" || json.Unmarshal(data, &pkg) != nil || !validArchiveNpmName(pkg.Name) || pkg.Version == "" || strings.ContainsAny(pkg.Version, " \t\n\r/:\\") {
+		if parent == "" || json.Unmarshal(data, &pkg) != nil || !validArchiveNpmName(pkg.Name) || pkg.Version == "" || strings.ContainsAny(pkg.Version, " \t\n\r/:\\") {
 			files.Partial = true
 			continue
 		}
-		ev, code := root.Evidence[0], root.Evidence[0]
-		ev.Pointer, code.Pointer = "/"+member, "/"+payload[dir]
-		c := model.Component{ID: "npm-bundle:" + common.ID(root.ID+"|"+dir), Kind: "package", Name: pkg.Name, Version: pkg.Version, Evidence: []model.Evidence{ev, code}, Licenses: licensing.JSONFields(data, ev)}
+		ev := root.Evidence[0]
+		ev.Pointer = "/" + member
+		evidence := []model.Evidence{ev}
+		if payloadMember := payload[dir]; payloadMember != "" {
+			payloadEvidence := ev
+			payloadEvidence.Pointer = "/" + payloadMember
+			evidence = append(evidence, payloadEvidence)
+			unidentifiedPayloads--
+		}
+		c := model.Component{ID: "npm-bundle:" + common.ID(root.ID+"|"+dir), Kind: "package", Name: pkg.Name, Version: pkg.Version, Evidence: evidence, Licenses: licensing.JSONFields(data, ev)}
 		c.PURL, c.PURLBasis = common.NpmPURL(pkg.Name, pkg.Version), "ecosystem_inferred"
 		ids[dir] = c.ID
 		if !declaredPackages(&c, member, pkg) {
@@ -114,7 +122,7 @@ func addBundles(doc *model.Document, files common.ArchiveFiles, payload map[stri
 		common.CollectNodeDevelopment(doc, c.ID, data, ev)
 		common.Bundle(doc, parent, c)
 	}
-	if bundled && len(ids) == 1 || len(ids)-1 < len(payload) || files.Partial {
+	if bundled && len(ids) == 1 || unidentifiedPayloads > 0 || files.Partial {
 		doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "archive_inventory_partial"})
 	}
 }
