@@ -29,12 +29,16 @@ var (
 
 // LinkInstalledDependencies links declared package dependencies to observed
 // manifests in the same node_modules tree. Aliases map final filesystem
-// symlink locations to the physical package.json they reach. Ancestor lookup
-// and unverified version ranges remain conditional.
-func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, aliases map[string]string) {
-	byPath := map[string]InstalledRecord{}
-	for _, record := range records {
-		byPath[record.MetadataPath] = record
+// symlink locations to the physical package.json they reach. Invalid paths
+// are present in the final image and stop lookup without yielding a package.
+// Ancestor lookup and unverified version ranges remain conditional.
+func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, aliases map[string]string, invalidPaths []string) {
+	byPath := make(map[string]*InstalledRecord, len(records)+len(aliases)+len(invalidPaths))
+	for i := range records {
+		byPath[records[i].MetadataPath] = &records[i]
+	}
+	for _, name := range invalidPaths {
+		byPath[name] = nil
 	}
 	for alias, target := range aliases {
 		if record, found := byPath[target]; found {
@@ -100,8 +104,8 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_dependency_manifest_invalid", Name: record.Component.Name, Scope: field})
 					continue
 				}
-				target, direct, found := resolveInstalledNode(byPath, record.MetadataPath, name)
-				if !found {
+				target, direct := resolveInstalledNode(byPath, record.MetadataPath, name)
+				if target == nil {
 					code := "unresolved_dependency"
 					if field != "dependencies" {
 						code = "conditional_dependency_unresolved"
@@ -139,7 +143,7 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					}
 					// A satisfied range on a physical child establishes a
 					// manifest dependency. Keep every other condition intact.
-					if !known || len(conditions) != 0 || !directInstalledCaret(record.MetadataPath, &target, name, specifier) {
+					if !known || len(conditions) != 0 || !directInstalledCaret(record.MetadataPath, target, name, specifier) {
 						conditions = append(conditions, "constraint=("+specifier+")")
 					}
 					if !known {
@@ -209,7 +213,7 @@ func installedNodeRangeMatches(specifier, version string) (matches, known bool) 
 	return constraint.MatchVersion(v), true
 }
 
-func resolveInstalledNode(byPath map[string]InstalledRecord, metadataPath, name string) (InstalledRecord, bool, bool) {
+func resolveInstalledNode(byPath map[string]*InstalledRecord, metadataPath, name string) (*InstalledRecord, bool) {
 	base := path.Dir(metadataPath)
 	first := true
 	pnpmDependencyPath := ""
@@ -226,7 +230,8 @@ func resolveInstalledNode(byPath map[string]InstalledRecord, metadataPath, name 
 		if path.Base(base) != "node_modules" {
 			candidate := path.Join(base, "node_modules", name, "package.json")
 			if target, found := byPath[candidate]; found {
-				return target, first || candidate == pnpmDependencyPath, true
+				// A nil entry represents a present but invalid manifest.
+				return target, first || candidate == pnpmDependencyPath
 			}
 		}
 		if base == "." {
@@ -238,8 +243,8 @@ func resolveInstalledNode(byPath map[string]InstalledRecord, metadataPath, name 
 	if _, systemPackage := systemNodePackageName(metadataPath); systemPackage {
 		candidate := path.Join("usr/share/nodejs", name, "package.json")
 		if target, found := byPath[candidate]; found {
-			return target, true, true
+			return target, true
 		}
 	}
-	return InstalledRecord{}, false, false
+	return nil, false
 }

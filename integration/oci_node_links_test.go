@@ -167,6 +167,105 @@ func TestOCINodeInstalledCaretExports(t *testing.T) {
 	checkImageExports(t, layout, doc)
 }
 
+func TestOCINodeInstalledManifestShadowing(t *testing.T) {
+	const base = "app/node_modules/"
+	const client = base + "client/package.json"
+	const near = base + "client/node_modules/leaf/package.json"
+	const far = base + "leaf/package.json"
+	const symlinkTarget = "other/node_modules/leaf/package.json"
+	const leaf = `{"name":"leaf","version":"1.0.0"}`
+	for _, tc := range []struct {
+		name           string
+		layers         []ociTestLayer
+		wantTarget     string
+		wantCondition  string
+		invalidPath    string
+		wantUnresolved bool
+		wantMismatch   bool
+	}{
+		{
+			name: "missing", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+		},
+		{
+			name: "matching", wantTarget: near,
+			layers: []ociTestLayer{{entries: []ociTestEntry{{name: near, data: []byte(leaf)}}}},
+		},
+		{
+			name: "conflicting version", wantMismatch: true,
+			layers: []ociTestLayer{{entries: []ociTestEntry{{name: near, data: []byte(`{"name":"leaf","version":"2.0.0"}`)}}}},
+		},
+		{
+			name: "malformed", invalidPath: near, wantUnresolved: true,
+			layers: []ociTestLayer{{entries: []ociTestEntry{{name: near, data: []byte("{")}}}},
+		},
+		{
+			name: "symlink to malformed", invalidPath: symlinkTarget, wantUnresolved: true,
+			layers: []ociTestLayer{{entries: []ociTestEntry{
+				{name: base + "client/node_modules/leaf", typeflag: tar.TypeSymlink, linkname: "/other/node_modules/leaf"},
+				{name: symlinkTarget, data: []byte("{")},
+			}}},
+		},
+		{
+			name: "removed package", wantTarget: far, wantCondition: "resolution=ancestor_lookup",
+			layers: []ociTestLayer{
+				{entries: []ociTestEntry{{name: near, data: []byte("{")}}},
+				{entries: []ociTestEntry{{name: base + "client/node_modules/.wh.leaf"}}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := ociTestLayout(t)
+			layers := append([]ociTestLayer{{entries: []ociTestEntry{
+				{name: client, data: []byte(`{"name":"client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`)},
+				{name: far, data: []byte(leaf)},
+			}}}, tc.layers...)
+			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
+			doc, output, code := ociTestScan(t, layout)
+			if code != 0 {
+				t.Fatalf("scan failed: %s", output)
+			}
+			ids := map[string]string{}
+			for _, c := range doc.Components {
+				_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
+				ids[p] = c.ID
+			}
+			if ids[client] == "" || ids[far] == "" || tc.invalidPath != "" && ids[tc.invalidPath] != "" {
+				t.Fatalf("wrong installed inventory: %v", ids)
+			}
+			wantCount := 0
+			if tc.wantTarget != "" {
+				wantCount = 1
+			}
+			count := 0
+			for _, e := range doc.Edges {
+				if e.From != ids[client] {
+					continue
+				}
+				count++
+				if tc.wantTarget == "" || e.To != ids[tc.wantTarget] || e.Kind != "depends_on" ||
+					e.Condition != tc.wantCondition || e.Evidence.Pointer != "/dependencies/leaf" {
+					t.Fatalf("unexpected dependency: %+v", e)
+				}
+			}
+			if count != wantCount {
+				t.Fatalf("unexpected dependency count: %d", count)
+			}
+			var invalidPath string
+			for _, issue := range doc.Coverage.Issues {
+				if issue.Code == "node_installed_metadata_invalid" {
+					invalidPath = issue.Name
+				}
+			}
+			if invalidPath != tc.invalidPath ||
+				ociPnpmHasIssue(doc, "unresolved_dependency") != tc.wantUnresolved ||
+				ociPnpmHasIssue(doc, "dependency_constraint_mismatch") != tc.wantMismatch {
+				t.Fatalf("unexpected coverage issues: %+v", doc.Coverage.Issues)
+			}
+			checkImageExports(t, layout, doc)
+		})
+	}
+}
+
 // The closest package shadows matching versions further up the tree.
 // A version conflict must not produce a manifest edge to either target.
 func TestOCINodeInstalledRangeConflict(t *testing.T) {
