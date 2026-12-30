@@ -23,7 +23,7 @@ class InstalledGraph(unittest.TestCase):
                             inputDigest='sha256:'+installs.sha(self.files[path]))
             self.doc['components'].append(dict(id=ref, name=name, version=version, evidence=[evidence]))
             self.doc['edges'].append({'from': 'root', 'to': ref, 'kind': 'installed', 'evidence': evidence})
-        self.edge = {'from': 'left', 'to': 'a', 'kind': 'depends_on', 'condition': 'constraint=(^1.0.0)',
+        self.edge = {'from': 'left', 'to': 'a', 'kind': 'depends_on',
                      'evidence': dict(self.doc['components'][0]['evidence'][0], pointer='/dependencies/shared')}
         self.doc['edges'].append(self.edge)
 
@@ -34,7 +34,8 @@ class InstalledGraph(unittest.TestCase):
         self.doc['components'].reverse()
         self.doc['edges'].reverse()
         self.check()
-        for change in [dict(to='b'), dict(condition=''), dict(evidence=dict(self.edge['evidence'], pointer='/other'))]:
+        for change in [dict(to='b'), dict(condition='constraint=(^1.0.0)'),
+                       dict(evidence=dict(self.edge['evidence'], pointer='/other'))]:
             with self.subTest(change=change), patch.dict(self.edge, change), self.assertRaisesRegex(
                     ValueError, 'installed edges'):
                 self.check()

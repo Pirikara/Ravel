@@ -64,6 +64,24 @@ The coverage report counts source declarations under
 `conditional_edges_annotated`, including image lock correlations. Earlier
 versions reported dropped declarations under `conditional_edges_omitted`.
 
+### Installed npm ranges in OCI images
+
+Suppose a package in `node_modules` declares `"leaf": "^1.2.0"` under
+`dependencies` and its own `node_modules/leaf/package.json` identifies
+`leaf` version `1.3.1`. Ravel checks the range against that installation.
+The native `depends_on` edge has no condition and the two exports use
+`dependsOn` and `DEPENDS_ON`. Its evidence still points to
+`/dependencies/leaf` in the requesting manifest. Consult that manifest for
+the original selector. The edge describes an installed dependency and
+does not establish which files a runtime will load.
+
+This rule covers a caret followed by three plain decimal components and
+an installed version in the same numeric form. It requires an immediate
+physical child with the requested name. Other ranges, ancestor lookup,
+optional and peer requests, aliases, store links and system lookups keep
+their [existing conditions](limitations.md). A conflicting nearer version
+prevents a manifest edge even when a compatible version exists higher up.
+
 ## Coverage report example
 
 The repository includes an RPM database with two test packages:

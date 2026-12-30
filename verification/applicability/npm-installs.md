@@ -53,8 +53,10 @@ investigation, retain measurements under the ignored `comparison/` directory.
 
 - The root requests `shared` 2.x. Two children request `^1.0.0`, with two
   compatible versions available. Each needs its own copy of the highest
-  compatible version. Moving a dependency to the other copy must fail even
-  if the package name, version and all totals stay the same.
+  compatible version. These [direct caret requests](../../docs/reference/output.md#installed-npm-ranges-in-oci-images)
+  must produce ordinary dependencies on the correct private copies. Moving
+  a dependency to the other copy or retaining a redundant condition must
+  fail even if the package name, version and all totals stay the same.
 - A hoisted package is needed by production and development requesters.
   Omitting the development tool must preserve that package. A plugin
   requests one optional package and one peer. When npm omits either,
