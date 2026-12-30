@@ -31,7 +31,7 @@ var (
 // manifests in the same node_modules tree. Aliases map final filesystem
 // symlink locations to the physical package.json they reach. Blocked paths
 // represent installed locations without a usable manifest and stop lookup.
-// Ancestor lookup and unverified version ranges remain conditional.
+// Unverified lookups and version ranges remain conditional.
 func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, aliases map[string]string, blockedPaths []string) {
 	byPath := make(map[string]*InstalledRecord, len(records)+len(aliases)+len(blockedPaths))
 	for i := range records {
@@ -40,9 +40,17 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 	for _, name := range blockedPaths {
 		byPath[name] = nil
 	}
+	linkedManifests := make(map[string]bool, len(aliases))
 	for alias, target := range aliases {
 		if record, found := byPath[target]; found {
 			byPath[alias] = record
+			linkedManifests[target] = true
+		}
+	}
+	pnpmModules := map[string]bool{}
+	for name := range byPath {
+		if prefix, _, found := strings.Cut("/"+name, "/node_modules/.pnpm/"); found {
+			pnpmModules[strings.TrimPrefix(prefix+"/node_modules", "/")] = true
 		}
 	}
 	seen := map[string]bool{}
@@ -104,7 +112,7 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_dependency_manifest_invalid", Name: record.Component.Name, Scope: field})
 					continue
 				}
-				target, direct := resolveInstalledNode(byPath, record.MetadataPath, name)
+				target, location, direct := resolveInstalledNode(byPath, record.MetadataPath, name)
 				if target == nil {
 					code := "unresolved_dependency"
 					if field != "dependencies" {
@@ -113,6 +121,7 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: code, Name: name, Scope: record.Component.Name})
 					continue
 				}
+				specifier := strings.TrimSpace(dependencies[name])
 				var conditions []string
 				if field == "optionalDependencies" {
 					conditions = append(conditions, "optional")
@@ -120,14 +129,17 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 					conditions = append(conditions, "peer")
 				}
 				if !direct {
-					conditions = append(conditions, "resolution=ancestor_lookup")
-					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_resolution_unverified", Name: name, Scope: record.Component.Name})
+					exact := field == "dependencies" && location == target.MetadataPath &&
+						target.Component.Name == name && specifier == target.Component.Version && plainNodeVersion(specifier)
+					if !exact || !inNpmAncestorTree(byPath, linkedManifests, pnpmModules, record.MetadataPath, location, name) {
+						conditions = append(conditions, "resolution=ancestor_lookup")
+						doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_resolution_unverified", Name: name, Scope: record.Component.Name})
+					}
 				}
 				if target.Component.Name != name {
 					conditions = append(conditions, "alias=unverified")
 					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "node_package_alias_unverified", Name: name, Scope: record.Component.Name})
 				}
-				specifier := strings.TrimSpace(dependencies[name])
 				switch {
 				case installedNodeExactVersion.MatchString(specifier):
 					if specifier != target.Component.Version {
@@ -164,6 +176,39 @@ func LinkInstalledDependencies(doc *model.Document, records []InstalledRecord, a
 				doc.Edges = append(doc.Edges, model.Edge{From: record.Component.ID, To: target.Component.ID, Kind: "depends_on", Condition: condition, Evidence: evidence})
 			}
 		}
+	}
+}
+
+// A physical npm package sits immediately under its parent's node_modules,
+// with an optional scope segment. Every containing package must be present
+// and match its placement. A scope directory alone is not a package parent.
+func inNpmAncestorTree(byPath map[string]*InstalledRecord, linkedManifests, pnpmModules map[string]bool, requester, target, name string) bool {
+	matched := false
+	for dir := path.Dir(requester); ; {
+		packageName := path.Base(dir)
+		modules := path.Dir(dir)
+		if scope := path.Base(modules); strings.HasPrefix(scope, "@") {
+			packageName = scope + "/" + packageName
+			modules = path.Dir(modules)
+		}
+		if path.Base(modules) != "node_modules" {
+			// Once above the top node_modules, do not consider external trees.
+			return matched && !strings.Contains("/"+dir+"/", "/node_modules/")
+		}
+		// Node skips an extra lookup directory named node_modules. npm may
+		// treat it as a package. Keep those trees and pnpm trees conditional.
+		if path.Base(dir) == "node_modules" || pnpmModules[modules] {
+			return false
+		}
+		manifest := dir + "/package.json"
+		pkg := byPath[manifest]
+		if pkg == nil || pkg.MetadataPath != manifest || pkg.Component.Name != packageName || linkedManifests[manifest] {
+			return false
+		}
+		if target == path.Join(modules, name, "package.json") {
+			matched = true
+		}
+		dir = path.Dir(modules)
 	}
 }
 
@@ -213,7 +258,7 @@ func installedNodeRangeMatches(specifier, version string) (matches, known bool) 
 	return constraint.MatchVersion(v), true
 }
 
-func resolveInstalledNode(byPath map[string]*InstalledRecord, metadataPath, name string) (*InstalledRecord, bool) {
+func resolveInstalledNode(byPath map[string]*InstalledRecord, metadataPath, name string) (*InstalledRecord, string, bool) {
 	base := path.Dir(metadataPath)
 	first := true
 	pnpmDependencyPath := ""
@@ -231,7 +276,7 @@ func resolveInstalledNode(byPath map[string]*InstalledRecord, metadataPath, name
 			candidate := path.Join(base, "node_modules", name, "package.json")
 			if target, found := byPath[candidate]; found {
 				// A nil entry blocks lookup at an occupied location.
-				return target, first || candidate == pnpmDependencyPath
+				return target, candidate, first || candidate == pnpmDependencyPath
 			}
 		}
 		if base == "." {
@@ -243,8 +288,8 @@ func resolveInstalledNode(byPath map[string]*InstalledRecord, metadataPath, name
 	if _, systemPackage := systemNodePackageName(metadataPath); systemPackage {
 		candidate := path.Join("usr/share/nodejs", name, "package.json")
 		if target, found := byPath[candidate]; found {
-			return target, true
+			return target, candidate, true
 		}
 	}
-	return nil, false
+	return nil, "", false
 }

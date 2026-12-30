@@ -163,9 +163,10 @@ def installed_edges(actual):
             continue
         field = {'prod': 'dependencies', 'peer': 'peerDependencies', 'optional': 'optionalDependencies'}[kind]
         name = target.split('/')[-1]
-        # npm selected a matching private shared@1.1.0 for each ^1.0.0 request.
+        # The fixture has matching private caret requests and exact hoisted
+        # production requests. Its other hoisted requests retain their roles.
         conditions = [] if kind == 'prod' else [kind]
-        if target != f'{owner}/node_modules/{name}':
+        if kind != 'prod' and target != f'{owner}/node_modules/{name}':
             conditions.append('resolution=ancestor_lookup')
         yield owner, target, 'depends_on', ' && '.join(conditions), f'/{field}/{name}'
 
