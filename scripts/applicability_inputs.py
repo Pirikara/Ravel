@@ -88,18 +88,23 @@ def absence(case):
     return {'reference': case['reference'], 'platform': case['platform'], 'status': 'absent'}
 
 
+def fetch_npm_file(case, directory, filename):
+    expected = case[{'package.json': 'manifestSha256', 'package-lock.json': 'sha256'}[filename]]
+    url = f"https://raw.githubusercontent.com/{case['repository']}/{case['commit']}/{filename}"
+    # curl can rewind a file after a short transfer, but cannot retract
+    # bytes already written to a pipe. Keep failed downloads out of replays.
+    partial = directory/'download.part'
+    subprocess.run(['curl', '-q', '-fsS', '--retry', '2', '--retry-all-errors',
+                    '--max-filesize', str(MAX_BYTES), '--max-time', '45', '-o', partial, url],
+                   check=True, timeout=150, stderr=subprocess.PIPE)
+    require(sha(partial.read_bytes()) == expected, 'input digest mismatch')
+    partial.replace(directory/filename)
+
+
 def fetch(profile, case, directory):
     directory.mkdir()
     if profile == NPM:
-        url = f"https://raw.githubusercontent.com/{case['repository']}/{case['commit']}/package-lock.json"
-        # curl can rewind a file after a short transfer, but cannot retract
-        # bytes already written to a pipe. Keep failed downloads out of replays.
-        partial = directory/'download.part'
-        subprocess.run(['curl', '-q', '-fsS', '--retry', '2', '--retry-all-errors',
-                        '--max-filesize', str(MAX_BYTES), '--max-time', '45', '-o', partial, url],
-                       check=True, timeout=150, stderr=subprocess.PIPE)
-        require(sha(partial.read_bytes()) == case['sha256'], 'input digest mismatch')
-        partial.replace(directory/FILES[profile])
+        fetch_npm_file(case, directory, FILES[NPM])
         return
     raw = image_status(case)
     if raw is None:

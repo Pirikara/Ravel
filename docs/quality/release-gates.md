@@ -23,7 +23,8 @@ describes publication and dry runs.
 ## Additional evaluation after v0.3.39
 
 The manual CI input `quality_evaluation` adds the
-[inventory pilot and independent reader suite](../../verification/applicability/README.md).
+[inventory pilot and independent reader suite](../../verification/applicability/README.md)
+and [paired npm graph comparisons](../../verification/applicability/npm-graphs.md).
 It defaults to off. A measurement failure or disagreement requires
 investigation in that run. The ordinary PR job tests the accounting and
 report checks offline. Release requirements are unchanged.

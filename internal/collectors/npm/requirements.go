@@ -9,7 +9,12 @@ import (
 )
 
 func matchesNpmRequirementAt(required string, target *item, location string) (bool, bool) {
-	if strings.HasPrefix(required, "file:") && localLockLocation(target.location) &&
+	if target.ref == "root" {
+		dir, file := strings.CutPrefix(required, "file:")
+		return file && location != "" && !path.IsAbs(dir) && path.Join(location, dir) == ".", true
+	}
+	if (strings.HasPrefix(required, "file:") || strings.HasPrefix(required, "./") || strings.HasPrefix(required, "../")) &&
+		localLockLocation(target.location) &&
 		!strings.Contains("/"+target.location+"/", "/node_modules/") {
 		return path.Join(location, strings.TrimPrefix(required, "file:")) == target.location, true
 	}
@@ -44,7 +49,7 @@ func matchesNpmRequirement(required string, target *item) (matches, verified boo
 		}
 		return matchesNpmRange(constraint, target)
 	}
-	if required == target.data.Version || required == target.data.Resolved {
+	if required == target.data.Version || required == target.data.resolved() {
 		return true, true
 	}
 	return matchesNpmRange(required, target)

@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "pilotSha256": "c106fc89d5dec7d285e322053d40f1d82ad3ca6996dd6f77ff3c1c7494cc0dba",
+  "pilotManifests": {
+    "actions-cache": "edd54fb314e824cce6d4f526105448d2824c3d37eba40723dffdde9f56b1027e",
+    "actions-checkout": "8b1127cee8fbd48ed687737f631f6e49a767a8e9484a87a7fb8fe913118d52c4",
+    "actions-setup-java": "fb0d971fdd0028303d00cb6a302164fc134c3b01df0d5941d69c9e62ea13a29a",
+    "actions-setup-go": "f1053388ab14b28694027de55323e587e972a398ccc4be8b28043528e3e763c6",
+    "actions-setup-python": "73d578934f56cf27fdc59ea9c18bcbf9a2e104fc9b8ce1a953b7effd9fcc8d51",
+    "actions-upload-artifact": "6006e753abafb2519b884767c8a67abff6c0c6636e6c83eae1081501fbcda56e",
+    "markedjs-marked": "fec32cd8d3c7dc2c7f4bc13b0b4fbfe66b72917cdf95f2c89182c5b8096706ad",
+    "chaijs-chai": "5ca7b0dc76970fa4bda16442d3f67388070e462dc2356557a9b0a1782b6146c9",
+    "jquery-jquery": "a35e171534a7e0ba7b82a810b2a97348136ee439803e394f255ed35d6d6e3a5a",
+    "nodejs-undici": "89f71f6ce283b86c2099a55db1954864fed1509e8de359993ecbb636c1dbfd1a",
+    "axios-axios": "e7c1580c29cb291b07dc8d96620fb94988e47beb41486417c734539e046614f9"
+  },
+  "additional": [
+    {
+      "id": "actions-setup-node",
+      "repository": "actions/setup-node",
+      "commit": "ebcb37d84df9ac7f6d8499870d7b519060d3c7f1",
+      "sha256": "c1af32aaf23105d3914fb3935837b664951f4a88558b37d5af5cea4544eb3604",
+      "manifestSha256": "6648116f39b8790b90902300c765d776070e7c503c06176945ab9a61303ed6d5"
+    },
+    {
+      "id": "actions-setup-dotnet",
+      "repository": "actions/setup-dotnet",
+      "commit": "fca1a45dfec8618dd8dd5824f34c59ab9353d9f4",
+      "sha256": "73d546162ace76cda579cf6c86ef8204d419aa3329f7dc0b9eecddcf07c30c8d",
+      "manifestSha256": "f96675591ded19d602274a4a34d295327523a64089e24549ede4097df98ecf2c"
+    },
+    {
+      "id": "actions-labeler",
+      "repository": "actions/labeler",
+      "commit": "720a775701cf71475f3dc6170f56983c53e560da",
+      "sha256": "ab8dea69390761d668f5dc62bed1ffecbe9ff1621156db570fc1ab2670355f09",
+      "manifestSha256": "8abe943cf7812b2b675d40cc50852b08e0111f010f4f3d69f768bddf5ec96dd7"
+    },
+    {
+      "id": "actions-github-script",
+      "repository": "actions/github-script",
+      "commit": "3a2844b7e9c422d3c10d287c895573f7108da1b3",
+      "sha256": "85886b8ea71a4a3c22728ac1ae5d7e4baced5a4a8a60556bff011c4a936cf653",
+      "manifestSha256": "9932df9bd8ccd5c36b3a67632026bc3b00941f43f0b34a78b73e781c7fa167af"
+    },
+    {
+      "id": "sinonjs-sinon",
+      "repository": "sinonjs/sinon",
+      "commit": "cfee783680b3eff6f172283beb6582ae631ccf5c",
+      "sha256": "9e8eae71313405d0537333b43be87c529a21c68092e5209da5b44583fea8a203",
+      "manifestSha256": "f5796f714e9f76a7c41ded13f32a0e8cd3369af904d09d5d316caffe1dffe3cb"
+    },
+    {
+      "id": "iamkun-dayjs",
+      "repository": "iamkun/dayjs",
+      "commit": "64ab52953f8146a8d45f6cff90b0e3fe4e2a0111",
+      "sha256": "1783e00988501abda97d21864457e420d876053beb2cb2335cdfa96806c636cd",
+      "manifestSha256": "aed812c68e714601cb4afdd2da3364a8ddd4b1ffafae15d3ddfbf28819da410b"
+    },
+    {
+      "id": "openlayers-openlayers",
+      "repository": "openlayers/openlayers",
+      "commit": "0dabe71ab5ae5c135b4f3f6df7e8e74311087796",
+      "sha256": "8330b098fe5082196651b20614aaf434e884c7c5c40d83101a68df0ec8f23b9e",
+      "manifestSha256": "5b0b2d53aee5d6355ea75c0f0af745084831703ba02a74e06d6f5755432fefe1"
+    },
+    {
+      "id": "markedjs-marked-highlight",
+      "repository": "markedjs/marked-highlight",
+      "commit": "99b1abb6274861fc0fe646640d47939d30541da4",
+      "sha256": "f6f03fbce2e0ccb9b1f5906474c80a6e63379fa05fffa8a890c358ca3c9b11a9",
+      "manifestSha256": "96fb92b390121098977a1194bbad0d0adfd162ac742522e9dc38bdf68a0d67db"
+    }
+  ],
+  "validation": [
+    {
+      "id": "actions-download-artifact",
+      "repository": "actions/download-artifact",
+      "commit": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "sha256": "0c3b588cf7742b8c6fd86cd11dfb4a91b73140845dbd7bd9c63ed0b8e2d87f6a",
+      "manifestSha256": "3cb12ab5f8f76d115f8c85469a155d56b79610ddd5faa945697c16098ec83a6e"
+    },
+    {
+      "id": "actions-stale",
+      "repository": "actions/stale",
+      "commit": "ec121ca3e788b11c50bc075404c40757da46c68b",
+      "sha256": "2938f3d0650c1e8484cdb1519a95d2dd5db2b52d145ab4e40f1774fd8c2927c6",
+      "manifestSha256": "e144e5ecee4bb83ef8dfa660b156db8212195f9e014400d28567b031aa7f4f55"
+    },
+    {
+      "id": "tj-commander.js",
+      "repository": "tj/commander.js",
+      "commit": "6d7d1143f1a681dae2116f216cf255212a6208f8",
+      "sha256": "d3bd3b0b1f30a9bdab96c72261d2213433bd2c0b8fa8df1b3fb29c6675035e84",
+      "manifestSha256": "130b7d64b2681da74e60757da092067ec3b69315acbb4549c79f9f0e1d13a40d"
+    },
+    {
+      "id": "mozilla-pdf.js",
+      "repository": "mozilla/pdf.js",
+      "commit": "bfede9ba0d865d3cabd4e5778938c4864e224865",
+      "sha256": "61987927e68ca752eba01affac442e21e10c29f6ef69218389b0c65b0dfd4f47",
+      "manifestSha256": "3767a20b7113f23b9170a6bf403548134859c817ae1f05684dc23a0b27d8f361"
+    },
+    {
+      "id": "mochajs-mocha",
+      "repository": "mochaJs/mocha",
+      "commit": "2276e75ae24b99718bf0ef639442d705f05cbbb2",
+      "sha256": "0e197f8f7e791803f87a13fb50cd2cfeee4b4ace1741385d5f2004da87721827",
+      "manifestSha256": "5a0d0505d670ec2565629e4d4a6718d88037723545683b2cdac3f8a79f19155c"
+    }
+  ],
+  "holdout": [
+    {
+      "id": "rollup-rollup",
+      "repository": "rollup/rollup",
+      "commit": "f7aa88266b76c439a5f113999375121c1c7100e8",
+      "sha256": "1ca1ece1e0e68e97c52e5234b8ac9b42b69c5f1f0fa7b4cf2e3be1e3cfb0bb04",
+      "manifestSha256": "54b28621a550c7cce5b58a8cf8fc683f79577d095dc54ca6a9aa4dba4afee9ff"
+    },
+    {
+      "id": "jsdom-jsdom",
+      "repository": "jsdom/jsdom",
+      "commit": "dc191babeaf8de6c753cada002b91873a5d3b345",
+      "sha256": "8336573ed7867989b10bcbb02c0d7e773fcd50ca7449a6e333c8ae4392bcb14f",
+      "manifestSha256": "a97342f08455b72b5a1bb35cb1b6a7544c14b42f5a772ad032afef1ac8f961cb"
+    },
+    {
+      "id": "highlightjs-highlight.js",
+      "repository": "highlightjs/highlight.js",
+      "commit": "31ceae9dd917d15992218dec5dea15a5444c4157",
+      "sha256": "f589be059391f7273b6f3295db7ae6818e70f9218ff9bf8ef6979efa4ff1184c",
+      "manifestSha256": "8a8e143b0ccde901c587f7af242ed37e428e1bb65944a76fa0d10a2b6fefa2d3"
+    },
+    {
+      "id": "typicode-husky",
+      "repository": "typicode/husky",
+      "commit": "3f0023dc10d7003d70f2e31aa56300eab80e76d6",
+      "sha256": "5e921f2473896f5439ad21873c37dc8f974bfa6ccc1971567408de1d53b3e3d1",
+      "manifestSha256": "8f3966c3b43a59e4b8e13fdfe8eb00a7ab66dfeb235515f7c19c8e0f5ca530e1"
+    },
+    {
+      "id": "11ty-eleventy",
+      "repository": "11ty/eleventy",
+      "commit": "bf162512231ba72507d4bc23c77dbe04225af98f",
+      "sha256": "2954f0e94a5905d1cd6296a54da6597e86da311f0ac7f8afab8289a4e4a63a8f",
+      "manifestSha256": "cb30c2f5f213c0ba231eebfc4bd265c64183d78c95a6771894591395a59dbec2"
+    }
+  ]
+}

@@ -98,7 +98,7 @@ Where frequency is unknown, collect a baseline before estimating benefit.
 
 | Order | Proposed work | Evidence needed to finish or change direction |
 | --- | --- | --- |
-| 1 | Measure applicability on previously unused repositories and images. Start with npm locks and dpkg records in pinned images. | Publish per-format denominators, unsupported reasons, missing results and disagreements with independent observations. Decide which unsupported cases matter most. |
+| 1 | Measure applicability on previously unused repositories and images. Start with npm locks and dpkg records in pinned images. | Record per-format denominators, unsupported reasons, missing results and disagreements with independent observations. Decide which unsupported cases matter most. |
 | 2 | Follow occurrence identity, conditions and coverage through the two standard exports and a consumer of each. | A test detects a swapped endpoint, a promoted conditional edge and an unreported loss. Record what each reader can recover. |
 | 3 | Expand official resolver comparisons where interpretation changes the graph. | Separate lock, selected and installed populations. Turn each adjudicated discrepancy into a regression, and reserve a fresh evaluation sample. |
 | 4 | Reassess proof work using the preceding evidence. | Keep shared invariants. For each expansion, document the remaining risk, alternative checker, additional assurance and maintenance cost. Defer work without a specific benefit. |
@@ -107,13 +107,22 @@ Fix confirmed regressions as they arise. The order above applies to additional
 investment. It does not suspend existing checks. Review priorities after a
 release, an escaped defect or a material change to a format or dependency.
 
-### First evaluation
+### Where to keep evidence
 
-The [first measurement](../../verification/applicability/README.md) found
-that none of twelve npm locks fit the formal inventory profile, while
-Arborist and Ravel agreed on all 6,596 placements in the eleven v3 locks.
-The dpkg profile verified all three available databases in four images.
-Use the following protocol when selecting the next sample.
+- Commit repeatable checks, their specifications, reduced regression tests
+  and the input pins required to run them. Document the reference tool,
+  version, comparison rules and limits.
+- Keep exploratory scripts, candidate lists, downloaded snapshots, run logs,
+  measurements and reports under the ignored `comparison/` directory. CI
+  publishes run results in job summaries and temporary artifacts.
+- When a finding becomes a regression test, record the expected behavior
+  and its justification. Preserve the original investigation locally.
+
+### Evaluating a fresh sample
+
+Use the [inventory checks](../../verification/applicability/README.md)
+to measure formal applicability and agreement with independent references
+separately.
 
 Select projects and images before looking at verifier results. Freeze one
 list of npm lock snapshots and another of image digests with a target
@@ -124,7 +133,7 @@ the verifier can handle that database.
 Keep one row per selected input and profile. Record the independent
 [inventory reference](domains/inventory.md), input support, scan outcome,
 verifier verdict, first disagreement and its disposition. Retain rows
-when a reference cannot be obtained. Publish [counts and denominators](metrics.md#applicability-and-verdicts)
+when a reference cannot be obtained. Record [counts and denominators](metrics.md#applicability-and-verdicts)
 for each list. Use the results to pick the next change. A common exclusion
 calls for a scope review. A wrong placement on supported input calls for
 a regression case. A checker accepting that wrong placement also calls

@@ -37,9 +37,10 @@ type lockPackage struct {
 	Licenses             json.RawMessage   `json:"licenses"`
 	Name                 string            `json:"name"`
 	Version              string            `json:"version"`
-	Resolved             string            `json:"resolved"`
+	Resolved             *string           `json:"resolved,omitempty"`
 	Integrity            string            `json:"integrity"`
 	Link                 bool              `json:"link"`
+	InBundle             bool              `json:"inBundle"`
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
@@ -48,6 +49,13 @@ type lockPackage struct {
 		Optional bool `json:"optional"`
 	} `json:"peerDependenciesMeta"`
 	Patched *lockPatch `json:"patched"`
+}
+
+func (p *lockPackage) resolved() string {
+	if p.Resolved == nil {
+		return ""
+	}
+	return *p.Resolved
 }
 
 type lockPatch struct {
@@ -102,39 +110,36 @@ func Collect(file, project string) (model.Document, error) {
 		doc.Tools = append(doc.Tools, model.VersionRequirement{Name: name, Requirement: version, Relation: "compatibility", Scope: filepath.Dir(file), Evidence: lockEvidence.At("/packages//engines/" + name)})
 	}
 	entries := map[string]*item{}
-	links := map[string]string{}
+	links, linkedTargets := lockedLinks(lock.Packages)
 	for location, meta := range lock.Packages {
-		if location == "" {
+		if location == "" || meta.Link {
 			continue
 		}
 		applyOptionalOverrides(meta.Dependencies, meta.OptionalDependencies)
-		if meta.Link {
-			// Resolve links only through records already present in this lock.
-			// No filesystem lookup or package code execution is needed.
-			links[location] = ""
-			if localLockLocation(meta.Resolved) {
-				links[location] = meta.Resolved
-			}
-			continue
-		}
 		name := meta.Name
 		local := localLockLocation(location) && !strings.Contains("/"+location+"/", "/node_modules/")
+		linkName, linked := linkedTargets[location]
 		var localData []byte
 		var localInput string
 		if name == "" {
 			name = nameFromLocation(location)
 		}
-		if name == "" && local {
+		if name == "" && local && meta.Version != "" {
 			if content, input, err := common.ReadLocalNodeManifest(file, location); err == nil {
 				var identity struct{ Name, Version string }
 				if json.Unmarshal(content, &identity) == nil && identity.Name != "" && identity.Version == meta.Version {
 					name, localData, localInput = identity.Name, content, input
 				}
+			} else if os.IsNotExist(err) {
+				name = linkName
 			}
 		}
-		if name == "" || meta.Version == "" {
+		if name == "" || meta.Version == "" && !(local && linked) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: location})
 			continue
+		}
+		if meta.Version == "" {
+			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "version_unresolved", Name: name})
 		}
 		ref := "npm:" + common.ID(location+"|"+name+"|"+meta.Version)
 		pointer := "/packages/" + escapePointer(location)
@@ -165,9 +170,10 @@ func Collect(file, project string) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsupported_lock_feature", Name: location})
 			}
 		}
-		if common.DefaultNpmRegistry(meta.Resolved) {
+		resolved := meta.resolved()
+		if common.DefaultNpmRegistry(resolved) {
 			component.PURL = common.NpmPURL(name, meta.Version)
-		} else if meta.Resolved == "" && !local && exactNpmVersion.MatchString(meta.Version) {
+		} else if resolved == "" && !local && exactNpmVersion.MatchString(meta.Version) {
 			component.PURL = common.NpmPURL(name, meta.Version)
 			component.PURLBasis = "ecosystem_inferred"
 		}
@@ -176,7 +182,7 @@ func Collect(file, project string) (model.Document, error) {
 		if local {
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: location, Status: "declared", Evidence: ev})
 		} else {
-			addOrigin(&doc, ref, name, meta.Version, meta.Resolved, ev)
+			addOrigin(&doc, ref, name, meta.Version, resolved, ev)
 		}
 	}
 	for location := range links {
@@ -192,6 +198,7 @@ func Collect(file, project string) (model.Document, error) {
 		doc.Root = &model.ProjectIdentity{Name: root.Name, Version: root.Version,
 			Evidence: lockEvidence.At("/packages"), Licenses: append(licensing.JSON(root.License, lockEvidence.At(""), "/packages//license", false), licensing.JSON(root.Licenses, lockEvidence.At(""), "/packages//licenses", false)...)}
 	}
+	var overrides npmOverrides
 	manifestPath := filepath.Join(filepath.Dir(file), "package.json")
 	if manifestData, err := os.ReadFile(manifestPath); err == nil {
 		doc.Sources = append(doc.Sources, manifestPath)
@@ -202,6 +209,7 @@ func Collect(file, project string) (model.Document, error) {
 			DevDependencies      map[string]string `json:"devDependencies"`
 			OptionalDependencies map[string]string `json:"optionalDependencies"`
 			PeerDependencies     map[string]string `json:"peerDependencies"`
+			Overrides            json.RawMessage   `json:"overrides"`
 		}
 		manifestErr := json.Unmarshal(manifestData, &manifest)
 		applyOptionalOverrides(manifest.Dependencies, manifest.OptionalDependencies)
@@ -215,8 +223,8 @@ func Collect(file, project string) (model.Document, error) {
 				}
 			}
 		}
+		manifestEvidence := common.NewEvidenceSource(manifestPath, "npm-manifest", manifestData)
 		if manifestErr == nil && manifest.Name != "" {
-			manifestEvidence := common.NewEvidenceSource(manifestPath, "npm-manifest", manifestData)
 			priorRoot := doc.Root
 			doc.Root = &model.ProjectIdentity{Name: manifest.Name, Version: manifest.Version,
 				Evidence: manifestEvidence.At("/name"), Licenses: licensing.JSONFields(manifestData, manifestEvidence.At(""))}
@@ -233,6 +241,8 @@ func Collect(file, project string) (model.Document, error) {
 			manifest.Name != "" && root.Name != "" && manifest.Name != root.Name ||
 			manifest.Version != "" && root.Version != "" && manifest.Version != root.Version) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "manifest_freshness_unverified"})
+		} else if ok && (lock.LockfileVersion == 2 || lock.LockfileVersion == 3) {
+			overrides = rootOverrides(&doc, manifest.Overrides, root, manifestEvidence)
 		}
 	}
 	if lock.LockfileVersion == 4 {
@@ -254,8 +264,29 @@ func Collect(file, project string) (model.Document, error) {
 				}
 				continue
 			}
-			checkInferredSource(&doc.Components[to.componentIndex], required)
+			evidence := lockEvidence.At("/packages/" + escapePointer(location))
 			matches, verified := matchesNpmRequirementAt(required, to, location)
+			if location != "" && to.ref != "root" && !to.data.InBundle {
+				rule, known := overrides.lookup(location, name)
+				if rule.spec != "" && rule.spec != required {
+					// Only offline-checkable replacements justify changing the
+					// lock edge. Never re-resolve past the nearest placement.
+					var accepts bool
+					accepts, known = matchesOverride(rule.spec, to)
+					if known {
+						matches, verified = accepts, true
+						required, evidence = rule.spec, rule.evidence
+					} else {
+						checkInferredSource(&doc.Components[to.componentIndex], rule.spec)
+					}
+				}
+				if !known {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unsupported_lock_feature", Name: name})
+				}
+			}
+			if to.ref != "root" {
+				checkInferredSource(&doc.Components[to.componentIndex], required)
+			}
 			if !matches {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "unresolved_dependency", Name: name})
 				continue
@@ -268,7 +299,7 @@ func Collect(file, project string) (model.Document, error) {
 				continue
 			}
 			seen[key] = true
-			edge := model.Edge{From: from, To: to.ref, Kind: kind, Evidence: lockEvidence.At("/packages/" + escapePointer(location))}
+			edge := model.Edge{From: from, To: to.ref, Kind: kind, Evidence: evidence}
 			if kind == "optional" || kind == "peer_requirement" {
 				edge.Condition = kind
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "conditional_graph", Name: name})
@@ -276,19 +307,38 @@ func Collect(file, project string) (model.Document, error) {
 			doc.Edges = append(doc.Edges, edge)
 		}
 	}
+	// Arborist keeps one request per name. For project roots the dev
+	// declaration is loaded last. Ordinary installed packages have no dev
+	// requests. Compare the unmodified root groups for freshness above.
+	addRequests := func(from, location string, pkg lockPackage, project bool) {
+		kind := "depends_on"
+		if location == "" {
+			kind = "direct"
+		}
+		if project {
+			for name := range pkg.DevDependencies {
+				delete(pkg.Dependencies, name)
+				delete(pkg.OptionalDependencies, name)
+				delete(pkg.PeerDependencies, name)
+			}
+			addEdges(from, location, "direct_dev", pkg.DevDependencies)
+		}
+		for name := range pkg.Dependencies {
+			delete(pkg.PeerDependencies, name)
+		}
+		for name := range pkg.OptionalDependencies {
+			delete(pkg.PeerDependencies, name)
+		}
+		addEdges(from, location, kind, pkg.Dependencies)
+		addEdges(from, location, "optional", pkg.OptionalDependencies)
+		addEdges(from, location, "peer_requirement", pkg.PeerDependencies)
+	}
 	if ok {
-		addEdges("root", "", "direct", root.Dependencies)
-		addEdges("root", "", "direct_dev", root.DevDependencies)
-		addEdges("root", "", "optional", root.OptionalDependencies)
-		addEdges("root", "", "peer_requirement", root.PeerDependencies)
+		addRequests("root", "", root, true)
 	}
 	for _, entry := range entries {
-		addEdges(entry.ref, entry.location, "depends_on", entry.data.Dependencies)
-		if localLockLocation(entry.location) && !strings.Contains("/"+entry.location+"/", "/node_modules/") {
-			addEdges(entry.ref, entry.location, "direct_dev", entry.data.DevDependencies)
-		}
-		addEdges(entry.ref, entry.location, "optional", entry.data.OptionalDependencies)
-		addEdges(entry.ref, entry.location, "peer_requirement", entry.data.PeerDependencies)
+		project := localLockLocation(entry.location) && !strings.Contains("/"+entry.location+"/", "/node_modules/")
+		addRequests(entry.ref, entry.location, entry.data, project)
 	}
 	adjacent := map[string][]string{}
 	for _, edge := range doc.Edges {
@@ -363,6 +413,40 @@ func localLockLocation(location string) bool {
 		!strings.ContainsAny(location, ":\\\x00\r\n")
 }
 
+// Index only lock records. An explicit empty target can refer back to the
+// project root. Missing, null and invalid targets must stay unresolved.
+func lockedLinks(packages map[string]lockPackage) (map[string]string, map[string]string) {
+	links, targets := map[string]string{}, map[string]string{}
+	for location, meta := range packages {
+		if location == "" || !meta.Link {
+			continue
+		}
+		links[location] = ""
+		target, name := meta.resolved(), nameFromLocation(location)
+		if meta.Resolved != nil && target == "" && name != "" && name == packages[""].Name {
+			links[location] = "."
+			continue
+		}
+		if !localLockLocation(target) {
+			continue
+		}
+		links[location] = target
+		// A name omitted from a local record is recoverable when the
+		// link slot and npm's folder-derived name agree. Ignore aliases.
+		folder := path.Base(target)
+		if scope := path.Base(path.Dir(target)); strings.HasPrefix(scope, "@") {
+			folder = scope + "/" + folder
+		}
+		if _, exists := targets[target]; !exists {
+			targets[target] = ""
+		}
+		if name == folder && validArchiveNpmName(name) && localLockLocation(location) {
+			targets[target] = name
+		}
+	}
+	return links, targets
+}
+
 func followLockedLink(entries map[string]*item, links map[string]string, location string) *item {
 	seen := map[string]bool{}
 	for !seen[location] {
@@ -373,6 +457,9 @@ func followLockedLink(entries map[string]*item, links map[string]string, locatio
 		target, exists := links[location]
 		if !exists || target == "" {
 			return nil
+		}
+		if target == "." {
+			return &item{ref: "root", location: ".", componentIndex: -1}
 		}
 		location = target
 	}

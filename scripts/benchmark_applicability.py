@@ -118,14 +118,19 @@ def classify(row, raw):
         row.update(support='supported', expectedPlacements=len(expected))
 
 
-def compare_placements(observation, subject):
-    """Compare multisets by escaped lock location, including duplicate coordinates."""
-    def pointer(location):
-        return '/packages/' + location.replace('~', '~0').replace('/', '~1')
+def pointer(location):
+    return '/packages/' + location.replace('~', '~0').replace('/', '~1')
 
+
+def compare_placements(observation, subject):
+    return placement_diff(observation, inventory.decode(subject))
+
+
+def placement_diff(observation, doc):
+    """Compare multisets by escaped lock location, including duplicate coordinates."""
     expected = Counter((pointer(path), name, version) for path, name, version in observation['rows'])
     actual = Counter()
-    for component in inventory.decode(subject)['components']:
+    for component in doc['components']:
         ev, = [e for e in component['evidence'] if e['collector'] == 'npm-lock']
         actual[ev['pointer'], component['name'], component['version']] += 1
     return dict(expected=expected.total(), reported=actual.total(), matched=(expected & actual).total(),
