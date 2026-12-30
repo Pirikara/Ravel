@@ -26,11 +26,13 @@ class PURLTests(unittest.TestCase):
         inputs = [
             ('deb', 'dpkg-status', 'debian', '12', 'var/lib/dpkg/status',
              'Package: sample\nVersion: 2:1.2-3\nArchitecture: arm64\n', '2:1.2-3', 'arm64'),
+            ('deb', 'dpkg-status', 'debian', '12', 'var/lib/dpkg/status',
+             'PACKAGE: sample\nversion: 2:1.2-3\nArchitecture: all\n', '2:1.2-3', 'all'),
             ('apk', 'apk-installed', 'alpine', '3.21', 'lib/apk/db/installed',
              'P:sample\nV:1.2-r0\nA:aarch64\n', '1.2-r0', 'aarch64'),
         ]
         for family, collector, vendor, release, database, record, version, arch in inputs:
-            with self.subTest(family=family), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(family=family, record=record), tempfile.TemporaryDirectory() as directory:
                 purl = f'pkg:{family}/{vendor}/sample@{version}?arch={arch}&distro={vendor}-{release}'
                 case, doc = fixture(family, 'sample', version, collector, purl)
                 case['home'] = Path(directory)

@@ -67,7 +67,7 @@ def conan_qualifiers(raw, name, version):
 def installed_linux_identity(case, family, name, version, read_input):
     """Require a vendor, release and unique architecture from the authored rootfs."""
     vendor, database, fields = {
-        'deb': ('debian', 'var/lib/dpkg/status', ('Package', 'Version', 'Architecture')),
+        'deb': ('debian', 'var/lib/dpkg/status', ('package', 'version', 'architecture')),
         'apk': ('alpine', 'lib/apk/db/installed', ('P', 'V', 'A')),
     }[family]
     target = case['descriptor']['target']
@@ -94,6 +94,8 @@ def installed_linux_identity(case, family, name, version, read_input):
         record = defaultdict(list)
         for line in stanza.splitlines():
             key, sep, value = line.partition(':')
+            if family == 'deb':
+                key = key.lower()
             if sep and key in fields:
                 record[key].append(value.strip())
         if name not in record[name_field] or version not in record[version_field]:
