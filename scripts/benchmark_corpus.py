@@ -687,6 +687,13 @@ def root_dependencies_metric(doc, pairs, pop, gold):
         if pop['ecosystem']=='nuget':
             platform=components[edge['to']].get('platform')
             scopes=re.findall(r'(?:^| && )tfm=(.*?)(?=$| && )',condition)
+            if not platform and not scopes and edge.get('evidence', {}).get('collector') == 'nuget-project':
+                # A single TargetFramework equality names one possible scope.
+                match = re.fullmatch(
+                    r"msbuild='\$\(TargetFramework\)' == '(net(?:standard|coreapp)?[0-9]+(?:\.[0-9]+)*(?:-[a-zA-Z0-9.]+)?)'",
+                    condition)
+                if match:
+                    platform = match[1]
             if not platform or (scopes and scopes!=[platform]) or (project_edge and components[edge['from']].get('platform')!=platform):
                 unknown.append({'from':edge.get('from'),'to':edge.get('to'),'condition':condition})
             else: got.add((pairs[edge['to']],'nuget',platform))

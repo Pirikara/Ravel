@@ -313,6 +313,10 @@ the other stage under `other_lifecycle_components`. Missing lifecycle evidence
 fails closed populations. The cross-tool comparison still reports the full
 fixture projection for every producer.
 
+The native scorer can read a target framework from a project edge with one
+`TargetFramework` equality. Compound MSBuild expressions need explicit
+framework evidence.
+
 Where a population requests `declared_origins`, the adapter compares explicit
 registry URLs, archive URLs, Git refs, and source subdirectories separately from
 package versions. Inferred defaults and development/homepage URLs do not satisfy

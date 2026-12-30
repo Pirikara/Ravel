@@ -32,6 +32,26 @@ def score(components, case, **fields):
 
 
 class ScoringTests(unittest.TestCase):
+    def test_nuget_project_scope_from_a_single_framework_equality(self):
+        c = case_for([{'id': 'p', 'name': 'Example.Core', 'version': '1.0'}],
+                     ['root_dependencies'], family='nuget', lifecycle='declared')
+        c['expected']['populations'][0]['root_dependencies'] = [{'to': 'p', 'scope': 'nuget', 'name': 'net8.0'}]
+        p = package('pkg', 'Example.Core', family='nuget', collector='nuget-project')
+        condition = "msbuild='$(TargetFramework)' == 'net8.0'"
+        edge = {'from': 'root', 'to': 'pkg', 'kind': 'direct', 'condition': condition,
+                'evidence': {'collector': 'nuget-project'}}
+        doc = {'schemaVersion': '0.1', 'components': [p], 'edges': [edge]}
+        self.assertEqual(benchmark.score_document(doc, c)[0]['status'], 'passed')
+        for value in (condition + " Or '$(TargetFramework)' == 'net9.0'", "msbuild='$(Configuration)' == 'net8.0'"):
+            with self.subTest(value=value):
+                edge['condition'] = value
+                result = benchmark.score_document(doc, c)[0]
+                self.assertEqual(result['status'], 'mismatch')
+                self.assertEqual(len(result['metrics']['root_dependencies']['unclassified_scopes']), 1)
+        edge['condition'] = condition.replace('net8.0', 'net9.0')
+        result = benchmark.score_document(doc, c)[0]
+        self.assertEqual(result['metrics']['root_dependencies']['extra'][0][2], 'net9.0')
+
     def test_maven_tree_ordinary_edge_uses_recorded_scope(self):
         case = case_for([{'id': 'p', 'name': 'org.example:leaf', 'version': '1.0'}],
                         ['root_dependencies'], family='maven', lifecycle='resolved-declaration')
