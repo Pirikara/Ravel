@@ -149,7 +149,7 @@ func TestOCINodeInstalledCaretExports(t *testing.T) {
 	want := map[string]struct{ condition, pointer string }{
 		ids[child+"@demo/leaf/package.json"]: {"", "/dependencies/@demo~1leaf"},
 		ids[child+"extra/package.json"]:      {"optional && constraint=(^1.0.0)", "/optionalDependencies/extra"},
-		ids[base+"common/package.json"]:      {"resolution=ancestor_lookup && constraint=(^2.0.0)", "/dependencies/common"},
+		ids[base+"common/package.json"]:      {"", "/dependencies/common"},
 	}
 	for _, e := range doc.Edges {
 		if e.From != ids[base+"consumer/package.json"] {
@@ -175,7 +175,7 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 	const far = base + "leaf/package.json"
 	const symlinkTarget = "other/node_modules/leaf/package.json"
 	const leaf = `{"name":"leaf","version":"1.0.0"}`
-	for _, tc := range []struct {
+	cases := []struct {
 		name           string
 		layers         []ociTestLayer
 		wantTarget     string
@@ -255,142 +255,152 @@ func TestOCINodeInstalledManifestShadowing(t *testing.T) {
 				{entries: []ociTestEntry{{name: nearDir}}},
 			},
 		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			layout := ociTestLayout(t)
-			layers := append([]ociTestLayer{{entries: []ociTestEntry{
-				{name: client, data: []byte(`{"name":"client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`)},
-				{name: far, data: []byte(leaf)},
-			}}}, tc.layers...)
-			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
-			doc, output, code := ociTestScan(t, layout)
-			if code != 0 {
-				t.Fatalf("scan failed: %s", output)
-			}
-			ids := map[string]string{}
-			for _, c := range doc.Components {
-				_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
-				ids[p] = c.ID
-			}
-			if ids[client] == "" || ids[far] == "" || tc.invalidPath != "" && ids[tc.invalidPath] != "" {
-				t.Fatalf("wrong installed inventory: %v", ids)
-			}
-			wantCount := 0
-			if tc.wantTarget != "" {
-				wantCount = 1
-			}
-			count := 0
-			for _, e := range doc.Edges {
-				if e.From != ids[client] {
-					continue
+	}
+	for _, tc := range cases {
+		for _, selector := range []string{"1.0.0", "^1.0.0"} {
+			t.Run(tc.name+"/"+selector, func(t *testing.T) {
+				layout := ociTestLayout(t)
+				layers := append([]ociTestLayer{{entries: []ociTestEntry{
+					{name: client, data: []byte(fmt.Sprintf(`{"name":"client","version":"1.0.0","dependencies":{"leaf":%q}}`, selector))},
+					{name: far, data: []byte(leaf)},
+				}}}, tc.layers...)
+				ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", layers))
+				doc, output, code := ociTestScan(t, layout)
+				if code != 0 {
+					t.Fatalf("scan failed: %s", output)
 				}
-				count++
-				if tc.wantTarget == "" || e.To != ids[tc.wantTarget] || e.Kind != "depends_on" ||
-					e.Condition != "" || e.Evidence.Pointer != "/dependencies/leaf" {
-					t.Fatalf("unexpected dependency: %+v", e)
+				ids := map[string]string{}
+				for _, c := range doc.Components {
+					_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
+					ids[p] = c.ID
 				}
-			}
-			if count != wantCount {
-				t.Fatalf("unexpected dependency count: %d", count)
-			}
-			var invalidPath string
-			for _, issue := range doc.Coverage.Issues {
-				if issue.Code == "node_installed_metadata_invalid" {
-					invalidPath = issue.Name
+				if ids[client] == "" || ids[far] == "" || tc.invalidPath != "" && ids[tc.invalidPath] != "" {
+					t.Fatalf("wrong installed inventory: %v", ids)
 				}
-			}
-			if invalidPath != tc.invalidPath ||
-				ociPnpmHasIssue(doc, "unresolved_dependency") != tc.wantUnresolved ||
-				ociPnpmHasIssue(doc, "dependency_constraint_mismatch") != tc.wantMismatch {
-				t.Fatalf("unexpected coverage issues: %+v", doc.Coverage.Issues)
-			}
-			checkImageExports(t, layout, doc)
-		})
+				wantCount := 0
+				if tc.wantTarget != "" {
+					wantCount = 1
+				}
+				count := 0
+				for _, e := range doc.Edges {
+					if e.From != ids[client] {
+						continue
+					}
+					count++
+					if tc.wantTarget == "" || e.To != ids[tc.wantTarget] || e.Kind != "depends_on" ||
+						e.Condition != "" || e.Evidence.Pointer != "/dependencies/leaf" {
+						t.Fatalf("unexpected dependency: %+v", e)
+					}
+				}
+				if count != wantCount {
+					t.Fatalf("unexpected dependency count: %d", count)
+				}
+				var invalidPath string
+				for _, issue := range doc.Coverage.Issues {
+					if issue.Code == "node_installed_metadata_invalid" {
+						invalidPath = issue.Name
+					}
+				}
+				if invalidPath != tc.invalidPath ||
+					ociPnpmHasIssue(doc, "unresolved_dependency") != tc.wantUnresolved ||
+					ociPnpmHasIssue(doc, "dependency_constraint_mismatch") != tc.wantMismatch {
+					t.Fatalf("unexpected coverage issues: %+v", doc.Coverage.Issues)
+				}
+				checkImageExports(t, layout, doc)
+			})
+		}
 	}
 }
 
-func TestOCINodeInstalledExactAncestorExports(t *testing.T) {
+func TestOCINodeInstalledAncestorExports(t *testing.T) {
 	const base = "app/node_modules/"
 	const leaf = `{"name":"leaf","version":"1.0.0"}`
 	const ancestorCondition = "resolution=ancestor_lookup"
-	const scopeClient = `{"name":"@demo/client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`
 	rootLeaf := ociTestEntry{name: base + "leaf/package.json", data: []byte(leaf)}
-	for _, tc := range []struct {
-		name, requester, manifest, target, condition string
-		extra                                        []ociTestEntry
+	cases := []struct {
+		name, requester, clientName, target, condition string
+		extra                                          []ociTestEntry
 	}{
 		{
-			name: "scoped requester", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			name: "scoped requester", requester: base + "@demo/client/package.json", clientName: "@demo/client",
 			target: base + "leaf/package.json",
 		},
 		{
-			name: "scope directory lookup", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			name: "scope directory lookup", requester: base + "@demo/client/package.json", clientName: "@demo/client",
 			target: base + "@demo/node_modules/leaf/package.json", condition: ancestorCondition,
 			extra: []ociTestEntry{rootLeaf},
 		},
 		{
-			name:      "nearest ancestor with duplicate identity",
-			requester: base + "owner/node_modules/client/package.json",
-			manifest:  `{"name":"client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`,
-			target:    base + "owner/node_modules/leaf/package.json",
+			name:       "nearest ancestor with duplicate identity",
+			requester:  base + "owner/node_modules/client/package.json",
+			clientName: "client",
+			target:     base + "owner/node_modules/leaf/package.json",
 			extra: []ociTestEntry{
 				{name: base + "owner/package.json", data: []byte(`{"name":"owner","version":"1.0.0"}`)},
 				rootLeaf,
 			},
 		},
 		{
-			name:      "unverified parent placement",
-			requester: base + "owner/node_modules/client/package.json",
-			manifest:  `{"name":"client","version":"1.0.0","dependencies":{"leaf":"1.0.0"}}`,
-			target:    base + "leaf/package.json", condition: ancestorCondition,
+			name:       "unverified parent placement",
+			requester:  base + "owner/node_modules/client/package.json",
+			clientName: "client",
+			target:     base + "leaf/package.json", condition: ancestorCondition,
 		},
 		{
-			name: "different node_modules tree", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			name: "different node_modules tree", requester: base + "@demo/client/package.json", clientName: "@demo/client",
 			target: "node_modules/leaf/package.json", condition: ancestorCondition,
 		},
 		{
-			name: "symlink target", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			name: "symlink target", requester: base + "@demo/client/package.json", clientName: "@demo/client",
 			target: "elsewhere/node_modules/leaf/package.json", condition: ancestorCondition,
 			extra: []ociTestEntry{{name: base + "leaf", typeflag: tar.TypeSymlink, linkname: "/elsewhere/node_modules/leaf"}},
 		},
 		{
-			name: "symlink requester", requester: base + "@demo/client/package.json", manifest: scopeClient,
+			name: "symlink requester", requester: base + "@demo/client/package.json", clientName: "@demo/client",
 			target: base + "leaf/package.json", condition: ancestorCondition,
 			extra: []ociTestEntry{{name: base + "alias", typeflag: tar.TypeSymlink, linkname: "@demo/client"}},
 		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			entries := append([]ociTestEntry{
-				{name: tc.requester, data: []byte(tc.manifest)},
-				{name: tc.target, data: []byte(leaf)},
-			}, tc.extra...)
-			layout := ociTestLayout(t)
-			ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
-			doc, output, code := ociTestScan(t, layout)
-			if code != 0 {
-				t.Fatalf("scan failed: %s", output)
-			}
-			ids := map[string]string{}
-			for _, c := range doc.Components {
-				_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
-				ids[p] = c.ID
-			}
-			count := 0
-			for _, e := range doc.Edges {
-				if e.From != ids[tc.requester] {
-					continue
+	}
+	for _, tc := range cases {
+		for _, selector := range []string{"1.0.0", "^1.0.0"} {
+			t.Run(tc.name+"/"+selector, func(t *testing.T) {
+				manifest := fmt.Sprintf(`{"name":%q,"version":"1.0.0","dependencies":{"leaf":%q}}`, tc.clientName, selector)
+				entries := append([]ociTestEntry{
+					{name: tc.requester, data: []byte(manifest)},
+					{name: tc.target, data: []byte(leaf)},
+				}, tc.extra...)
+				layout := ociTestLayout(t)
+				ociTestIndex(t, layout, ociTestImage(t, layout, "linux", "amd64", []ociTestLayer{{entries: entries}}))
+				doc, output, code := ociTestScan(t, layout)
+				if code != 0 {
+					t.Fatalf("scan failed: %s", output)
 				}
-				count++
-				if e.To != ids[tc.target] || e.Kind != "depends_on" || e.Condition != tc.condition ||
-					e.Evidence.Pointer != "/dependencies/leaf" {
-					t.Fatalf("unexpected dependency: %+v", e)
+				ids := map[string]string{}
+				for _, c := range doc.Components {
+					_, p, _ := strings.Cut(c.Evidence[0].InputPath, "!/")
+					ids[p] = c.ID
 				}
-			}
-			if count != 1 || ociPnpmHasIssue(doc, "node_resolution_unverified") != (tc.condition != "") {
-				t.Fatalf("dependencies=%d, issues=%+v", count, doc.Coverage.Issues)
-			}
-			checkImageExports(t, layout, doc)
-		})
+				count := 0
+				wantCondition := tc.condition
+				if wantCondition != "" && strings.HasPrefix(selector, "^") {
+					wantCondition += " && constraint=(" + selector + ")"
+				}
+				for _, e := range doc.Edges {
+					if e.From != ids[tc.requester] {
+						continue
+					}
+					count++
+					if e.To != ids[tc.target] || e.Kind != "depends_on" || e.Condition != wantCondition ||
+						e.Evidence.Pointer != "/dependencies/leaf" {
+						t.Fatalf("unexpected dependency: %+v", e)
+					}
+				}
+				if count != 1 || ociPnpmHasIssue(doc, "node_resolution_unverified") != (tc.condition != "") {
+					t.Fatalf("dependencies=%d, issues=%+v", count, doc.Coverage.Issues)
+				}
+				checkImageExports(t, layout, doc)
+			})
+		}
 	}
 }
 
