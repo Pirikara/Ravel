@@ -11,12 +11,29 @@ import (
 // A tar may imply the directories above a file without listing them. Keep
 // just the paths at which the installed dependency resolver looks for packages.
 func recordNodePackagePaths(paths map[string]struct{}, name string) {
-	for current := name; strings.Contains(current, "node_modules/"); current = path.Dir(current) {
-		if _, seen := paths[current]; seen {
+	const marker = "node_modules/"
+	for offset := 0; ; {
+		i := strings.Index(name[offset:], marker)
+		if i < 0 {
 			return
 		}
-		if npm.IsInstalledPackagePath(current + "/package.json") {
-			paths[current] = struct{}{}
+		i += offset
+		offset = i + len(marker)
+		if i > 0 && name[i-1] != '/' {
+			continue
+		}
+		segment, rest, nested := strings.Cut(name[offset:], "/")
+		end := offset + len(segment)
+		if strings.HasPrefix(segment, "@") {
+			if !nested {
+				continue
+			}
+			pkg, _, _ := strings.Cut(rest, "/")
+			end += 1 + len(pkg)
+		}
+		root := name[:end]
+		if _, seen := paths[root]; !seen && npm.IsInstalledPackagePath(root+"/package.json") {
+			paths[root] = struct{}{}
 		}
 	}
 }
