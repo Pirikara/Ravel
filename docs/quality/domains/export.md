@@ -70,6 +70,8 @@ same pair can independently justify a standard edge.
 
 ## Consumer check
 
+The [consumer regression suite](../../../verification/applicability/README.md#consumer-regression-suite)
+uses pinned readers on this example and on a graph with repeated coordinates.
 For a new reader, record which occurrences, standard edges and annotations
 it can return. Compare a reader that follows
 only standard edges against the four direct targets. If a workflow needs

@@ -109,6 +109,12 @@ release, an escaped defect or a material change to a format or dependency.
 
 ### First evaluation
 
+The [first measurement](../../verification/applicability/README.md) found
+that none of twelve npm locks fit the formal inventory profile, while
+Arborist and Ravel agreed on all 6,596 placements in the eleven v3 locks.
+The dpkg profile verified all three available databases in four images.
+Use the following protocol when selecting the next sample.
+
 Select projects and images before looking at verifier results. Freeze one
 list of npm lock snapshots and another of image digests with a target
 platform. Record how each list was sampled. For images, track whether

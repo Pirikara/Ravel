@@ -20,6 +20,14 @@ and [upstream image verification](../../.github/workflows/verify-upstream-image.
 are separate manual workflows. The [release guide](../maintainers/releasing.md)
 describes publication and dry runs.
 
+## Additional evaluation after v0.3.39
+
+The manual CI input `quality_evaluation` adds the
+[inventory pilot and independent reader suite](../../verification/applicability/README.md).
+It defaults to off. A measurement failure or disagreement requires
+investigation in that run. The ordinary PR job tests the accounting and
+report checks offline. Release requirements are unchanged.
+
 ## Proposed review decisions
 
 Apply these to the affected, predeclared cases. A named case can block on

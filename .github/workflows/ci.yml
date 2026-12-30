@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      quality_evaluation:
+        description: Run the pinned inventory sample and independent SBOM readers
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 35 || 20 }}
+    timeout-minutes: ${{ inputs.quality_evaluation && 50 || github.event_name == 'workflow_dispatch' && 35 || 20 }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -39,7 +44,7 @@ jobs:
           package-manager-cache: false
       - name: Replay pinned lockfiles with npm
         if: github.event_name == 'workflow_dispatch'
-        run: bash verification/npm/replay.sh | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash verification/npm/replay.sh "$RUNNER_TEMP/npm-replay" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - name: Verify Lean proofs and generated graph and image expectations
         id: oracle
@@ -101,6 +106,33 @@ jobs:
           path: ${{ runner.temp }}/dpkg-verifier-linux-amd64.tar.gz
           if-no-files-found: error
           compression-level: 0
+          retention-days: 14
+      - name: Compare independent readers and measure inventory applicability
+        if: github.event_name == 'workflow_dispatch' && inputs.quality_evaluation
+        id: quality
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/quality-tools"
+          "$RUNNER_TEMP/quality-tools/bin/python" -m pip install uv==0.11.6
+          uv="$RUNNER_TEMP/quality-tools/bin/uv"
+          readers=0
+          "$uv" run verification/npm/consumers.py "$RUNNER_TEMP/ravel-dpkg" | tee -a "$GITHUB_STEP_SUMMARY" || readers=$?
+          "$uv" run scripts/benchmark_applicability.py "$RUNNER_TEMP/ravel-dpkg" \
+            "$RUNNER_TEMP/unpacked/dpkg-verifier/ravel-verify" --fetch \
+            --npm-root "$RUNNER_TEMP/npm-replay/package" --inputs "$RUNNER_TEMP/quality-inputs" \
+            --output "$RUNNER_TEMP/quality-results" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$readers"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always() && steps.quality.outcome != 'skipped' && inputs.quality_evaluation
+        with:
+          name: inventory-applicability
+          path: |
+            ${{ runner.temp }}/quality-results/manifest.json
+            ${{ runner.temp }}/quality-results/summary.json
+            ${{ runner.temp }}/quality-results/*/report.json
+            ${{ runner.temp }}/quality-results/*/differences.json
+          if-no-files-found: warn
           retention-days: 14
       - name: Summarize SBOM checks
         if: always()
