@@ -19,6 +19,89 @@ func putProject(t *testing.T, path, content string) string {
 	return path
 }
 
+func TestProjectCompoundCentralVersionScopes(t *testing.T) {
+	for _, flag := range []string{"false", "true", "unknown"} {
+		t.Run(flag, func(t *testing.T) {
+			dir := t.TempDir()
+			buildProps := filepath.Join(dir, "Directory.Build.props")
+			if flag != "unknown" {
+				putProject(t, buildProps, "<Project><PropertyGroup><UseV2>"+flag+"</UseV2></PropertyGroup></Project>")
+			}
+			putProject(t, filepath.Join(dir, "Directory.Packages.props"), `<Project>
+<PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+<ItemGroup>
+<PackageVersion Include="Core" Version="[1.0.0]" Condition="'$(TargetFramework)' == 'net8.0' Or ('$(TargetFramework)' == 'net9.0' And '$(UseV2)' == 'false')" />
+<PackageVersion Include="Core" Version="[2.0.0]" Condition="'$(TargetFramework)' == 'net10.0' Or ('$(TargetFramework)' == 'net9.0' And '$(UseV2)' == 'true')" />
+</ItemGroup></Project>`)
+			project := putProject(t, filepath.Join(dir, "src", "App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks></PropertyGroup>
+<ItemGroup><PackageReference Include="Core" /></ItemGroup></Project>`)
+			doc, err := CollectProject(project, "test", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flag == "unknown" {
+				if len(doc.Components) != 2 || len(doc.Edges) != 2 {
+					t.Fatal(doc.Components, doc.Edges)
+				}
+				for _, edge := range doc.Edges {
+					if !strings.HasPrefix(edge.Condition, "msbuild=") || strings.Contains(edge.Condition, "tfm=") {
+						t.Fatalf("unavailable property acquired a concrete scope: %#v", edge)
+					}
+				}
+				return
+			}
+			want := map[string]string{"net8.0": "1.0.0", "net9.0": "1.0.0", "net10.0": "2.0.0"}
+			if flag == "true" {
+				want["net9.0"] = "2.0.0"
+			}
+			if len(doc.Components) != len(want) || len(doc.Edges) != len(want) {
+				t.Fatal(doc.Components, doc.Edges)
+			}
+			for _, c := range doc.Components {
+				if version, ok := want[c.Platform]; !ok || c.Version != version {
+					t.Fatalf("wrong target version: %#v", c)
+				}
+				delete(want, c.Platform)
+				var propertyEvidence bool
+				for _, ev := range c.Evidence {
+					propertyEvidence = propertyEvidence || ev.InputPath == buildProps && ev.InputDigest != ""
+				}
+				if !propertyEvidence {
+					t.Fatalf("condition lost its property input: %#v", c.Evidence)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectOverlappingCentralVersionsStayUnresolvedForTheirTarget(t *testing.T) {
+	dir := t.TempDir()
+	putProject(t, filepath.Join(dir, "Directory.Packages.props"), `<Project>
+<PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+<ItemGroup>
+<PackageVersion Include="Core" Version="[1.0.0]" Condition="'$(TargetFramework)' == 'net8.0'" />
+<PackageVersion Include="Core" Version="[2.0.0]" Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net9.0'" />
+</ItemGroup></Project>`)
+	project := putProject(t, filepath.Join(dir, "App.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><TargetFrameworks>net8.0;net9.0</TargetFrameworks></PropertyGroup>
+<ItemGroup><PackageReference Include="Core" /></ItemGroup></Project>`)
+	doc, err := CollectProject(project, "test", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"net8.0": "", "net9.0": "2.0.0"}
+	if len(doc.Components) != len(want) {
+		t.Fatal(doc.Components)
+	}
+	for _, component := range doc.Components {
+		if version, ok := want[component.Platform]; !ok || component.Version != version {
+			t.Fatalf("overlapping versions resolved incorrectly: %#v", component)
+		}
+		delete(want, component.Platform)
+	}
+}
+
 func TestProjectCentralBoundaries(t *testing.T) {
 	outer := t.TempDir()
 	root := filepath.Join(outer, "repo")
