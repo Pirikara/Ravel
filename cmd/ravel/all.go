@@ -210,6 +210,8 @@ func runScanAll(path, format, output, report string, strict, recursive, includeT
 					}
 				} else if manager == "nuget" {
 					doc, err = nugetRepo.Collect(lock, filepath.Base(directory), path)
+				} else if manager == "maven" && filepath.Base(lock) == "pom.xml" {
+					doc, err = maven.CollectPOMWithin(lock, filepath.Base(directory), path)
 				} else {
 					doc, err = collectStatic(manager, lock, filepath.Base(filepath.Clean(directory)))
 				}

@@ -45,9 +45,15 @@ type pomDocument struct {
 	Modules      []string        `xml:"modules>module"`
 	Properties   pomProperties   `xml:"properties"`
 	Parent       struct {
-		GroupID string `xml:"groupId"`
-		Version string `xml:"version"`
+		GroupID      string  `xml:"groupId"`
+		ArtifactID   string  `xml:"artifactId"`
+		Version      string  `xml:"version"`
+		RelativePath *string `xml:"relativePath"`
 	} `xml:"parent"`
+	Repositories []struct {
+		URL             string `xml:"url"`
+		ReleasesEnabled string `xml:"releases>enabled"`
+	} `xml:"repositories>repository"`
 	Profiles []struct {
 		ID string `xml:"id"`
 	} `xml:"profiles>profile"`
@@ -103,7 +109,7 @@ func (pom pomDocument) localProperties() pomProperties {
 // collectSinglePOM records directly declared coordinates and unresolved version
 // requirements without treating a range or a property as a selected version. Maven's
 // selected transitive graph requires the opt-in resolver and is not inferred.
-func collectSinglePOM(file, project string) (model.Document, error) {
+func collectSinglePOM(file, project, scanRoot string) (model.Document, error) {
 	pom, data, err := readPOM(file)
 	if err != nil {
 		return model.Document{}, err
@@ -133,8 +139,9 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 	}
 	properties := pom.localProperties()
 	recordPluginRuntimes(&doc, pom.Plugins, properties, pomEvidence)
-	managed, managementIssues := localPOMManagement(pom.Management, properties)
+	managed, managementIssues := localPOMManagement(pom.Management, properties, pomEvidence)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, managementIssues...)
+	addLocalModelManagement(&doc, file, scanRoot, pom, properties, managed, len(managementIssues) == 0)
 	coordinateCounts := map[string]int{}
 	for _, dep := range pom.Dependencies {
 		if strings.TrimSpace(dep.Scope) == "import" {
@@ -149,7 +156,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 	}
 	reportedDuplicates := map[string]bool{}
 	for i, dep := range pom.Dependencies {
-		dep, managementIndex := applyPOMManagement(dep, managed, properties)
+		dep, managedEvidence := applyPOMManagement(dep, managed, properties)
 		group, groupOK := expandPOMValue(strings.TrimSpace(dep.GroupID), properties)
 		artifact, artifactOK := expandPOMValue(strings.TrimSpace(dep.ArtifactID), properties)
 		version, versionOK := expandPOMValue(strings.TrimSpace(dep.Version), properties)
@@ -181,9 +188,7 @@ func collectSinglePOM(file, project string) (model.Document, error) {
 		ev := pomEvidence.At(fmt.Sprintf("/dependencies/%d", i))
 		ev.Method = "manifest-declaration"
 		evidence := []model.Evidence{ev}
-		if managementIndex >= 0 {
-			managedEvidence := pomEvidence.At(fmt.Sprintf("/dependencyManagement/dependencies/%d", managementIndex))
-			managedEvidence.Method = "manifest-declaration"
+		if managedEvidence.InputPath != "" {
 			evidence = append(evidence, managedEvidence)
 		}
 		condition := ""

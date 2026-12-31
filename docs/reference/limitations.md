@@ -32,7 +32,7 @@ Find the format in the [supported input matrix](supported-inputs.md), then use t
 
 ## Lockfiles and dependency graphs
 
-- **Static data has boundaries.** SwiftPM pins and Gradle lockfiles do not contain complete dependency graphs. Go `go.mod` lists declared modules without proving the selected build list, and Go vendor data and Pub lockfiles do not establish every transitive edge. Maven POMs are not effective POMs: only same-POM version/scope management defaults are applied, while parent models and imported BOMs require resolution; and Poetry/Composer manifest freshness is not verified.
+- **Static data has boundaries.** SwiftPM pins and Gradle lockfiles do not contain complete dependency graphs. Go `go.mod` lists declared modules without proving the selected build list, and Go vendor data and Pub lockfiles do not establish every transitive edge. Maven applies local management defaults to declared dependencies. It can include literal entries from a matching relative parent and BOMs from a single declared file repository within the scan root. Nested model imports, profile activation and effective dependency graphs require Maven resolution. Poetry and Composer manifest freshness remains unverified.
 
 - **Some choices remain conditional.** Python markers and extras, npm peers, NuGet target frameworks, Cargo features and targets, and CocoaPods targets can require an environment or target selection. Readers must understand [Ravel annotations](output.md#conditional-relationships) to recover these links from CycloneDX and SPDX. Ravel JSON retains the original declarations.
 

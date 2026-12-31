@@ -19,7 +19,16 @@ const (
 // named in its active <modules> lists. It does not resolve effective POMs or
 // infer transitive dependencies.
 func CollectPOM(file, project string) (model.Document, error) {
-	doc, err := collectSinglePOM(file, project)
+	return CollectPOMWithin(file, project, filepath.Dir(file))
+}
+
+// CollectPOMWithin bounds supporting local POMs to the repository scan root.
+func CollectPOMWithin(file, project, scanRoot string) (model.Document, error) {
+	scanRoot, err := filepath.Abs(scanRoot)
+	if err != nil {
+		return model.Document{}, err
+	}
+	doc, err := collectSinglePOM(file, project, scanRoot)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -63,7 +72,7 @@ func CollectPOM(file, project string) (model.Document, error) {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "maven_module_unresolved", Name: module})
 				continue
 			}
-			childDoc, err := collectSinglePOM(childFile, project)
+			childDoc, err := collectSinglePOM(childFile, project, scanRoot)
 			if err != nil {
 				unresolved = true
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "maven_module_unresolved", Name: module})
@@ -112,6 +121,7 @@ func CollectPOM(file, project string) (model.Document, error) {
 			doc.Edges = append(doc.Edges, model.Edge{From: parentRef, To: ref, Kind: "module", Evidence: parentEvidence})
 			doc.Origins = append(doc.Origins, model.Origin{Occurrence: ref, Kind: "local", LocalPath: relDir, Status: "declared", Evidence: moduleEvidence})
 			doc.Sources = append(doc.Sources, childFile)
+			doc.Sources = append(doc.Sources, childDoc.Sources...)
 			doc.Runtimes = append(doc.Runtimes, childDoc.Runtimes...)
 			for _, component := range childDoc.Components {
 				if existing, found := byID[component.ID]; found {
