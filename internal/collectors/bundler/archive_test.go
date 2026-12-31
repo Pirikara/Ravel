@@ -83,3 +83,35 @@ func TestGemPartialInventory(t *testing.T) {
 		}
 	}
 }
+
+func TestGemArchivePreservesDependencyRequirement(t *testing.T) {
+	const metadata = `--- !ruby/object:Gem::Specification
+name: example
+version: 1.0.0
+dependencies:
+- !ruby/object:Gem::Dependency
+  name: target
+  type: :runtime
+  requirement: !ruby/object:Gem::Requirement
+    requirements:
+    - - '>='
+      - !ruby/object:Gem::Version
+        version: '1.2.3'
+    - - '<'
+      - !ruby/object:Gem::Version
+        version: '2.0.0'
+`
+	file := filepath.Join(t.TempDir(), "test.gem")
+	if err := os.WriteFile(file, gemFixture(t, metadata, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := CollectArchive(file, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := doc.Components[0].ArchiveReferences
+	if len(refs) != 1 || refs[0].Requirement != ">= 1.2.3, < 2.0.0" || refs[0].Version != "" ||
+		refs[0].Kind != "declared" || refs[0].Name != "target" || refs[0].Scope != "runtime" || len(doc.Edges) != 0 {
+		t.Fatalf("unexpected dependency declaration or graph: %#v %#v", refs, doc.Edges)
+	}
+}
