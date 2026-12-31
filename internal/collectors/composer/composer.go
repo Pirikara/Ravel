@@ -30,6 +30,8 @@ type lockedPackage struct {
 	Name    string                                        `json:"name"`
 	Version string                                        `json:"version"`
 	Require map[string]string                             `json:"require"`
+	Provide map[string]string                             `json:"provide"`
+	Replace map[string]string                             `json:"replace"`
 	Source  struct{ Type, URL, Reference string }         `json:"source"`
 	Dist    struct{ Type, URL, Reference, Shasum string } `json:"dist"`
 }
@@ -77,6 +79,11 @@ func Collect(file, project string) (model.Document, error) {
 	}
 	nodes := []node{}
 	byName := map[string][]node{}
+	type capability struct {
+		provider   node
+		constraint string
+	}
+	byCapability := map[string][]capability{}
 	for group, packages := range [][]lockedPackage{lock.Packages, lock.PackagesDev} {
 		for i, pkg := range packages {
 			parts := strings.Split(pkg.Name, "/")
@@ -88,6 +95,12 @@ func Collect(file, project string) (model.Document, error) {
 			n := node{ref: ref, pkg: pkg, dev: dev}
 			nodes = append(nodes, n)
 			byName[strings.ToLower(pkg.Name)] = append(byName[strings.ToLower(pkg.Name)], n)
+			for _, offers := range []map[string]string{pkg.Provide, pkg.Replace} {
+				for name, constraint := range offers {
+					key := strings.ToLower(name)
+					byCapability[key] = append(byCapability[key], capability{n, constraint})
+				}
+			}
 			ev := common.Evidence(file, "composer-lock", fmt.Sprintf("/packages/%d/%d", group, i), data)
 			component := model.Component{ID: ref, Kind: "package", Name: pkg.Name, Version: pkg.Version, Evidence: []model.Evidence{ev}}
 			component.Licenses = licensing.JSON(pkg.License, ev, fmt.Sprintf("/%s/%d/license", []string{"packages", "packages-dev"}[group], i), true)
@@ -136,25 +149,43 @@ func Collect(file, project string) (model.Document, error) {
 		}
 	}
 	resolve := func(name, constraint, owner string) node {
-		candidates := byName[strings.ToLower(name)]
-		filtered := make([]node, 0, len(candidates))
-		for _, candidate := range candidates {
+		key := strings.ToLower(name)
+		candidates := map[string]node{}
+		for _, candidate := range byName[key] {
 			matches, verified := literalConstraintMatch(constraint, candidate.pkg.Version)
 			if matches {
 				candidate.constraintVerified = verified
-				filtered = append(filtered, candidate)
+				candidates[candidate.ref] = candidate
 			}
 		}
-		if len(candidates) > 0 && len(filtered) == 0 {
+		var unverified []string
+		for _, offer := range byCapability[key] {
+			provider := offer.provider
+			matches, verified := literalCapabilityMatch(constraint, offer.constraint, provider.pkg.Version)
+			if !verified {
+				unverified = append(unverified, provider.ref)
+			} else if matches {
+				provider.constraintVerified = true
+				candidates[provider.ref] = provider
+			}
+		}
+		for _, ref := range unverified {
+			if candidates[ref].ref == "" {
+				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: owner})
+				return node{}
+			}
+		}
+		if len(byName[key]) > 0 && len(candidates) == 0 {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_mismatch", Name: name, Scope: owner})
 			return node{}
 		}
-		candidates = filtered
 		if len(candidates) == 1 {
-			if !candidates[0].constraintVerified {
-				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: owner})
+			for _, candidate := range candidates {
+				if !candidate.constraintVerified {
+					doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: owner})
+				}
+				return candidate
 			}
-			return candidates[0]
 		}
 		code := "unresolved_dependency"
 		if len(candidates) > 1 {

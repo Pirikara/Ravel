@@ -16,27 +16,48 @@ func literalConstraintMatch(constraint, version string) (matches, verified bool)
 	if constraint == "*" {
 		return true, true
 	}
+	pin, candidate := releaseConstraintPin(constraint), canonicalRelease(version)
+	if pin == "" || candidate == "" {
+		return true, false
+	}
+	return pin == candidate, true
+}
+
+func releaseConstraintPin(constraint string) string {
+	constraint = strings.TrimSpace(constraint)
 	if strings.HasPrefix(constraint, "==") {
 		constraint = strings.TrimSpace(strings.TrimPrefix(constraint, "=="))
 	} else if strings.HasPrefix(constraint, "=") {
 		constraint = strings.TrimSpace(strings.TrimPrefix(constraint, "="))
 	}
-	canonical := func(value string) string {
-		parts := releasePin.FindStringSubmatch(value)
-		if parts == nil {
-			return ""
-		}
-		for i := 1; i < len(parts); i++ {
-			parts[i] = strings.TrimLeft(parts[i], "0")
-			if parts[i] == "" {
-				parts[i] = "0"
-			}
-		}
-		return strings.Join(parts[1:], ".")
+	return canonicalRelease(constraint)
+}
+
+func canonicalRelease(value string) string {
+	parts := releasePin.FindStringSubmatch(value)
+	if parts == nil {
+		return ""
 	}
-	pin, candidate := canonical(constraint), canonical(version)
-	if pin == "" || candidate == "" {
+	for i := 1; i < len(parts); i++ {
+		parts[i] = strings.TrimLeft(parts[i], "0")
+		if parts[i] == "" {
+			parts[i] = "0"
+		}
+	}
+	return strings.Join(parts[1:], ".")
+}
+
+// A provider advertises a version constraint for another package name.
+func literalCapabilityMatch(requirement, offer, version string) (matches, verified bool) {
+	switch strings.TrimSpace(offer) {
+	case "self.version":
+		return literalConstraintMatch(requirement, version)
+	case "*":
+		return true, strings.TrimSpace(requirement) == "*" || releaseConstraintPin(requirement) != ""
+	}
+	pin := releaseConstraintPin(offer)
+	if pin == "" {
 		return true, false
 	}
-	return pin == candidate, true
+	return literalConstraintMatch(requirement, pin)
 }
