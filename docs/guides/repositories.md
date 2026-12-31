@@ -89,7 +89,7 @@ These records are available as JSON values in CycloneDX
 
 Ravel reads Python `Requires-Dist`, root Cargo manifests and v3/v4 lockfiles
 in Python archives, npm dependency sections and root v2/v3 shrinkwrap or
-package locks, NuGet dependency groups, gem dependency names and types,
+package locks, NuGet dependency groups, gem dependency names, types and requirements,
 and direct dependencies in matching embedded Maven POMs. This is a static
 view and does not evaluate markers, build profiles or platform selection.
 For Python, npm, NuGet and gem payloads the additional member buffer is
