@@ -27,20 +27,26 @@ func IsProject(name string) bool {
 
 type projectXML struct {
 	XMLName    xml.Name `xml:"Project"`
+	SDK        string   `xml:"Sdk,attr"`
 	Properties []struct {
 		Condition string `xml:"Condition,attr"`
 		Values    []struct {
 			XMLName   xml.Name
 			Condition string `xml:"Condition,attr"`
 			Value     string `xml:",chardata"`
+			InnerXML  string `xml:",innerxml"`
 		} `xml:",any"`
 	} `xml:"PropertyGroup"`
 	Groups []struct {
 		Condition string        `xml:"Condition,attr"`
 		Items     []projectItem `xml:",any"`
 	} `xml:"ItemGroup"`
-	Imports []struct{} `xml:"Import"`
-	Choices []struct{} `xml:"Choose"`
+	Imports      []struct{} `xml:"Import"`
+	Choices      []struct{} `xml:"Choose"`
+	ImportGroups []struct{} `xml:"ImportGroup"`
+	SDKElements  []struct{} `xml:"Sdk"`
+	ItemDefaults []struct{} `xml:"ItemDefinitionGroup"`
+	Targets      []struct{} `xml:"Target"`
 }
 
 type projectItem struct {
@@ -73,15 +79,21 @@ type declaration struct {
 const maxProjectItems = 8192
 
 type projectInputs struct {
-	props      map[string]string
-	versions   map[string][]declaration
-	references []declaration
-	doc        model.Document
-	items      int
+	propertyEvidence map[string]model.Evidence
+	scopeUnsupported bool
+	scopeComparisons int
+	props            map[string]string
+	versions         map[string][]declaration
+	references       []declaration
+	doc              model.Document
+	items            int
 }
 
 func (p *projectInputs) issue(code, name string) {
 	p.doc.Coverage.Issues = append(p.doc.Coverage.Issues, model.Issue{Code: code, Name: name})
+	if code == "msbuild_evaluation_unavailable" {
+		p.scopeUnsupported = true
+	}
 }
 
 // Find each conventional props file independently. MSBuild does not
@@ -186,13 +198,23 @@ func (p *projectInputs) read(file, root string, depth int) error {
 	if len(project.Imports)+len(project.Choices) > 0 {
 		p.issue("msbuild_evaluation_unavailable", filepath.Base(file))
 	}
-	for _, group := range project.Properties {
+	if len(project.ImportGroups)+len(project.SDKElements)+len(project.ItemDefaults)+len(project.Targets) > 0 ||
+		project.SDK != "" && !strings.EqualFold(project.SDK, "Microsoft.NET.Sdk") {
+		p.scopeUnsupported = true
+	}
+	for i, group := range project.Properties {
 		for _, field := range group.Values {
 			key := strings.ToLower(field.XMLName.Local)
+			delete(p.propertyEvidence, key)
 			if group.Condition != "" || field.Condition != "" {
 				p.props[key] = "?"
 			} else {
 				p.props[key] = strings.TrimSpace(field.Value)
+				if !strings.Contains(field.InnerXML, "<") {
+					evidence := source.At(fmt.Sprintf("/Project/PropertyGroup/%d/%s", i, field.XMLName.Local))
+					evidence.Method = "manifest-analysis"
+					p.propertyEvidence[key] = evidence
+				}
 			}
 		}
 	}
@@ -376,7 +398,7 @@ func (p *projectInputs) requirement(raw string) string {
 	return ""
 }
 
-func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm string) {
+func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm string, scopeEvidence ...model.Evidence) {
 	condition := ref.condition
 	evidence := []model.Evidence{ref.evidence}
 	if ref.updated != nil {
@@ -389,6 +411,7 @@ func (p *projectInputs) emit(ref declaration, managed *declaration, version, tfm
 		}
 		condition = joinConditions(condition, managed.condition)
 	}
+	evidence = append(evidence, scopeEvidence...)
 	if condition != "" {
 		p.issue("conditional_graph", ref.name)
 	}
@@ -445,7 +468,10 @@ func collectProject(file, project, root string, declarations map[string]projectI
 	if err != nil || !filepath.IsLocal(rel) {
 		return model.Document{}, fmt.Errorf("project outside scan root")
 	}
-	p := projectInputs{doc: common.NewDocument(file, project, "nuget", nil), props: map[string]string{}, versions: map[string][]declaration{}}
+	p := projectInputs{
+		doc: common.NewDocument(file, project, "nuget", nil), props: map[string]string{},
+		propertyEvidence: map[string]model.Evidence{}, versions: map[string][]declaration{},
+	}
 	for _, name := range []string{"Directory.Build.props", "Directory.Packages.props"} {
 		path, err := nearestProps(dir, root, name)
 		if err != nil {
@@ -468,6 +494,10 @@ func collectProject(file, project, root string, declarations map[string]projectI
 	}
 	mode := strings.ToLower(p.props["managepackageversionscentrally"])
 	override := strings.ToLower(p.props["centralpackageversionoverrideenabled"])
+	var targets []string
+	if mode == "true" && p.propertyEvidence["managepackageversionscentrally"].InputPath != "" {
+		targets = p.staticTargetFrameworks(dir, root)
+	}
 	ambiguous := make(map[string]bool)
 	for key, versions := range p.versions {
 		ambiguous[key] = ambiguousVersions(versions)
@@ -495,6 +525,24 @@ func collectProject(file, project, root string, declarations map[string]projectI
 			if len(versions) == 0 {
 				p.issue("unresolved_dependency", ref.name)
 				p.emit(ref, nil, "", tfm)
+				continue
+			}
+			if scopes, ok := p.centralVersionScopes(ref, versions, targets); ok {
+				if len(scopes) > maxProjectItems-len(p.doc.Components) {
+					return model.Document{}, fmt.Errorf("NuGet project component limit exceeded in %s", file)
+				}
+				evidence := p.targetScopeEvidence(ref, versions)
+				for _, scope := range scopes {
+					var version string
+					if scope.matches == 1 {
+						version = scope.version.version
+					} else if scope.matches > 1 {
+						p.issue("ambiguous_dependency", ref.name)
+					} else {
+						p.issue("unresolved_dependency", ref.name)
+					}
+					p.emit(ref, scope.version, version, scope.framework, evidence...)
+				}
 				continue
 			}
 			// Repeated unconditional entries or repeated selectors cannot

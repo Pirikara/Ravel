@@ -315,7 +315,10 @@ fixture projection for every producer.
 
 The native scorer can read a target framework from a project edge with one
 `TargetFramework` equality. Compound MSBuild expressions need explicit
-framework evidence.
+framework evidence. The project collector can supply this for central package
+versions selected across literal `TargetFrameworks` by quoted equality or
+inequality, `And`, `Or`, and parentheses. It uses literal properties from the
+scanned files and retains the original expressions.
 
 Where a population requests `declared_origins`, the adapter compares explicit
 registry URLs, archive URLs, Git refs, and source subdirectories separately from
