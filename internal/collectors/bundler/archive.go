@@ -222,6 +222,42 @@ func validateGemData(input io.Reader, files *gemPayload, budget *int64) error {
 // "group, artifact, version". Only literal coordinates can corroborate a file.
 var jarRequirement = regexp.MustCompile(`^jar\s+([[:alnum:]_-]+(?:\.[[:alnum:]_-]+)*)\s*[:,]\s*([[:alnum:]_-][[:alnum:]_.-]*)\s*,\s*([[:alnum:]][[:alnum:]_.+-]*)$`)
 
+var archiveGemRequirementVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9A-Za-z]+)*(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
+// RubyGems serializes a requirement as a list of operator and version pairs.
+func gemArchiveRequirement(requirement *yaml.Node) (string, bool) {
+	if requirement == nil {
+		return "", true
+	}
+	items := gemField(requirement, "requirements")
+	if requirement.Tag != "!ruby/object:Gem::Requirement" || items == nil || items.Kind != yaml.SequenceNode || len(items.Content) == 0 {
+		return "", false
+	}
+	var parts []string
+	for _, item := range items.Content {
+		if item.Kind != yaml.SequenceNode || len(item.Content) != 2 {
+			return "", false
+		}
+		operator := gemScalar(item.Content[0])
+		switch operator {
+		case "=", "!=", ">", "<", ">=", "<=", "~>":
+		default:
+			return "", false
+		}
+		node := item.Content[1]
+		version := gemScalar(gemField(node, "version"))
+		if node.Tag != "!ruby/object:Gem::Version" || len(version) > 128 || !archiveGemRequirementVersion.MatchString(version) {
+			return "", false
+		}
+		parts = append(parts, operator+" "+version)
+	}
+	result := strings.Join(parts, ", ")
+	if len(result) > 1024 {
+		return "", false
+	}
+	return result, true
+}
+
 func parseGemMetadata(data []byte, owner *model.Component, member string, doc *model.Document) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
 	var document yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -264,7 +300,8 @@ func parseGemMetadata(data []byte, owner *model.Component, member string, doc *m
 		for _, dep := range dependencies.Content {
 			name := gemScalar(gemField(dep, "name"))
 			scope := strings.TrimPrefix(gemScalar(gemField(dep, "type")), ":")
-			if !common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "gem", Name: name, Scope: scope}) {
+			requirement, known := gemArchiveRequirement(gemField(dep, "requirement"))
+			if !common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "gem", Name: name, Requirement: requirement, Scope: scope}) || !known {
 				partial = true
 			}
 		}
