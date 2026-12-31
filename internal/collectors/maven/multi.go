@@ -178,6 +178,17 @@ func CollectPOMWithin(file, project, scanRoot string) (model.Document, error) {
 		}
 		doc.Coverage.Issues = issues
 	}
+	// Several modules can read the same parent or BOM. The root is already
+	// recorded in Source, and each supporting POM belongs in Sources once.
+	seenSources := map[string]bool{rootFile: true}
+	sources := doc.Sources[:0]
+	for _, source := range doc.Sources {
+		if !seenSources[source] {
+			seenSources[source] = true
+			sources = append(sources, source)
+		}
+	}
+	doc.Sources = sources
 	doc.Coverage.GraphState = "complete_for_scope"
 	doc.Coverage.OriginState = "complete_for_scope"
 	common.Finalize(&doc)
