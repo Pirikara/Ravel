@@ -133,6 +133,45 @@ func TestPoetryRootGitVariantsSelectTheirOwnLockedRecord(t *testing.T) {
 	}
 }
 
+func TestPoetryGitURLsMatchNativeLockSerialization(t *testing.T) {
+	const scp = "git@code.example.invalid:team/core.git"
+	const ssh = "ssh://git@code.example.invalid/team/core.git"
+	for _, tc := range []struct {
+		name, declared, recorded, lockVersion, subdirectory string
+		want                                                int
+	}{
+		{"normalized-scp", scp, ssh, "2.1", "", 1},
+		{"legacy-scp", scp, scp, "1.1", "", 1},
+		{"git-prefix", "git+https://code.example.invalid/team/core.git", "https://code.example.invalid/team/core.git", "2.1", "", 1},
+		{"different-user", scp, "ssh://deploy@code.example.invalid/team/core.git", "2.1", "", 0},
+		{"different-port", scp, "ssh://git@code.example.invalid:2222/team/core.git", "2.1", "", 0},
+		{"different-host", scp, "ssh://git@other.example.invalid/team/core.git", "2.1", "", 0},
+		{"different-path", scp, "ssh://git@code.example.invalid/team/other.git", "2.1", "", 0},
+		{"different-subdirectory", scp, ssh, "2.1", "subproject", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			manifest := "[tool.poetry.dependencies]\nbenchmark-core={git='" + tc.declared + "',branch='main'}\n"
+			lock := "[[package]]\nname='benchmark-core'\nversion='1.2.3'\n" +
+				"[package.source]\ntype='git'\nurl='" + tc.recorded + "'\nreference='main'\nsubdirectory='" + tc.subdirectory + "'\n" +
+				"[metadata]\nlock-version='" + tc.lockVersion + "'\n"
+			for name, data := range map[string]string{"pyproject.toml": manifest, "poetry.lock": lock} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			doc, err := CollectPoetry(filepath.Join(dir, "poetry.lock"), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Components) != 1 || len(doc.Edges) != tc.want ||
+				tc.want == 1 && (doc.Edges[0].From != "root" || doc.Edges[0].To != doc.Components[0].ID) {
+				t.Fatalf("expected %d edges between the project and its Git dependency: %#v", tc.want, doc.Edges)
+			}
+		})
+	}
+}
+
 func TestPoetryInvalidGroupIncludesStayPartialWithoutInventedRoots(t *testing.T) {
 	for _, groups := range []string{
 		"a=[{include-group='b'}]\nb=[{include-group='a'}]",
