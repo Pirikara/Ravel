@@ -68,3 +68,90 @@ func TestPOMUnmatchedAndUnavailableManagementStayUnknown(t *testing.T) {
 		})
 	}
 }
+
+func writeManagementPOM(t *testing.T, file, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("<project>"+body+"</project>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPOMUsesParentManagementWithinScanRoot(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "pom.xml")
+	child := filepath.Join(root, "app", "pom.xml")
+	writeManagementPOM(t, parent, `<groupId>test</groupId><artifactId>parent</artifactId><version>1.0</version><packaging>pom</packaging>
+<dependencyManagement><dependencies><dependency><groupId>test</groupId><artifactId>core</artifactId><version>2.0</version></dependency></dependencies></dependencyManagement>`)
+	for _, tc := range []struct {
+		name, parentName, relative, scope, version string
+	}{
+		{"matching parent", "parent", "", root, "2.0"},
+		{"outside scan root", "parent", "", filepath.Dir(child), ""},
+		{"different parent coordinates", "different", "", root, ""},
+		{"relative parent disabled", "parent", "<relativePath/>", root, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeManagementPOM(t, child, `<parent><groupId>test</groupId><artifactId>`+tc.parentName+
+				`</artifactId><version>1.0</version>`+tc.relative+`</parent><artifactId>child</artifactId>
+<dependencies><dependency><groupId>test</groupId><artifactId>core</artifactId></dependency></dependencies>`)
+			doc, err := CollectPOMWithin(child, "test", tc.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Components) != 1 || doc.Components[0].Version != tc.version {
+				t.Fatalf("wrong parent default: %#v", doc.Components)
+			}
+			if tc.version != "" {
+				evidence := doc.Components[0].Evidence
+				if len(evidence) != 2 || evidence[1].InputPath != parent || evidence[1].InputDigest == "" {
+					t.Fatalf("missing parent evidence: %#v", evidence)
+				}
+			}
+		})
+	}
+}
+
+func TestPOMBOMManagementRespectsImportOrder(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "pom.xml")
+	bom := func(name string) string {
+		return filepath.Join(root, "repo", "test", name, "1", name+"-1.pom")
+	}
+	for name, version := range map[string]string{"alpha": "2.0", "beta": "3.0"} {
+		writeManagementPOM(t, bom(name), `<groupId>test</groupId><artifactId>`+name+
+			`</artifactId><version>1</version><packaging>pom</packaging>
+<dependencyManagement><dependencies><dependency><groupId>test</groupId><artifactId>core</artifactId><version>`+version+
+			`</version></dependency></dependencies></dependencyManagement>`)
+	}
+	importBOM := func(name string) string {
+		return `<dependency><groupId>test</groupId><artifactId>` + name + `</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency>`
+	}
+	for _, tc := range []struct{ first, second, version string }{
+		{"alpha", "beta", "2.0"},
+		{"beta", "alpha", "3.0"},
+		{"missing", "alpha", ""},
+		{"alpha", "missing", "2.0"},
+	} {
+		t.Run(tc.first+"/"+tc.second, func(t *testing.T) {
+			writeManagementPOM(t, project, `<repositories><repository><url>file://${project.basedir}/repo</url></repository></repositories>
+<dependencyManagement><dependencies>`+importBOM(tc.first)+importBOM(tc.second)+`</dependencies></dependencyManagement>
+<dependencies><dependency><groupId>test</groupId><artifactId>core</artifactId></dependency></dependencies>`)
+			doc, err := CollectPOM(project, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Components) != 1 || doc.Components[0].Version != tc.version {
+				t.Fatalf("wrong imported default: %#v", doc.Components)
+			}
+			if tc.version != "" {
+				evidence := doc.Components[0].Evidence
+				if len(evidence) != 2 || evidence[1].InputPath != bom(tc.first) {
+					t.Fatalf("wrong BOM evidence: %#v", evidence)
+				}
+			}
+		})
+	}
+}
