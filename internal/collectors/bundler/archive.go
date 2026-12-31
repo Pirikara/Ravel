@@ -224,38 +224,57 @@ var jarRequirement = regexp.MustCompile(`^jar\s+([[:alnum:]_-]+(?:\.[[:alnum:]_-
 
 var archiveGemRequirementVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9A-Za-z]+)*(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 
+// The YAML parser has already bound an alias to its anchor. Inspect that
+// node without expanding its children or following an alias chain.
+func gemRequirementNode(node *yaml.Node) *yaml.Node {
+	if node != nil && node.Kind == yaml.AliasNode {
+		return node.Alias
+	}
+	return node
+}
+
 // RubyGems serializes a requirement as a list of operator and version pairs.
-func gemArchiveRequirement(requirement *yaml.Node) (string, bool) {
-	if requirement == nil {
+func gemArchiveRequirement(dependency *yaml.Node) (string, bool) {
+	requirement := gemRequirementNode(gemField(dependency, "requirement"))
+	if requirement == nil || requirement.Tag == "!!null" {
+		requirement = gemRequirementNode(gemField(dependency, "version_requirements"))
+	}
+	if requirement == nil || requirement.Tag == "!!null" {
 		return "", true
 	}
-	items := gemField(requirement, "requirements")
+	items := gemRequirementNode(gemField(requirement, "requirements"))
 	if requirement.Tag != "!ruby/object:Gem::Requirement" || items == nil || items.Kind != yaml.SequenceNode || len(items.Content) == 0 {
 		return "", false
 	}
-	var parts []string
-	for _, item := range items.Content {
-		if item.Kind != yaml.SequenceNode || len(item.Content) != 2 {
+	var result strings.Builder
+	separator := ""
+	for _, raw := range items.Content {
+		item := gemRequirementNode(raw)
+		if item == nil || item.Kind != yaml.SequenceNode || len(item.Content) != 2 {
 			return "", false
 		}
-		operator := gemScalar(item.Content[0])
+		operator := gemScalar(gemRequirementNode(item.Content[0]))
 		switch operator {
 		case "=", "!=", ">", "<", ">=", "<=", "~>":
 		default:
 			return "", false
 		}
-		node := item.Content[1]
-		version := gemScalar(gemField(node, "version"))
-		if node.Tag != "!ruby/object:Gem::Version" || len(version) > 128 || !archiveGemRequirementVersion.MatchString(version) {
+		node := gemRequirementNode(item.Content[1])
+		if node == nil || node.Kind != yaml.MappingNode || node.Tag != "!ruby/object:Gem::Version" {
 			return "", false
 		}
-		parts = append(parts, operator+" "+version)
+		version := gemScalar(gemRequirementNode(gemField(node, "version")))
+		if len(version) > 128 || !archiveGemRequirementVersion.MatchString(version) ||
+			result.Len()+len(separator)+len(operator)+1+len(version) > 1024 {
+			return "", false
+		}
+		result.WriteString(separator)
+		result.WriteString(operator)
+		result.WriteByte(' ')
+		result.WriteString(version)
+		separator = ", "
 	}
-	result := strings.Join(parts, ", ")
-	if len(result) > 1024 {
-		return "", false
-	}
-	return result, true
+	return result.String(), true
 }
 
 func parseGemMetadata(data []byte, owner *model.Component, member string, doc *model.Document) (name, version, platform, source, homepage string, hasDependencies, ok bool) {
@@ -300,7 +319,7 @@ func parseGemMetadata(data []byte, owner *model.Component, member string, doc *m
 		for _, dep := range dependencies.Content {
 			name := gemScalar(gemField(dep, "name"))
 			scope := strings.TrimPrefix(gemScalar(gemField(dep, "type")), ":")
-			requirement, known := gemArchiveRequirement(gemField(dep, "requirement"))
+			requirement, known := gemArchiveRequirement(dep)
 			if !common.ArchiveRef(owner, model.ArchiveReference{Path: member, Kind: "declared", Ecosystem: "gem", Name: name, Requirement: requirement, Scope: scope}) || !known {
 				partial = true
 			}

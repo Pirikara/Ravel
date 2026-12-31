@@ -85,18 +85,82 @@ func TestComposerLockUsesTheCapabilityVersion(t *testing.T) {
 			if len(doc.Components) != 3 {
 				t.Fatalf("a virtual package became an inventory component: %#v", doc.Components)
 			}
+			components := map[string]string{}
+			for _, pkg := range doc.Components {
+				components[pkg.Name] = pkg.ID
+			}
+			for _, name := range []string{"benchmark/core", "benchmark/provider", "benchmark/fork"} {
+				if components[name] == "" {
+					t.Fatalf("missing locked component %s: %#v", name, doc.Components)
+				}
+			}
 			if tc.want == "" {
 				if len(doc.Edges) != 0 {
 					t.Fatalf("ambiguous capability acquired an edge: %#v", doc.Edges)
 				}
 				return
 			}
-			for _, pkg := range doc.Components {
-				if pkg.Name == tc.want && (len(doc.Edges) != 1 || doc.Edges[0].To != pkg.ID || doc.Edges[0].Kind != "depends_on") {
-					t.Fatalf("expected an edge to %s: %#v", tc.want, doc.Edges)
-				}
+			if len(doc.Edges) != 1 || doc.Edges[0].From != components["benchmark/core"] ||
+				doc.Edges[0].To != components[tc.want] || doc.Edges[0].Kind != "depends_on" {
+				t.Fatalf("expected an edge to %s: %#v", tc.want, doc.Edges)
 			}
 		})
+	}
+}
+
+func TestComposerUnverifiedOfferPreservesDirectName(t *testing.T) {
+	for _, requirement := range []string{"1.0.0", "^1.0"} {
+		t.Run(requirement, func(t *testing.T) {
+			lock := filepath.Join(t.TempDir(), "composer.lock")
+			data := `{"packages":[
+				{"name":"review/consumer","version":"1.0.0","require":{"review/api":"REQUIREMENT"}},
+				{"name":"review/api","version":"1.0.0"},
+				{"name":"review/alternate","version":"2.0.0","provide":{"review/api":"^2.0"}}
+			],"packages-dev":[]}`
+			if err := os.WriteFile(lock, []byte(strings.Replace(data, "REQUIREMENT", requirement, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := Collect(lock, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Edges) != 1 || doc.Edges[0].Kind != "depends_on" {
+				t.Fatalf("lost the locked direct-name match: %#v", doc.Edges)
+			}
+			foundTarget := false
+			for _, pkg := range doc.Components {
+				foundTarget = foundTarget || pkg.ID == doc.Edges[0].To && pkg.Name == "review/api"
+			}
+			if !foundTarget {
+				t.Fatalf("wrong dependency target: %#v", doc.Edges)
+			}
+			for _, issue := range doc.Coverage.Issues {
+				if issue.Code == "dependency_constraint_unverified" && issue.Name == "review/api" {
+					return
+				}
+			}
+			t.Fatal("lost the diagnostic for the unsupported capability constraint")
+		})
+	}
+}
+
+func TestComposerSelfProvidedCapabilityOnlyLinksTheRoot(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "composer.lock")
+	data := `{"packages":[{"name":"review/provider","version":"1.0.0","require":{"review/api":"1.0.0"},"provide":{"review/api":"self.version"}}],"packages-dev":[]}`
+	if err := os.WriteFile(lock, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "composer.json"), []byte(`{"name":"review/project","require":{"review/api":"1.0.0"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Collect(lock, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Components) != 1 || len(doc.Edges) != 1 || doc.Edges[0].From != "root" ||
+		doc.Edges[0].To != doc.Components[0].ID || doc.Edges[0].Kind != "direct" {
+		t.Fatalf("unexpected graph for a self-provided requirement: %#v", doc.Edges)
 	}
 }
 

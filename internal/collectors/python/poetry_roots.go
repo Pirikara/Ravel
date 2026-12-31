@@ -1,6 +1,7 @@
 package python
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -8,6 +9,18 @@ import (
 type poetryGitSelector struct {
 	url, reference, subdirectory string
 	declared, revision           bool
+}
+
+var poetrySCPLocator = regexp.MustCompile(`^((?:[A-Za-z0-9._+-]+@)?[A-Za-z0-9._-]+):/?([^:/?#\s]+/[^?#\s]+)$`)
+
+// Poetry serializes these manifest spellings as ordinary Git URLs. Keep
+// the user, port and path as evidence when comparing with the lock record.
+func poetryGitURL(raw string) string {
+	raw = strings.TrimPrefix(raw, "git+")
+	if match := poetrySCPLocator.FindStringSubmatch(raw); match != nil {
+		return "ssh://" + match[1] + "/" + match[2]
+	}
+	return raw
 }
 
 func poetryGitSpec(spec any) poetryGitSelector {
@@ -21,7 +34,7 @@ func poetryGitSpec(spec any) poetryGitSelector {
 	if !ok || url == "" {
 		return unresolved
 	}
-	result := poetryGitSelector{declared: true, url: url}
+	result := poetryGitSelector{declared: true, url: poetryGitURL(url)}
 	for _, key := range []string{"branch", "tag", "rev"} {
 		if raw, present := fields[key]; present {
 			ref, ok := raw.(string)
@@ -44,7 +57,7 @@ func poetryGitSpec(spec any) poetryGitSelector {
 
 func (git poetryGitSelector) matches(pkg poetryPackage) bool {
 	source := pkg.Source
-	if git.url == "" || source.Type != "git" || git.url != source.URL || git.subdirectory != source.Subdirectory {
+	if git.url == "" || source.Type != "git" || git.url != poetryGitURL(source.URL) || git.subdirectory != source.Subdirectory {
 		return false
 	}
 	return git.reference == "" || git.reference == source.Reference ||

@@ -115,3 +115,47 @@ dependencies:
 		t.Fatalf("unexpected dependency declaration or graph: %#v %#v", refs, doc.Edges)
 	}
 }
+
+func TestGemArchiveRequirementFromLegacyFieldAndAliases(t *testing.T) {
+	const header = `--- !ruby/object:Gem::Specification
+name: example
+version: 1.0.0
+dependencies:
+- !ruby/object:Gem::Dependency
+  name: target
+  type: :runtime
+`
+	const pairs = `    requirements:
+    - - '>='
+      - &version !ruby/object:Gem::Version
+        version: '1.2.3'
+    - - '!='
+      - *version
+`
+	for _, tc := range []struct{ name, fields string }{
+		{"legacy", "  version_requirements: !ruby/object:Gem::Requirement\n" +
+			strings.Replace(pairs, "*version", "!ruby/object:Gem::Version {version: '1.2.3'}", 1)},
+		{"alias", "  requirement: &req !ruby/object:Gem::Requirement\n" + pairs + "  version_requirements: *req\n"},
+		{"legacy-alias", "  requirement: null\n  version_requirements: !ruby/object:Gem::Requirement\n" + pairs},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "test.gem")
+			if err := os.WriteFile(file, gemFixture(t, header+tc.fields, nil), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := CollectArchive(file, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			refs := doc.Components[0].ArchiveReferences
+			if len(refs) != 1 || refs[0].Requirement != ">= 1.2.3, != 1.2.3" || refs[0].Kind != "declared" {
+				t.Fatalf("lost the archive declaration: %#v", refs)
+			}
+			for _, issue := range doc.Coverage.Issues {
+				if issue.Code == "archive_inventory_partial" {
+					t.Fatalf("valid requirement reported as partial: %#v", issue)
+				}
+			}
+		})
+	}
+}

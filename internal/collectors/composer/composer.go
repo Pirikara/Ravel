@@ -158,6 +158,7 @@ func Collect(file, project string) (model.Document, error) {
 				candidates[candidate.ref] = candidate
 			}
 		}
+		directMatch := len(candidates) != 0
 		var unverified []string
 		for _, offer := range byCapability[key] {
 			provider := offer.provider
@@ -172,7 +173,10 @@ func Collect(file, project string) (model.Document, error) {
 		for _, ref := range unverified {
 			if candidates[ref].ref == "" {
 				doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "dependency_constraint_unverified", Name: name, Scope: owner})
-				return node{}
+				if !directMatch {
+					return node{}
+				}
+				break
 			}
 		}
 		if len(byName[key]) > 0 && len(candidates) == 0 {
@@ -200,7 +204,7 @@ func Collect(file, project string) (model.Document, error) {
 				continue
 			}
 			to := resolve(name, constraint, n.pkg.Name)
-			if to.ref == "" {
+			if to.ref == "" || to.ref == n.ref {
 				continue
 			}
 			condition := ""
