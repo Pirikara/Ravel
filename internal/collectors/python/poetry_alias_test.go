@@ -26,7 +26,7 @@ func TestPoetryNormalizedRootAliasEvidenceIsDeterministic(t *testing.T) {
 		if len(doc.Components) != 1 || len(doc.Edges) != 1 {
 			t.Fatalf("normalized aliases changed dependency inventory: %#v", doc)
 		}
-		if !strings.Contains(doc.Edges[0].Condition, "group=docs") || doc.Edges[0].Evidence.Pointer != "/dependencies/shared-name" {
+		if !strings.Contains(doc.Edges[0].Condition, "group=docs") || doc.Edges[0].Evidence.Pointer != "/tool/poetry/group/docs/dependencies/shared-name" {
 			t.Fatalf("alias selected by map iteration: %#v", doc.Edges[0])
 		}
 	}

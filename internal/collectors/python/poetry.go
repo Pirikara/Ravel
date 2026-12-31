@@ -43,7 +43,13 @@ type poetryPackage struct {
 		URL               string `toml:"url"`
 		Reference         string `toml:"reference"`
 		ResolvedReference string `toml:"resolved_reference"`
+		Subdirectory      string `toml:"subdirectory"`
 	} `toml:"source"`
+}
+
+type poetryGroup struct {
+	Dependencies  map[string]any `toml:"dependencies"`
+	IncludeGroups []string       `toml:"include-groups"`
 }
 
 type poetryManifest struct {
@@ -54,12 +60,10 @@ type poetryManifest struct {
 	} `toml:"project"`
 	Tool struct {
 		Poetry struct {
-			DevDependencies map[string]any      `toml:"dev-dependencies"`
-			Dependencies    map[string]any      `toml:"dependencies"`
-			Extras          map[string][]string `toml:"extras"`
-			Group           map[string]struct {
-				Dependencies map[string]any `toml:"dependencies"`
-			} `toml:"group"`
+			DevDependencies map[string]any         `toml:"dev-dependencies"`
+			Dependencies    map[string]any         `toml:"dependencies"`
+			Extras          map[string][]string    `toml:"extras"`
+			Group           map[string]poetryGroup `toml:"group"`
 		} `toml:"poetry"`
 	} `toml:"tool"`
 }
@@ -150,6 +154,11 @@ func CollectPoetry(file, project string) (model.Document, error) {
 	}
 	resolve := func(name string, spec any) poetryNode {
 		matches := byName[normalized(name)]
+		if git := poetryGitSpec(spec); git.declared {
+			matches = slices.DeleteFunc(slices.Clone(matches), func(candidate poetryNode) bool {
+				return !git.matches(candidate.pkg)
+			})
+		}
 		constraint := poetryVersionText(spec)
 		if constraint != "" && constraint != "*" {
 			var filtered []poetryNode
@@ -211,9 +220,13 @@ func CollectPoetry(file, project string) (model.Document, error) {
 			spec                     any
 		}
 		roots := []rootDependency{}
-		seenRoots := map[string]int{}
+		type rootKey struct {
+			name, condition, version string
+			git                      poetryGitSelector
+		}
+		seenRoots := map[rootKey]int{}
 		addRoot := func(name, condition string, spec any, pointer string) {
-			key := normalized(name) + "|" + condition + "|" + poetryVersionText(spec)
+			key := rootKey{normalized(name), condition, poetryVersionText(spec), poetryGitSpec(spec)}
 			if pointer == "" {
 				pointer = "/dependencies/" + name
 			}
@@ -252,13 +265,14 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				addRequirement(req, "extra="+extra, "")
 			}
 		}
-		visitProjectGroups(manifest.Groups, func(requirement, pointer, condition string) {
-			addRequirement(requirement, condition, pointer)
-		}, func(code, name string) {
+		groupIssue := func(code, name string) {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{
 				Code: code, Name: name, Scope: filepath.Join(filepath.Dir(file), "pyproject.toml"),
 			})
-		})
+		}
+		visitProjectGroups(manifest.Groups, func(requirement, pointer, condition string) {
+			addRequirement(requirement, condition, pointer)
+		}, groupIssue)
 		extrasByDependency := map[string][]string{}
 		for _, extra := range sortedProjectKeys(manifest.Tool.Poetry.Extras) {
 			for _, name := range manifest.Tool.Poetry.Extras[extra] {
@@ -287,13 +301,7 @@ func CollectPoetry(file, project string) (model.Document, error) {
 				addRoot(name, strings.Join(nonempty("group=dev", poetryDependencyCondition(variant)), " && "), variant, "/tool/poetry/dev-dependencies/"+name)
 			}
 		}
-		for group, entry := range manifest.Tool.Poetry.Group {
-			for name, spec := range entry.Dependencies {
-				for _, variant := range poetryVariants(spec) {
-					addRoot(name, strings.Join(nonempty("group="+group, poetryDependencyCondition(variant)), " && "), variant, "")
-				}
-			}
-		}
+		visitPoetryGroups(manifest.Tool.Poetry.Group, addRoot, groupIssue)
 		if len(roots) == 0 {
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "missing_direct_dependencies"})
 		}

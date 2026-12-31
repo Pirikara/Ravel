@@ -78,6 +78,61 @@ func TestPoetryPEP735GroupsExpandIncludesWithTheSelectedGroupScope(t *testing.T)
 	}
 }
 
+func TestPoetryClassicGroupsExpandNestedIncludes(t *testing.T) {
+	doc := poetryScopeDocument(t, "[tool.poetry.group.lint.dependencies]\nbenchmark-core='==1.2.3'\n"+
+		"[tool.poetry.group.unit]\ninclude-groups=['lint']\n"+
+		"[tool.poetry.group.check]\ninclude-groups=['unit']\n"+
+		"[tool.poetry.group.test.dependencies]\nbenchmark-leaf='==4.5.6'\n")
+	counts := map[string]int{}
+	for _, edge := range doc.Edges {
+		if !strings.HasPrefix(edge.Evidence.Pointer, "/tool/poetry/group/") {
+			t.Fatalf("group declaration lost its actual source pointer: %#v", edge.Evidence)
+		}
+		counts[strings.Split(edge.Condition, " && ")[0]]++
+	}
+	for _, group := range []string{"check", "unit", "lint", "test"} {
+		if counts["group="+group] != 1 {
+			t.Fatalf("wrong expanded group scopes: %#v", counts)
+		}
+	}
+}
+
+func TestPoetryRootGitVariantsSelectTheirOwnLockedRecord(t *testing.T) {
+	dir := t.TempDir()
+	const source = "https://code.example.invalid/core.git"
+	lock := "[metadata]\nlock-version='2.1'\n"
+	for i, branch := range []string{"stable", "next", "unrequested"} {
+		lock += "[[package]]\nname='benchmark-core'\nversion='1.2.3'\ngroups=['main']\n" +
+			"[package.source]\ntype='git'\nurl='" + source + "'\nreference='" + branch +
+			"'\nresolved_reference='" + strings.Repeat(string(rune('a'+i)), 40) + "'\n"
+	}
+	manifest := "[tool.poetry.dependencies]\nbenchmark-core=[" +
+		"{git='" + source + "',branch='stable'}," +
+		"{git='" + source + "',branch='next'}]\n"
+	for name, data := range map[string]string{"pyproject.toml": manifest, "poetry.lock": lock} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := CollectPoetry(filepath.Join(dir, "poetry.lock"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisions := map[string]string{}
+	for _, origin := range doc.Origins {
+		revisions[origin.Occurrence] = origin.Revision
+	}
+	if len(doc.Edges) != 2 {
+		t.Fatalf("expected two root Git variants: %#v", doc.Edges)
+	}
+	for _, edge := range doc.Edges {
+		if rev := revisions[edge.To]; edge.From != "root" || edge.Kind != "direct" ||
+			(rev != strings.Repeat("a", 40) && rev != strings.Repeat("b", 40)) {
+			t.Fatalf("unexpected Git dependency edge: %#v", edge)
+		}
+	}
+}
+
 func TestPoetryInvalidGroupIncludesStayPartialWithoutInventedRoots(t *testing.T) {
 	for _, groups := range []string{
 		"a=[{include-group='b'}]\nb=[{include-group='a'}]",
