@@ -894,15 +894,19 @@ def write_summary(output, metadata, rows, totals, accuracy, timing, error):
              '## 検出精度', '',
              f'**全{len(rows):,}ケースのうち、3ツールとも採点できた{n:,}ケースで比較しました。**',
              '固定した入力ごとに、パッケージ名とバージョンを期待値と照合しています。', '',
-             '| ツール | 適合率 | 再現率 | 完全一致 | 一致した座標 | 欠落 | 余分 |',
-             '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
+             '| ツール | 適合率 | 期待項目の検出率 | 完全一致したケース | 欠落 | 余分 |',
+             '| --- | ---: | ---: | ---: | ---: | ---: |']
     for tool, total in accuracy['totals'].items():
         if total['micro_state'] == 'available':
-            lines.append(f"| {TOOL_LABELS[tool]} | {pct(total['precision'])} | {pct(total['recall'])} | "
-                         f"{total['exact']:,} / {n:,} | {total['matched']:,} | {total['missing']:,} | {total['extra']:,} |")
+            detection = pct(total['recall'])
+            if total['expected']:
+                detection += f" ({total['matched']:,} / {total['expected']:,})"
+            lines.append(f"| {TOOL_LABELS[tool]} | {pct(total['precision'])} | {detection} | "
+                         f"{total['exact']:,} / {n:,} | {total['missing']:,} | {total['extra']:,} |")
         else:
-            lines.append(f'| {TOOL_LABELS[tool]} | — | — | — | — | — | — |')
-    lines += ['', '適合率は出力した座標のうち期待値と一致した割合、再現率は期待された座標を検出した割合です。'
+            lines.append(f'| {TOOL_LABELS[tool]} | — | — | — | — | — |')
+    lines += ['', '期待項目の検出率（再現率）は、期待値にある名前とバージョンの組のうち、出力に見つかった割合です。'
+              '括弧内は「検出できた項目数 / 期待された項目数」です。適合率は、出力のうち期待値と一致した割合です。'
               '完全一致は、欠落・余分がともにゼロだったケースの数です。', '',
               '| 採点範囲 | 完走 / 対象 | 分類不能で採点保留 |',
               '| --- | ---: | ---: |']

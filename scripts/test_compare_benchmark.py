@@ -520,6 +520,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(saved['totals']['ravel']['micro_state'], 'incomplete')
         self.assertEqual(saved['common_accuracy']['case_ids'], ['done'])
         self.assertIn('全2ケースのうち、3ツールとも採点できた1ケース', summary)
+        self.assertIn('期待項目の検出率', summary)
+        self.assertIn('0.0% (0 / 1)', summary)
         self.assertIn('| Ravel | 1 / 2 | 0 |', summary)
         self.assertIn('比較処理は未完了', summary)
 
