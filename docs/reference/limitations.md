@@ -36,6 +36,12 @@ Find the format in the [supported input matrix](supported-inputs.md), then use t
 
 - **Go vendored source provides import evidence.** Ravel reads regular non-test Go files in local package directories listed in `vendor/modules.txt`. A literal import of another listed package creates a conditional edge between their modules when ownership is clear. Build selection and the rest of the transitive graph remain unverified. Source inspection is bounded by package, directory entry, and byte limits.
 
+- **Saved Go graphs record module requirements.** Place the output of `go mod graph` in `module-graph.txt` and the output of `go list -m -json all` in adjacent `selected-modules.json`. The latter can also be a JSON object with a `modules` array. The scanner checks the saved selection against the graph and records edges with exact selected endpoints. Lower-version requests remain in the source graph. Saved scans support a single main module and an unreplaced selection.
+
+- **Published Gradle module metadata has variant scope.** Version 1.1 `.module` files record conditional edges for declared dependencies. Ravel records exact strict pins, keeps other versions unresolved, and leaves constraint-only coordinates out of the inventory. Variant selection and the effective dependency graph remain unverified.
+
+- **NuGet cache records identify extraction and a recorded feed.** A conventional `.nuget/packages` cache provides package identity when the version directory, matching `.nuspec`, and completion marker agree. Version 2 `.nupkg.metadata` can record its HTTP(S) feed. Archive bytes, feed reachability, and upstream package origin remain unverified.
+
 - **Some choices remain conditional.** Python markers and extras, npm peers, NuGet target frameworks, Cargo features and targets, and CocoaPods targets can require an environment or target selection. Readers must understand [Ravel annotations](output.md#conditional-relationships) to recover these links from CycloneDX and SPDX. Ravel JSON retains the original declarations.
 
 - **Some input versions are unsupported.** Binary `bun.lockb` is rejected; create a text `bun.lock` with Bun before scanning. Unknown lockfile versions and unparsed features are reported or rejected rather than silently guessed.

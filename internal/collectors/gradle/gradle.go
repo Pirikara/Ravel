@@ -15,6 +15,9 @@ import (
 // Collect reads a unified or per-configuration Gradle lock. It contains a
 // selected module inventory per configuration, not dependency relationships.
 func Collect(file, project string) (model.Document, error) {
+	if IsModuleMetadataName(file) {
+		return CollectModuleMetadata(file, project)
+	}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return model.Document{}, err

@@ -10,6 +10,19 @@ import (
 // Restore results take precedence over project declarations. Never silently
 // select one project when multiple files share the same directory.
 func nugetFiles(dir string, all bool) ([]string, error) {
+	files, err := nugetProjectFiles(dir, all)
+	if err != nil {
+		return nil, err
+	}
+	if all || len(files) == 0 {
+		if cache := nuget.PackageCache(dir); cache != "" {
+			files = append(files, cache)
+		}
+	}
+	return files, nil
+}
+
+func nugetProjectFiles(dir string, all bool) ([]string, error) {
 	var files []string
 	for _, name := range []string{"packages.lock.json", "project.assets.json", filepath.Join("obj", "project.assets.json"), "packages.config"} {
 		file := filepath.Join(dir, name)

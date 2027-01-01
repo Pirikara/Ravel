@@ -525,7 +525,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		}
 		lock = candidate
 	}
-	if selected == "gradle" && *resolve && strings.HasSuffix(lock, ".lockfile") {
+	if selected == "gradle" && *resolve && (strings.HasSuffix(lock, ".lockfile") || gradle.IsModuleMetadataName(lock)) {
 		base := filepath.Dir(lock)
 		if unified, _ := gradle.Legacy(lock); unified != "" {
 			base = filepath.Dir(unified)
@@ -864,7 +864,7 @@ func selectLock(input string, directory bool, requested string) (string, string,
 			return "pdm"
 		case "modules.txt":
 			return "go"
-		case "go.mod":
+		case "go.mod", gomod.GraphSnapshotFile, gomod.SelectionSnapshotFile:
 			return "go"
 		case "pubspec.lock":
 			return "pub"
@@ -924,6 +924,9 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		}
 		if isRequirementsName(name) {
 			return "requirements"
+		}
+		if gradle.IsModuleMetadata(input) || requested == "gradle" && gradle.IsModuleMetadataName(name) {
+			return "gradle"
 		}
 		if strings.HasSuffix(strings.ToLower(name), ".oci.tar") || strings.HasSuffix(strings.ToLower(name), ".docker.tar") || strings.HasSuffix(strings.ToLower(name), ".oci.tar.gz") || strings.HasSuffix(strings.ToLower(name), ".docker.tar.gz") {
 			return "oci"
@@ -1094,6 +1097,15 @@ func selectLock(input string, directory bool, requested string) (string, string,
 		vendorManifest := filepath.Join(input, "vendor", "modules.txt")
 		if stat, err := os.Stat(vendorManifest); err == nil && !stat.IsDir() {
 			candidates["go"] = vendorManifest
+		}
+		if candidates["go"] == "" {
+			graph := filepath.Join(input, gomod.GraphSnapshotFile)
+			selection := filepath.Join(input, gomod.SelectionSnapshotFile)
+			graphInfo, graphErr := os.Lstat(graph)
+			selectionInfo, selectionErr := os.Lstat(selection)
+			if graphErr == nil && selectionErr == nil && graphInfo.Mode().IsRegular() && selectionInfo.Mode().IsRegular() {
+				candidates["go"] = selection
+			}
 		}
 	}
 	if wants("oci") {

@@ -32,7 +32,7 @@ FAMILIES = {'apk', 'deb', 'pypi', 'npm', 'gem', 'composer', 'r', 'golang',
 INSTALLED = {'apk-installed', 'apk-installed-adb', 'dpkg-status', 'dpkg-status-fragment',
              'python-dist-info', 'python-egg-info', 'node-package-json', 'conda-meta',
              'ruby-installed-gemspec', 'composer-installed', 'composer-installed-phar',
-             'r-installed-description', 'rpmdb', 'wordpress-plugin-header', 'pear-registry'}
+             'r-installed-description', 'rpmdb', 'wordpress-plugin-header', 'pear-registry', 'nuget-cache'}
 ARTIFACTS = {'npm-archive', 'ruby-gem', 'java-archive', 'deb-archive', 'rpm-archive', 'python-wheel', 'python-egg', 'python-sdist', 'nuget-archive'}
 MAX_JSON = 32 * 1024**2
 
