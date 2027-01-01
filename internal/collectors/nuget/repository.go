@@ -57,6 +57,9 @@ func identity(file string, props map[string]string) projectIdentity {
 }
 
 func (r *Repository) Collect(file, project, root string) (model.Document, error) {
+	if IsPackageCache(file) {
+		return CollectCache(file, project)
+	}
 	if IsProject(file) {
 		if r.declarations == nil {
 			r.declarations = make(map[string]projectIdentity)

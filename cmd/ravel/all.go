@@ -487,6 +487,15 @@ func scanDirectories(root string, includeTestVendor bool) ([]string, error) {
 		}
 		if entry.IsDir() {
 			if path != root {
+				if nuget.IsPackageCache(path) {
+					project := filepath.Dir(filepath.Dir(path))
+					if rel, err := filepath.Rel(root, project); err == nil && filepath.IsLocal(rel) {
+						dirs[project] = true
+					} else {
+						dirs[path] = true
+					}
+					return filepath.SkipDir
+				}
 				if entry.Name() == "blobs" {
 					if _, err := os.Stat(filepath.Join(filepath.Dir(path), "oci-layout")); err == nil {
 						return filepath.SkipDir
@@ -827,6 +836,15 @@ func gradleLockFiles(directory string) (active, shadowed []string, err error) {
 			active = append(active, file)
 		}
 	}
+	modules, err := matchingLockFiles(directory, gradle.IsModuleMetadataName)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, file := range modules {
+		if gradle.IsModuleMetadata(file) {
+			active = append(active, file)
+		}
+	}
 	if len(active) == 0 {
 		for _, name := range []string{"build.gradle", "build.gradle.kts"} {
 			file := filepath.Join(directory, name)
@@ -861,7 +879,8 @@ func workflowFiles(directory string) ([]string, error) {
 }
 
 func recursiveCandidate(name string) bool {
-	if nuget.IsProject(name) || isBundlerLockName(name) || python.IsUVLockName(name) {
+	if nuget.IsProject(name) || isBundlerLockName(name) || python.IsUVLockName(name) || gradle.IsModuleMetadataName(name) ||
+		name == gomod.GraphSnapshotFile || name == gomod.SelectionSnapshotFile {
 		return true
 	}
 	switch name {
@@ -892,6 +911,9 @@ func collectStatic(manager, lock, project string) (model.Document, error) {
 	case "swiftpm":
 		return swiftpm.Collect(lock, project)
 	case "nuget":
+		if nuget.IsPackageCache(lock) {
+			return nuget.CollectCache(lock, project)
+		}
 		if nuget.IsProject(lock) {
 			return nuget.CollectProject(lock, project, filepath.Dir(lock))
 		}
@@ -931,7 +953,10 @@ func collectStatic(manager, lock, project string) (model.Document, error) {
 	case "pdm":
 		return python.CollectPDM(lock, project)
 	case "go":
-		if filepath.Base(lock) == "go.mod" {
+		switch filepath.Base(lock) {
+		case gomod.GraphSnapshotFile, gomod.SelectionSnapshotFile:
+			return gomod.CollectSnapshot(lock, project)
+		case "go.mod":
 			return gomod.CollectManifest(lock, project)
 		}
 		return gomod.CollectVendor(lock, project)

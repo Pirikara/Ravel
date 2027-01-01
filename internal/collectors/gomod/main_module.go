@@ -16,10 +16,13 @@ func addMainModule(doc *model.Document, manifest *modfile.File, file string, dat
 	if manifest.Module == nil || module.CheckImportPath(manifest.Module.Mod.Path) != nil {
 		return "", fmt.Errorf("go.mod has no valid module directive")
 	}
-	path := manifest.Module.Mod.Path
-	ref := "go-main:" + common.ID(path)
 	evidence := common.Evidence(file, "go-manifest", "/module", data)
 	evidence.Method = "manifest-analysis"
+	return recordMainModule(doc, manifest.Module.Mod.Path, evidence), nil
+}
+
+func recordMainModule(doc *model.Document, path string, evidence model.Evidence) string {
+	ref := "go-main:" + common.ID(path)
 	identity := common.GoMainModulePURL(path)
 	common.RecordGoPURLCompatibility(doc, path, identity, evidence)
 	doc.Components = append(doc.Components, model.Component{
@@ -27,5 +30,5 @@ func addMainModule(doc *model.Document, manifest *modfile.File, file string, dat
 		PURL: identity, Evidence: []model.Evidence{evidence},
 	})
 	doc.Edges = append(doc.Edges, model.Edge{From: "root", To: ref, Kind: "project", Evidence: evidence})
-	return ref, nil
+	return ref
 }
