@@ -147,7 +147,8 @@ and download the pinned Java DB using the workflow's acquisition step, then:
 
 ```sh
 python3 scripts/compare_benchmark.py \
-  --corpus /path/to/sbom-benchmark --ravel-image ravel-comparison:local \
+  --corpus /path/to/sbom-benchmark --corpus-commit FULL_CORPUS_COMMIT_SHA \
+  --ravel-image ravel-comparison:local \
   --ravel-commit FULL_RAVEL_COMMIT_SHA --java-cache /path/to/java-cache \
   --suite all-contracts --jobs 4 --output comparison/new-comparison-directory
 ```
