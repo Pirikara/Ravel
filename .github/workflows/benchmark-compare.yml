@@ -111,14 +111,25 @@ jobs:
             --ravel-image ravel-comparison:local --ravel-commit "$GITHUB_SHA" \
             --java-cache "$RUNNER_TEMP/comparison-java-cache" \
             --output "$RUNNER_TEMP/comparison-results" \
-            --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT"
-      - name: Publish coordinate differences
+            --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT" --jobs 4
+      - name: Summarize comparison
         if: always()
         run: |
-          if test -f "$RUNNER_TEMP/comparison-results/report.md"; then
-            cat "$RUNNER_TEMP/comparison-results/report.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          output="$RUNNER_TEMP/comparison-results"
+          if [[ ! -f "$output/summary.md" && -f "$output/run-plan.json" ]]; then
+            PYTHONPATH=scripts python3 - "$output" <<'PY'
+          from pathlib import Path
+          import sys
+
+          from compare_benchmark import recover_reports
+
+          recover_reports(Path(sys.argv[1]))
+          PY
+          fi
+          if test -f "$output/summary.md"; then
+            cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           else
-            printf 'Comparison did not reach scanning; inspect setup/build logs.\n' \
+            printf '比較はスキャンに到達しませんでした。準備・ビルドのログを確認してください。\n' \
               >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7.0.2

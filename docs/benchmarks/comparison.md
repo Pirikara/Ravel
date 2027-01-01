@@ -28,12 +28,11 @@ The optional `case_id` selects a contract within the selected suite;
 Linux ARM64. Corpus, Syft/Trivy manifests and Trivy's Java DB are pinned by
 immutable digests. Ravel is built from the selected workflow revision. Tools
 and the approximately 1 GB compressed Java DB are acquired before scanning.
-Per-tool execution states and partial results are saved in each case directory;
-the aggregate report is refreshed after each case, avoiding repeated rewrites
-of the entire suite around each individual scan. The consumer verifies the unpacked DB's SHA-256; it never substitutes a newer
-snapshot on failure. Scans run sequentially and offline with a 1 GiB combined
-memory/swap limit. The scan step has a 25-minute limit and the whole job a
-40-minute limit; increasing a per-scan timeout does not extend those limits.
+The consumer verifies the unpacked DB's SHA-256. The workflow runs up to four
+cases concurrently and scans each case's three tools in order. Every scan is
+offline with its own scratch directory and a 1 GiB combined memory/swap limit.
+The scan step has a 25-minute limit and the whole job a 40-minute limit.
+Increasing a per-scan timeout does not extend those limits.
 
 Syft uses all built-in package catalogers, with bounded nested archive handling
 for Wheel, NuGet, npm tarballs and Ruby gems. Available development-dependency options are enabled;
@@ -109,11 +108,14 @@ assumptions inspectable; they do not constitute independent review.
 
 ## Read the comparison
 
-The Japanese summary separates execution from coordinate matching. `exact`
-means the scoped coordinate sets match. **A green workflow means all three
-tools completed and Ravel matched; it does not mean Syft and Trivy matched.**
-External-tool differences stay visible without failing the job. Setup,
-execution, timeout or adapter failures fail the run; Ravel differences also fail.
+The Actions summary shows completions, coordinate matches, mismatches and
+unresolved classifications per tool, followed by a short list of differences
+with Ravel cases first. Workflow success requires all three tools to complete
+and Ravel to match the applicable coordinate, relation and origin expectations.
+Syft and Trivy differences are informational. The per-scan durations include
+container startup and teardown. Use the measured scan-and-score wall time and
+the Actions step times to diagnose slow runs. A controlled comparison of tool
+speed would require separately measured, repeated scans.
 Conan 2 scores all recorded candidates; Julia scores a standalone Manifest;
 artifact cases score physical inventory. Scope differences need interpretation,
 not a blanket claim that a tool lacks an ecosystem.
@@ -129,10 +131,11 @@ PURL correctness, hashes, named root scopes, source-record preservation, Gradle 
 explicitly unscored for all three producers.
 
 Download `sbom-coordinate-comparison-<run-id>-<attempt>` for `results.json`,
-converted records with classification evidence, the report, every native output
-and stderr log, and setup metadata. Checkpoints occur before and after every
-scan. Artifact upload is attempted after failure and retains data for 14 days;
-results are never committed. The report also appears in the job log and summary.
+converted records with classification evidence, the full `report.md`, every
+native output and stderr log, and setup metadata. Each case is checkpointed
+before and after every scan. If the scan step stops early, the summary is
+rebuilt from those checkpoints with the original number of selected cases.
+Artifact upload is attempted after failure and retains data for 14 days.
 Artifact downloads may require GitHub sign-in. Anyone can fork the repository
 and rerun this read-only workflow without repository secrets. Reproducibility
 is distinct from third-party verification of the expectations.
@@ -146,7 +149,7 @@ and download the pinned Java DB using the workflow's acquisition step, then:
 python3 scripts/compare_benchmark.py \
   --corpus /path/to/sbom-benchmark --ravel-image ravel-comparison:local \
   --ravel-commit FULL_RAVEL_COMMIT_SHA --java-cache /path/to/java-cache \
-  --suite all-contracts --output /path/to/new-comparison-directory
+  --suite all-contracts --jobs 4 --output comparison/new-comparison-directory
 ```
 
 Review changes to versions, schemas, normalizations, case selection and DB

@@ -14,10 +14,10 @@ below do not change branch protection or publishing.
 | [SBOM benchmark](../../.github/workflows/benchmark.yml) | Scores a pinned corpus, checks exports against saved native scans and checks inventory projection. A full run also checks upstream responses. | Runs on dispatch and from release. A selected case or suite answers a narrower question. |
 | [Release](../../.github/workflows/release.yml) | Checks source and exact-commit main CI, calls the full benchmark, builds and smoke-tests packaged CLIs. Linux amd64 checks the packaged verifier and [full dpkg suite](../../verification/dpkg/action.yml). | The release workflow does not invoke every manual experiment. The companion verifier is a separate workflow artifact. |
 
-[Cross-tool comparison](../../.github/workflows/benchmark-compare.yml),
-[benchmark effectiveness](../../.github/workflows/benchmark-effectiveness.yml)
-and [upstream image verification](../../.github/workflows/verify-upstream-image.yml)
-are separate manual workflows. The [release guide](../maintainers/releasing.md)
+[Cross-tool comparison](../../.github/workflows/benchmark-compare.yml) and
+[upstream image verification](../../.github/workflows/verify-upstream-image.yml)
+are separate manual workflows. Run [benchmark effectiveness analysis](../benchmarks/effectiveness.md#local-replay) locally.
+The [release guide](../maintainers/releasing.md)
 describes publication and dry runs.
 
 ## Additional evaluation after v0.3.39

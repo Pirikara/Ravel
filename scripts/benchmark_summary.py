@@ -103,8 +103,9 @@ def regular_report(graphs, tables):
             '| 検査 | 結果 | 確認したこと |', '| --- | --- | --- |',
             f'| 保存済みの正解表 | Go テストで使用 | 到達判定 {reach:,} 通り、出力判定 {export:,} 通り。Lean による再生成と照合は verifier ジョブで確認 |',
             *graph_rows(graphs), '',
-            '通常CIの依存グラフ検査では3部品の入力を使います。4部品への拡張と、'
-            '意図的な誤りを検出できるかの検査は **SBOM benchmark effectiveness** で実行します。',
+            '通常CIの依存グラフ検査では3部品の入力を使います。'
+            '4部品の入力と意図的な誤りの検出力は、[ローカルで検査できます]('
+            'https://github.com/Pirikara/Ravel/blob/main/docs/benchmarks/effectiveness.md#graph-checks-and-selection)。',
             *graph_details(graphs)]
 
 
