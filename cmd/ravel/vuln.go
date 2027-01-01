@@ -20,23 +20,23 @@ func runVuln(args []string) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		target, args = args[0], args[1:]
 	}
-	fs := flag.NewFlagSet("vuln", flag.ContinueOnError)
-	input := fs.String("input", "", "saved Ravel JSON")
+	fs := newCommandFlags("vuln")
+	input := fs.String("input", "", "read a saved Ravel inventory from `FILE`")
 	network := fs.String("network", "allow", "refresh advisories online; use deny for cached data (snapshot replay is offline)")
 	const defaultSources = "repository,cve,osv,rpm-updateinfo"
 	sources := fs.String("sources", defaultSources, "comma-separated repository, cve, osv and rpm-updateinfo advisory sources")
 	cves := fs.String("cve-list", "", "local CVE List V5 directory, official ZIP, or CVE record")
 	cache := fs.String("cache-dir", "", "advisory cache directory")
-	snapshot := fs.String("snapshot", "", "replay a saved advisory snapshot")
-	save := fs.String("save-snapshot", "", "write a replayable advisory snapshot")
+	snapshot := fs.String("snapshot", "", "replay a saved advisory snapshot `FILE`")
+	save := fs.String("save-snapshot", "", "write a replayable advisory snapshot to `FILE`")
 	format := fs.String("format", "text", "text or json")
 	output := fs.String("output", "-", "report destination")
 	fail := fs.String("fail-on", "", "exit 4 on affected packages at or above this severity")
 	strict := fs.Bool("strict", false, "exit 3 for partial coverage")
 	platform := fs.String("platform", "", "platform for an image scan")
 	ref := fs.String("git-ref", "", "revision for a remote Git repository")
-	if e := fs.Parse(args); e != nil {
-		return 2
+	if err := fs.Parse(args); err != nil {
+		return commandFlagExit(fs, err)
 	}
 	if *snapshot != "" {
 		explicitNetwork := false
@@ -52,7 +52,7 @@ func runVuln(args []string) int {
 	if target == "" && fs.NArg() == 1 {
 		target = fs.Arg(0)
 	} else if fs.NArg() != 0 {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	opts := vuln.Options{CVEList: *cves, CacheDir: *cache, Network: *network == "allow"}

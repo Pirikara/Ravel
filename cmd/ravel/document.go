@@ -25,10 +25,10 @@ type documentOptions struct {
 
 func documentFlags(fs *flag.FlagSet, operation string) *documentOptions {
 	o := &documentOptions{Operation: operation}
-	fs.StringVar(&o.Author, "author", "", "declared SBOM author name")
-	fs.StringVar(&o.Email, "author-email", "", "declared SBOM author email (requires --author)")
-	fs.StringVar(&o.Organization, "organization", "", "organization creating this SBOM")
-	fs.StringVar(&o.MetadataFile, "metadata", "", "operator metadata declarations JSON file")
+	fs.StringVar(&o.Author, "author", "", "declare the SBOM author `NAME`")
+	fs.StringVar(&o.Email, "author-email", "", "declare the SBOM author `EMAIL` (requires --author)")
+	fs.StringVar(&o.Organization, "organization", "", "declare the producing organization `NAME`")
+	fs.StringVar(&o.MetadataFile, "metadata", "", "read metadata declarations from JSON `FILE`")
 	return o
 }
 
@@ -47,7 +47,7 @@ func (o *documentOptions) networkFlags(fs *flag.FlagSet) func() (networkAccess, 
 	var limit int
 	if o.Operation == "scan" {
 		fs.BoolVar(&legacyEnrich, "enrich", false, "legacy lookup switch for --network allow")
-		fs.IntVar(&limit, "max-requests", 1000, "maximum public metadata requests with --allow-network (0 disables lookups)")
+		fs.IntVar(&limit, "max-requests", 1000, "limit public metadata lookups to `N` requests with --allow-network (0 disables lookups)")
 	}
 	return func() (networkAccess, error) {
 		var current, oldNetwork, oldEnrich, hasLimit bool

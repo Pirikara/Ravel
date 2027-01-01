@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
 
@@ -9,19 +8,18 @@ import (
 )
 
 func runGraph(args []string) int {
-	fs := flag.NewFlagSet("graph", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	input := fs.String("input", "", "Ravel JSON input")
+	fs := newCommandFlags("graph")
+	input := fs.String("input", "", "read Ravel JSON from `FILE`")
 	format := fs.String("format", "html", "html, dot, or text")
-	output := fs.String("output", "-", "output file or -")
+	output := fs.String("output", "-", "write to `FILE` (use - for stdout)")
 	focus := fs.String("focus", "", "component ID, unique name, PURL, or root")
 	direction := fs.String("direction", "dependencies", "dependencies or dependents")
 	depth := fs.Int("depth", -1, "maximum hops from focus; -1 means unlimited")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	if fs.NArg() != 0 || *input == "" || *output == "" || samePath(*input, *output) || (*format != "html" && *format != "dot" && *format != "text") {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	doc, err := readRavelDocument(*input)
