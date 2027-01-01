@@ -209,7 +209,6 @@ class AdapterTests(unittest.TestCase):
         result, _ = compare.adapt_output('syft', doc, c)
         self.assertEqual(result['coordinate_state'], 'mismatch')
         self.assertEqual(result['missing'][0]['ecosystem'], 'pypi')
-        self.assertEqual(compare.coordinate_examples(result['missing']), 'example@1.0 (python)')
 
     def test_empty_native_population_is_audited_without_division_by_zero(self):
         c = case_for([], ['empty_inventory'])
@@ -491,13 +490,14 @@ class ExecutionTests(unittest.TestCase):
             self.assertEqual(len(set(mounts)), 1)
             self.assertNotIn(str(case['home'])+':/input:ro', mounts)
 
-    def test_exit_code_distinguishes_execution_and_ravel_regressions(self):
+    def test_exit_code_depends_on_completion_for_all_tools(self):
         row = {'state': 'completed', 'tools': {t: {'execution_state': 'completed',
                'coordinates': {'coordinate_state': 'exact' if t == 'ravel' else 'mismatch'}}
                for t in ['ravel', 'syft', 'trivy']}}
         self.assertEqual(compare.exit_code([row]), 0)
         row['tools']['ravel']['coordinates']['coordinate_state'] = 'mismatch'
-        self.assertEqual(compare.exit_code([row]), 1)
+        row['tools']['ravel']['populations'] = [{'relations': {'dependency_edges': {'state': 'mismatch'}}}]
+        self.assertEqual(compare.exit_code([row]), 0)
         row['tools']['trivy']['execution_state'] = 'adapter_error'
         self.assertEqual(compare.exit_code([row]), 2)
         self.assertEqual(compare.exit_code([], 'setup error'), 2)
@@ -518,9 +518,24 @@ class ExecutionTests(unittest.TestCase):
             saved = json.loads((out/'results.json').read_text())
         self.assertEqual([r['state'] for r in saved['cases']], ['completed', 'not_run'])
         self.assertEqual(saved['totals']['ravel']['micro_state'], 'incomplete')
-        self.assertIn('比較が未完了', summary)
-        self.assertIn('| ravel | 1 / 2 | 0 | 1 | 0 | — |', summary)
-        self.assertIn('example@1.0', summary)
+        self.assertEqual(saved['common_accuracy']['case_ids'], ['done'])
+        self.assertIn('全2ケースのうち、3ツールとも採点できた1ケース', summary)
+        self.assertIn('| Ravel | 1 / 2 | 0 |', summary)
+        self.assertIn('比較処理は未完了', summary)
+
+    def test_accuracy_and_timing_summarize_comparable_cases(self):
+        exact = {'coordinate_state': 'exact', 'matched': 1, 'missing': [], 'extra': []}
+        both = [{'id': cid, 'tools': {t: {'execution_state': 'completed',
+                  'coordinates': dict(exact), 'scan': {'seconds': seconds}}
+                  for t in compare.TOOLS}}
+                for cid, seconds in [('ordinary', 1.0), ('unclassified', 3.0)]]
+        both[1]['tools']['trivy']['coordinates']['coordinate_state'] = 'scope_unresolved'
+        accuracy = compare.common_accuracy(both)
+        self.assertEqual(accuracy['case_ids'], ['ordinary'])
+        self.assertTrue(all(t['matched'] == 1 for t in accuracy['totals'].values()))
+        timing = compare.common_timing(both)
+        self.assertEqual(timing['case_ids'], ['ordinary', 'unclassified'])
+        self.assertEqual(timing['totals']['trivy'], {'median_seconds': 2.0, 'sum_seconds': 4.0})
 
 
 if __name__ == '__main__':

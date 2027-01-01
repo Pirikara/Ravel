@@ -19,12 +19,13 @@ class Relations(unittest.TestCase):
                 self.assertEqual(result['coordinate_state'],want)
             self.assertEqual(c.adapt_syft(doc,case['expected']['populations'][0])['extra'],[('test:core','UNKNOWN')])
 
-    def test_ravel_relation_regression_fails_the_workflow(self):
+    def test_relation_differences_remain_available_in_comparison_details(self):
         row={'state':'completed','tools':{t:{'execution_state':'completed','coordinates':{'coordinate_state':'exact'}} for t in ['ravel','syft','trivy']}}
         row['tools']['syft']['populations']=[{'relations':{'dependency_edges':{'state':'unsupported'}}}]
-        self.assertEqual(c.exit_code([row]),0)
         row['tools']['ravel']['populations']=[{'relations':{'dependency_edges':{'state':'mismatch'}}}]
-        self.assertEqual(c.exit_code([row]),1)
+        self.assertEqual(c.aggregate_relations([row], 'syft')['dependency_edges']['unsupported'], 1)
+        self.assertEqual(c.aggregate_relations([row], 'ravel')['dependency_edges']['mismatch'], 1)
+        self.assertEqual(c.exit_code([row]), 0)
 
     def setUp(self):
         self.pop=case_for([{'id':'a','name':'core','version':'1.0'},{'id':'b','name':'leaf','version':'2.0'}],['dependency_edges','root_dependencies'])['expected']['populations'][0]
