@@ -18,7 +18,7 @@ example.test/leaf
 # example.test/unrelated v1.0.0
 example.test/unrelated
 `,
-		"vendor/example.test/core/core.go":      "package core\n\nimport _ \"example.test/leaf\"\n",
+		"vendor/example.test/core/core.go":      "package core\n//line upstream.go:900\nimport _ \"example.test/leaf\"\n",
 		"vendor/example.test/core/other.go":     "package core\nimport _ \"example.test/leaf\"\n",
 		"vendor/example.test/core/core_test.go": "package core\nimport _ \"example.test/unrelated\"\n",
 		"vendor/example.test/leaf/leaf.go":      "package leaf\n",
@@ -54,5 +54,39 @@ example.test/unrelated
 	if edge.From != ids["example.test/core"] || edge.To != ids["example.test/leaf"] ||
 		edge.Condition != "build=unverified" || edge.Evidence.InputDigest == "" || edge.Evidence.Line != 3 {
 		t.Fatalf("unexpected import or source evidence: %#v", edge)
+	}
+}
+
+func TestVendorImportRetainsConflictingClaimsFromUnselectedVersions(t *testing.T) {
+	dir := t.TempDir()
+	vendor := filepath.Join(dir, "vendor")
+	for name, data := range map[string]string{
+		"modules.txt": `# example.test/consumer v1.0.0
+example.test/consumer
+# example.test/a v1.0.0
+example.test/a
+# example.test/a v2.0.0+incompatible
+example.test/a/sub
+# example.test/a/sub v1.0.0
+example.test/a/sub
+`,
+		"example.test/consumer/core.go": "package consumer\nimport _ \"example.test/a/sub\"\n",
+		"example.test/a/sub/sub.go":     "package sub\n",
+		"example.test/a/parent.go":      "package a\n",
+	} {
+		file := filepath.Join(vendor, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc, err := CollectVendor(filepath.Join(vendor, "modules.txt"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Components) != 3 || len(doc.Edges) != 0 {
+		t.Fatalf("conflicting package claims created a dependency: %#v", doc.Edges)
 	}
 }

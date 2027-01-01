@@ -86,7 +86,7 @@ func CollectVendor(file, project string) (model.Document, error) {
 		addResolvedOrigin(&doc, ref, item, ev)
 	}
 	if len(refs) > 1 {
-		addVendoredImports(&doc, vendorDir, byPath, refs, ambiguous)
+		addVendoredImports(&doc, vendorDir, modules, refs, ambiguous)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "go.work")); err == nil {
 		doc.Sources = append(doc.Sources, filepath.Join(projectDir, "go.work"))
