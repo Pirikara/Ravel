@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +30,6 @@ import (
 	"github.com/Pirikara/Ravel/internal/collectors/runtimeversion"
 	"github.com/Pirikara/Ravel/internal/collectors/swiftpm"
 	"github.com/Pirikara/Ravel/internal/collectors/wordpress"
-	"github.com/Pirikara/Ravel/internal/enrich"
 	"github.com/Pirikara/Ravel/internal/export"
 	"github.com/Pirikara/Ravel/internal/merge"
 	"github.com/Pirikara/Ravel/internal/model"
@@ -42,45 +40,75 @@ import (
 var version = "dev"
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+	os.Exit(runCLI(os.Args[1:]))
+}
+
+func runCLI(args []string) int {
+	if len(args) == 0 {
+		printRootHelp(os.Stderr)
+		return 2
 	}
-	code := 2
-	switch os.Args[1] {
-	case "version", "--version":
-		if len(os.Args) != 2 {
-			usage()
-			break
+	name, args := args[0], args[1:]
+	switch name {
+	case "-h", "-help", "--help":
+		if len(args) == 0 {
+			printRootHelp(os.Stdout)
+			return 0
 		}
-		fmt.Println("ravel", buildVersion())
-		code = 0
-	case "scan":
-		code = runScan(os.Args[2:])
-	case "aws":
-		code = runAWS(os.Args[2:])
-	case "explain":
-		code = runExplain(os.Args[2:])
-	case "graph":
-		code = runGraph(os.Args[2:])
-	case "diff":
-		code = runDiff(os.Args[2:])
-	case "merge":
-		code = runMerge(os.Args[2:])
-	case "enrich":
-		code = runEnrich(os.Args[2:])
-	case "vuln":
-		code = runVuln(os.Args[2:])
-	case "vex":
-		code = runVEX(os.Args[2:])
-	case "update":
-		code = runUpdate(os.Args[2:])
-	case "validate":
-		code = runValidate(os.Args[2:])
-	default:
-		usage()
+		printUsage("")
+		return 2
+	case "help":
+		if len(args) == 0 || len(args) == 1 && (isHelpFlag(args[0]) || args[0] == "help") {
+			printRootHelp(os.Stdout)
+			return 0
+		}
+		if len(args) != 1 {
+			printUsage("")
+			return 2
+		}
+		name, args = args[0], []string{"--help"}
 	}
-	os.Exit(code)
+
+	switch name {
+	case "version", "--version":
+		switch {
+		case len(args) == 0:
+			fmt.Println("ravel", buildVersion())
+			return 0
+		case len(args) == 1 && isHelpFlag(args[0]):
+			printCommandHelp("version", nil)
+			return 0
+		default:
+			printUsage("version")
+			return 2
+		}
+	case "scan":
+		return runScan(args)
+	case "aws":
+		return runAWS(args)
+	case "explain":
+		return runExplain(args)
+	case "graph":
+		return runGraph(args)
+	case "diff":
+		return runDiff(args)
+	case "merge":
+		return runMerge(args)
+	case "enrich":
+		return runEnrich(args)
+	case "vuln":
+		return runVuln(args)
+	case "vex":
+		return runVEX(args)
+	case "update":
+		return runUpdate(args)
+	case "validate":
+		return runValidate(args)
+	default:
+		fmt.Fprintf(os.Stderr, "ravel: unknown command %q\n", name)
+		printUsage("")
+		return 2
+	}
 }
 
 func buildVersion() string {
@@ -93,34 +121,16 @@ func buildVersion() string {
 	return version
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: ravel version")
-	fmt.Fprintln(os.Stderr, "       ravel aws --allow-network [--max-requests N] [--region REGION] [--profile PROFILE] [--services ecs,eks,lambda,ec2] [--format FORMAT] [--output FILE] [--report FILE] [--strict]")
-	fmt.Fprintln(os.Stderr, "       ravel scan PATH|IMAGE:TAG|GIT_URL [--git-ref REF] [--git-submodules] [--allow-network [--max-requests N]] [--manager NAME|--all [--recursive [--include-test-and-vendor] [--include-binaries] [--include-archives]]] [--image-source registry|docker] [--cache-dir PATH|--no-cache] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] [--resolve [--allow-exec]] [--configuration NAME] [--platform OS/ARCH]")
-	fmt.Fprintln(os.Stderr, "       ravel explain PACKAGE --input ravel.json [--format text|json]")
-	fmt.Fprintln(os.Stderr, "       ravel graph --input ravel.json [--format html|dot|text] [--output FILE] [--focus PACKAGE] [--direction dependencies|dependents] [--depth N]")
-	fmt.Fprintln(os.Stderr, "       ravel diff BEFORE.ravel.json AFTER.ravel.json [--format text|json]")
-	fmt.Fprintln(os.Stderr, "       ravel diff PR_URL | --pr NUMBER | BASE...HEAD [--format text|json] [--network allow|deny]")
-	fmt.Fprintln(os.Stderr, "       ravel merge [--name PROJECT] [--format cyclonedx-json|spdx-json|ravel-json] [--output FILE] [--report FILE] [--strict] INPUT.ravel.json...")
-	fmt.Fprintln(os.Stderr, "       ravel enrich INPUT.ravel.json --allow-network [--ecosystem "+enrich.Ecosystems+"] [--include-tools] [--registry HTTPS_URL] [--max-requests N] [--format ravel-json|cyclonedx-json|spdx-json] [--output FILE] [--report FILE] [--strict]")
-	fmt.Fprintln(os.Stderr, "       ravel vuln PATH|IMAGE|--input SBOM [--network allow|deny] [--snapshot FILE|--save-snapshot FILE] [--cve-list PATH] [--format text|json] [--output FILE] [--strict] [--fail-on SEVERITY]")
-	fmt.Fprintln(os.Stderr, "       ravel vex --input INPUT.ravel.json --vex FILE.openvex.json [--format text|json] [--output FILE]")
-	fmt.Fprintln(os.Stderr, "       ravel update [--check] [--channel auto|stable|beta]")
-	fmt.Fprintln(os.Stderr, "       ravel validate INPUT [--profile ravel-baseline-1] [--format text|json] [--output FILE]")
-	fmt.Fprintln(os.Stderr, "       scan / merge / enrich: [--author NAME --author-email EMAIL] [--organization NAME] [--metadata declarations.json]")
-}
-
 func runMerge(args []string) int {
-	fs := flag.NewFlagSet("merge", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	name := fs.String("name", "merged", "merged project name")
-	format := fs.String("format", "cyclonedx-json", "output format")
-	output := fs.String("output", "-", "output file or -")
-	reportPath := fs.String("report", "", "coverage report path")
+	fs := newCommandFlags("merge")
+	name := fs.String("name", "merged", "set the merged project `NAME`")
+	format := fs.String("format", "cyclonedx-json", sbomFormatHelp)
+	output := fs.String("output", "-", "write to `FILE` (use - for stdout)")
+	reportPath := fs.String("report", "", "write the coverage report to `FILE`")
 	strict := fs.Bool("strict", false, "fail on partial coverage")
 	document := documentFlags(fs, "merge")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	paths := append([]string{}, fs.Args()...)
 	if err := document.validate(); err != nil {
@@ -128,7 +138,7 @@ func runMerge(args []string) int {
 		return 2
 	}
 	if len(paths) < 2 || *name == "" || *reportPath == "-" || *reportPath != "" && samePath(*reportPath, *output) {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	sort.Strings(paths)
@@ -181,8 +191,7 @@ func readRavelDocument(path string) (model.Document, error) {
 }
 
 func runDiff(args []string) int {
-	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs := newCommandFlags("diff")
 	format := fs.String("format", "text", "text or json")
 	pr := fs.String("pr", "", "GitHub pull request number for origin")
 	network := fs.String("network", "allow", "GitHub access: allow or deny")
@@ -192,11 +201,11 @@ func runDiff(args []string) int {
 		args = args[1:]
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	paths = append(paths, fs.Args()...)
 	if (*format != "text" && *format != "json") || (*network != "allow" && *network != "deny") {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	if *pr != "" {
@@ -210,7 +219,7 @@ func runDiff(args []string) int {
 		return runGitDiff(paths[0], "", *network, *format)
 	}
 	if len(paths) != 2 || paths[0] == "" || paths[1] == "" {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	beforePath, afterPath := paths[0], paths[1]
@@ -253,21 +262,20 @@ func runExplain(args []string) int {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		query, args = args[0], args[1:]
 	}
-	fs := flag.NewFlagSet("explain", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	input := fs.String("input", "", "Ravel JSON input")
+	fs := newCommandFlags("explain")
+	input := fs.String("input", "", "read Ravel JSON from `FILE`")
 	format := fs.String("format", "text", "text or json")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	if query == "" && fs.NArg() == 1 {
 		query = fs.Arg(0)
 	} else if fs.NArg() != 0 {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	if query == "" || *input == "" || (*format != "text" && *format != "json") {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	doc, err := readRavelDocument(*input)
@@ -315,12 +323,11 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 		path = args[0]
 		args = args[1:]
 	}
-	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	format := fs.String("format", "cyclonedx-json", "output format")
-	output := fs.String("output", "-", "output file or -")
-	report := fs.String("report", "", "coverage report path")
-	manager := fs.String("manager", "auto", "package manager")
+	fs := newCommandFlags("scan")
+	format := fs.String("format", "cyclonedx-json", sbomFormatHelp)
+	output := fs.String("output", "-", "write to `FILE` (use - for stdout)")
+	report := fs.String("report", "", "write the coverage report to `FILE`")
+	manager := fs.String("manager", "auto", "select a package manager or input type by `NAME`")
 	all := fs.Bool("all", false, "scan all static managers in one directory")
 	recursive := fs.Bool("recursive", false, "include nested projects with --all")
 	includeTestVendor := fs.Bool("include-test-and-vendor", false, "include tmp, fixtures, testdata, and vendor with --all --recursive")
@@ -340,7 +347,7 @@ func scanDocument(args []string, progress bool, result *model.Document) int {
 	readNetwork := document.networkFlags(fs)
 	document.result = result
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	if fs.NArg() > 1 || (path != "." && fs.NArg() > 0) {
 		fmt.Fprintln(os.Stderr, "ravel: specify exactly one scan path")

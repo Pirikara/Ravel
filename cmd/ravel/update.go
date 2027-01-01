@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,15 +13,14 @@ import (
 )
 
 func runUpdate(args []string) int {
-	fs := flag.NewFlagSet("update", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
+	fs := newCommandFlags("update")
 	check := fs.Bool("check", false, "check for updates without installing")
 	channel := fs.String("channel", "auto", "auto, stable, or beta")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	if fs.NArg() != 0 || *channel != "auto" && *channel != "stable" && *channel != "beta" {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	current := buildVersion()

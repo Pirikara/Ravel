@@ -1,6 +1,6 @@
 # CLI guide
 
-Run `ravel` without arguments for command syntax. Use `ravel version` or `ravel --version` to display the installed version. Release binaries report their tag. Source builds use the embedded module version when available and otherwise report `dev`.
+Run `ravel --help` for the command overview. Use `ravel help scan` or `ravel scan --help` for command options and examples. Use `ravel version` or `ravel --version` to display the installed version. Release binaries report their tag. Source builds use the embedded module version when available and otherwise report `dev`.
 
 ## Scan workflows
 

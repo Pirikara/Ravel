@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -15,17 +14,17 @@ func runValidate(args []string) int {
 	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
 		input, args = args[0], args[1:]
 	}
-	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs := newCommandFlags("validate")
 	profile := fs.String("profile", quality.Profile, "document quality profile")
 	format := fs.String("format", "text", "text or json")
 	output := fs.String("output", "-", "validation report file or -")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	if input == "" && fs.NArg() == 1 {
 		input = fs.Arg(0)
 	} else if fs.NArg() != 0 {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	if input == "" || (*format != "text" && *format != "json") || *profile != quality.Profile || samePath(input, *output) {

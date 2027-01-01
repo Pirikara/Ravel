@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -11,17 +10,16 @@ import (
 )
 
 func runVEX(args []string) int {
-	fs := flag.NewFlagSet("vex", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	input := fs.String("input", "", "Ravel JSON input")
-	vexPath := fs.String("vex", "", "OpenVEX v0.2.0 JSON input")
+	fs := newCommandFlags("vex")
+	input := fs.String("input", "", "read Ravel JSON from `FILE`")
+	vexPath := fs.String("vex", "", "read OpenVEX v0.2.0 JSON from `FILE`")
 	format := fs.String("format", "text", "text or json")
-	output := fs.String("output", "-", "output file or -")
+	output := fs.String("output", "-", "write to `FILE` (use - for stdout)")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return commandFlagExit(fs, err)
 	}
 	if fs.NArg() != 0 || *input == "" || *vexPath == "" || *input == "-" || *vexPath == "-" || (*format != "text" && *format != "json") || samePath(*output, *input) || samePath(*output, *vexPath) {
-		usage()
+		printUsage(fs.Name())
 		return 2
 	}
 	doc, err := readRavelDocument(*input)
