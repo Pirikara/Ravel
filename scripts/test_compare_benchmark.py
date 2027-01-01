@@ -501,6 +501,26 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(compare.exit_code([row]), 2)
         self.assertEqual(compare.exit_code([], 'setup error'), 2)
 
+    def test_recovered_summary_retains_unfinished_cases_and_prior_differences(self):
+        cases = [{'id': cid, 'state': 'not_run', 'tools': {}} for cid in ('done', 'waiting')]
+        coordinates = {'coordinate_state': 'mismatch', 'unclassified': [], 'expected': 1,
+                       'matched': 0, 'missing': [['example', '1.0']], 'extra': []}
+        row = {'id': 'done', 'state': 'completed', 'tools': {t: {
+            'execution_state': 'completed', 'coordinates': coordinates, 'scan': {'seconds': 0.5}}
+            for t in compare.TOOLS}}
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            compare.corpus.dump(out/'run-plan.json', {'metadata': {'suite': 'all-contracts'}, 'cases': cases})
+            compare.corpus.dump(out/'done/case-results.json', row)
+            compare.recover_reports(out)
+            summary = (out/'summary.md').read_text()
+            saved = json.loads((out/'results.json').read_text())
+        self.assertEqual([r['state'] for r in saved['cases']], ['completed', 'not_run'])
+        self.assertEqual(saved['totals']['ravel']['micro_state'], 'incomplete')
+        self.assertIn('比較が未完了', summary)
+        self.assertIn('| ravel | 1 / 2 | 0 | 1 | 0 | — |', summary)
+        self.assertIn('example@1.0', summary)
+
 
 if __name__ == '__main__':
     unittest.main()

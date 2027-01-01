@@ -1,58 +1,41 @@
 # Evaluate benchmark effectiveness
 
-Run **SBOM benchmark effectiveness** without a comparison ID to measure source
-fault detection. That mode resolves corpus `main` by default. Set
-`corpus_revision` to `pinned` for the release baseline or use a full SHA for an
-exact replay. To analyze cross-tool results and propose a smoke suite, supply
-a full coordinate-comparison run ID. The workflow uses the corpus SHA recorded
-in that comparison artifact.
+Run the analysis locally when reviewing the benchmark's coverage. Use the
+[local replay commands](#local-replay) to test deliberate source edits. To
+analyze cross-tool results or propose a smoke suite, pass the ZIP from a full
+coordinate comparison and check out the corpus SHA recorded in the artifact.
 
-```sh
-gh workflow run benchmark-effectiveness.yml --repo Pirikara/Ravel --ref main \
-  -f source_faults=true
-```
+The report separates three questions. Did unmodified Ravel pass the selected
+inputs? Did each test suite detect its intentional edits? Which edits did the
+fixed inputs miss? The two suites have different denominators. Keep the report
+and measurements under the ignored `comparison/` directory.
 
-The Japanese Actions summary separates three questions. Did unmodified Ravel
-pass the selected inputs? Did each test suite detect its intentional edits?
-Which edits did the fixed inputs miss after all checks? Counts for
-the two suites have different denominators. Expand the tables for individual
-formats and edits. The artifact contains the same report in
-`analysis/report-ja.md` and the measurements in `analysis/results.json`.
+Regular CI reports the smaller graph suite, [OCI image models](#oci-image-models)
+and Lean table checks. The local four-package suite and collector source edits
+are opt-in.
 
-Regular CI reports the smaller graph suite, [OCI image models](#oci-image-models) and Lean table checks separately.
-It does not run the source edits.
-
-For cross-tool analysis add `-f comparison_run_id="$RUN_ID"` and leave
-`corpus_revision` blank. Use a successful run of `benchmark-compare.yml` whose
-output-adapter revision matches the consumer's. The workflow verifies the artifact digest, corpus
-hash chain, producer references, scan resources and raw output/log hashes. It
-replays every common projection and the native Ravel assertions before analysis.
-Artifacts from an expired run or different adapter revision cannot silently
-become comparable results. No downloaded code or corpus oracle is executed.
+The cross-tool analysis checks the corpus revision, producer references, scan
+resources and raw output/log hashes, then replays the common projections and
+native Ravel assertions. Use an artifact from the same adapter revision.
 
 The cross-tool report and machine-readable results include:
 
 - Input-format, ecosystem and metric strata, with explicit unsupported and
   unclassified states. Coordinate averages distinguish population weighting
-  from equal weighting of input strata or ecosystems. Input strata distinguish
-  format versions and mixed inputs; they are not the corpus's input-family count.
+  from equal weighting of input strata or ecosystems.
 - Groups with byte-identical inputs, identical expectation files, or matching
-  observed outcome vectors. Equal outcomes are symptoms, not independent defect
-  IDs. Equal expectations under different inputs do not establish redundancy.
+  observed outcome vectors. Inspect the inputs and differences before treating
+  cases as redundant.
 - A catalog-order cumulative curve of observed outcomes, factor pairs and source
-  seeds. This is a retrospective analysis at fixed tool versions, not a history
-  of defects discovered during development.
+  seeds at the measured tool revisions.
 - An empirical smoke-subset proposal. It retains every case outside a bounded
   interaction model, all defined factor pairs, assertion features/polarities,
-  input-stratum outcome signatures and detected source seeds. Greedy selection
-  is not a minimum-set proof. The report quantifies lost higher-order coverage.
-  Selection can overfit the measured tool versions; full-factorial coverage and
-  future fault detection are not preserved guarantees. The proposal is an
-  artifact, not a new default suite or a committed comparison result.
+  input-stratum outcome signatures and detected source seeds. The report
+  quantifies higher-order coverage lost by the selection.
 
 ## Source-level regression seeds
 
-With `source_faults=true`, the workflow archives the selected Ravel commit into
+The local source replay archives the selected Ravel commit into
 temporary storage, builds an unmodified baseline, and independently applies sixteen
 isolated edits to the scanner:
 
@@ -83,7 +66,7 @@ not a killed mutant. Successful scans whose asserted results differ are recorded
 as detections. A seed with no detections survives; it is not rewritten to force
 a passing score. Source/patch/image identities and raw results are retained.
 
-The workflow requires each established edit in `REQUIRED_DETECTIONS` to have
+The analysis requires each established edit in `REQUIRED_DETECTIONS` to have
 a witness in at least one of the population, diagnostic or inventory checks.
 The report lists the evidence in `detected_by` and records any missing IDs
 in `missing_required_detections`. A missing required detection fails the
@@ -121,7 +104,7 @@ factor pairs and keeps contract, inventory and diagnostic detections separate.
 ## Generated graph checks
 
 The regular Go tests exercise 4,557 graph inputs across 18 collector modes.
-The manual workflow expands this to 541,712 inputs. Both enumerate assignments
+The local expanded run covers 541,712 inputs. Both enumerate assignments
 within explicit bounds. The same topology can appear in multiple formats. These
 counts are separate from the shared corpus and are not statistical samples.
 
@@ -187,7 +170,7 @@ The 260 successful parses in these focused checks also go through the embedded
 Ravel, CycloneDX and SPDX schemas. Native JSON must retain conditional edges,
 source records and graph diagnostics.
 
-The manual workflow checks 35 isolated source edits with Go overlays against
+`scripts/check_graph_seeds.py` checks 35 isolated source edits with Go overlays against
 the smaller suite. Six exercise lost edges and diagnostics in npm and Bun,
 15 misclassify a package dependency as direct, and one removes the Go graph
 limitation. Four more change dependency matching or conditions. Nine alter
@@ -314,10 +297,10 @@ with Linux ARM64 support. On a development checkout configured with mise:
 
 ```sh
 mise exec -- python3 scripts/benchmark_faults.py \
-  --corpus ../sbom-benchmark --output /tmp/ravel-source-faults
+  --corpus ../sbom-benchmark --output comparison/ravel-source-faults
 python3 scripts/benchmark_effectiveness.py \
   --corpus ../sbom-benchmark \
-  --source-faults /tmp/ravel-source-faults --output /tmp/ravel-effectiveness
+  --source-faults comparison/ravel-source-faults --output comparison/ravel-effectiveness
 ```
 
 Output directories must be new and outside the corpus. Add
