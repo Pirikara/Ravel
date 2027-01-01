@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 	"strings"
-
-	"github.com/mattn/go-isatty"
 )
 
 const (
@@ -130,6 +128,7 @@ func printUsage(name string) {
 
 func printRootHelp(out *os.File) {
 	h := newHelpWriter(out)
+	defer h.restoreTerminal()
 	fmt.Fprintln(out, h.style("1;36", "Ravel"))
 	fmt.Fprintln(out, "Build and inspect software bills of materials (SBOMs).")
 	h.heading("Usage")
@@ -149,6 +148,7 @@ func printRootHelp(out *os.File) {
 
 func printCommandHelp(name string, fs *flag.FlagSet) {
 	h := newHelpWriter(os.Stdout)
+	defer h.restoreTerminal()
 	command := helpFor(name)
 	fmt.Fprintln(h.out, h.style("1;36", "ravel "+name))
 	fmt.Fprintln(h.out, command.summary)
@@ -189,15 +189,23 @@ func printCommandHelp(name string, fs *flag.FlagSet) {
 }
 
 type helpWriter struct {
-	out   io.Writer
-	color bool
+	out     io.Writer
+	color   bool
+	restore func()
 }
 
 func newHelpWriter(out *os.File) helpWriter {
-	fd := out.Fd()
-	color := os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" &&
-		(isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd))
-	return helpWriter{out: out, color: color}
+	h := helpWriter{out: out}
+	if os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
+		h.color, h.restore = helpTerminalColor(out.Fd())
+	}
+	return h
+}
+
+func (h helpWriter) restoreTerminal() {
+	if h.restore != nil {
+		h.restore()
+	}
 }
 
 func (h helpWriter) style(code, text string) string {
