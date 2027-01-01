@@ -519,11 +519,11 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual([r['state'] for r in saved['cases']], ['completed', 'not_run'])
         self.assertEqual(saved['totals']['ravel']['micro_state'], 'incomplete')
         self.assertEqual(saved['common_accuracy']['case_ids'], ['done'])
-        self.assertIn('全2ケースのうち、3ツールとも採点できた1ケース', summary)
-        self.assertIn('期待項目の検出率', summary)
-        self.assertIn('0.0% (0 / 1)', summary)
+        self.assertIn('1 of 2 cases scored for all three tools', summary)
+        self.assertIn('| Found / Expected | Matches / Reported |', summary)
+        self.assertIn('0 / 1 (0.0%)', summary)
         self.assertIn('| Ravel | 1 / 2 | 0 |', summary)
-        self.assertIn('比較処理は未完了', summary)
+        self.assertIn('Comparison incomplete', summary)
 
     def test_accuracy_and_timing_summarize_comparable_cases(self):
         exact = {'coordinate_state': 'exact', 'matched': 1, 'missing': [], 'extra': []}

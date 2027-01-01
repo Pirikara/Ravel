@@ -884,64 +884,57 @@ def common_timing(rows):
     return {'case_ids': [r['id'] for r in common], 'totals': totals}
 
 
-def pct(rate):
-    return f'{rate:.1%}' if rate is not None else '—'
+def fraction(matched, total):
+    return f'{matched:,} / {total:,} ({matched / total:.1%})' if total else '—'
 
 
 def write_summary(output, metadata, rows, totals, accuracy, timing, error):
     n = len(accuracy['case_ids'])
-    lines = ['# SBOM生成ツールの比較', '',
-             '## 検出精度', '',
-             f'**全{len(rows):,}ケースのうち、3ツールとも採点できた{n:,}ケースで比較しました。**',
-             '固定した入力ごとに、パッケージ名とバージョンを期待値と照合しています。', '',
-             '| ツール | 適合率 | 期待項目の検出率 | 完全一致したケース | 欠落 | 余分 |',
+    lines = ['# SBOM tool comparison', '',
+             '## Package detection', '',
+             f'**{n:,} of {len(rows):,} cases scored for all three tools.** Matches require the same package name and version.', '',
+             '| Tool | Found / Expected | Matches / Reported | Exact cases | Missed | Extra |',
              '| --- | ---: | ---: | ---: | ---: | ---: |']
     for tool, total in accuracy['totals'].items():
         if total['micro_state'] == 'available':
-            detection = pct(total['recall'])
-            if total['expected']:
-                detection += f" ({total['matched']:,} / {total['expected']:,})"
-            lines.append(f"| {TOOL_LABELS[tool]} | {pct(total['precision'])} | {detection} | "
+            matched = total['matched']
+            found = fraction(matched, total['expected'])
+            reported = fraction(matched, matched+total['extra'])
+            lines.append(f"| {TOOL_LABELS[tool]} | {found} | {reported} | "
                          f"{total['exact']:,} / {n:,} | {total['missing']:,} | {total['extra']:,} |")
         else:
             lines.append(f'| {TOOL_LABELS[tool]} | — | — | — | — | — |')
-    lines += ['', '期待項目の検出率（再現率）は、期待値にある名前とバージョンの組のうち、出力に見つかった割合です。'
-              '括弧内は「検出できた項目数 / 期待された項目数」です。適合率は、出力のうち期待値と一致した割合です。'
-              '完全一致は、欠落・余分がともにゼロだったケースの数です。', '',
-              '| 採点範囲 | 完走 / 対象 | 分類不能で採点保留 |',
-              '| --- | ---: | ---: |']
-    for tool, total in totals.items():
-        lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
-                     f"{total['scope_unresolved']:,} |")
     if n < len(rows):
-        lines += ['', '未完走や分類不能の出力があるケースを、3ツール共通の精度集計から除外しています。'
-                  '対象ケースと理由は成果物の `report.md` と `results.json` にあります。']
+        lines += ['', '### Scoring coverage', '',
+                  '| Tool | Completed / Selected | Cases with unclassified output |',
+                  '| --- | ---: | ---: |']
+        for tool, total in totals.items():
+            lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
+                         f"{total['scope_unresolved']:,} |")
     if exit_code(rows, error):
-        lines += ['', '**比較処理は未完了です。** 採点できた範囲を表示しています。']
+        lines += ['', '**Comparison incomplete.** The table shows cases scored for every tool so far.']
         if error:
-            lines += ['', f'セットアップエラー　{corpus.cell(error)}']
+            lines += ['', f'**Setup failed** · {corpus.cell(error)}']
 
-    lines += ['', '## 実行時間', '']
+    lines += ['', '## Scan time', '']
     if timing is not None:
         measured = len(timing['case_ids'])
-        lines += [f'3ツールすべての計測値が揃ったケースは {measured:,} / {len(rows):,} 件です。'
-                  '同一ランナーで1スキャンずつ計測しました。', '',
-                  '| ツール | 1ケースの中央値 | 計測対象の累計 |',
+        lines += [f'{measured:,} of {len(rows):,} cases timed for all three tools. '
+                  'Scans ran one at a time on the same runner. Times include container startup and shutdown.', '',
+                  '| Tool | Median per case | Total scan time |',
                   '| --- | ---: | ---: |']
         for tool, sample in timing['totals'].items():
-            lines.append(f"| {TOOL_LABELS[tool]} | {sample['median_seconds']:.3f}秒 | {sample['sum_seconds']:.3f}秒 |")
-        lines += ['', '各計測値はコンテナの起動から終了までの経過時間です。']
+            lines.append(f"| {TOOL_LABELS[tool]} | {sample['median_seconds']:.3f} s | {sample['sum_seconds']:.3f} s |")
     else:
-        lines.append('ツールごとの時間を比較する場合は、手動実行で `measure_time` を有効にします。')
+        lines.append('Enable `measure_time` when starting a run to compare tool timings.')
     if 'scan_phase_seconds' in metadata:
-        lines += ['', f"今回の比較処理全体（スキャンと採点）は {metadata['scan_phase_seconds']:.1f}秒、"
-                  f"最大{metadata['scan_jobs']}ケース並行です。"]
+        lines += ['', f"Scanning and scoring took {metadata['scan_phase_seconds']:.1f} s "
+                  f"with up to {metadata['scan_jobs']} concurrent cases."]
 
-    lines += ['', '## 詳細', '',
-              f"- コーパス `{metadata.get('corpus_commit', '—')}`",
+    lines += ['', '## Run details', '',
+              f"- Corpus `{metadata.get('corpus_commit', '—')}`",
               f"- Ravel `{metadata.get('ravel_commit', '—')}`",
-              '- 依存関係・取得元・ケース別の差分は成果物の `report.md` に収録しています。'
-              ' `results.json` には比較対象のケース、ツールのバージョン、採点結果と計測値が入っています。']
+              '- Artifacts include the per-case report, raw outputs, tool versions and timing data.']
     (output/'summary.md').write_text('\n'.join(lines)+'\n')
 
 
@@ -959,38 +952,40 @@ def write_reports(output, metadata, rows, error=None):
     if error:
         data['setup_error'] = error
     corpus.dump(output/'results.json', data)
-    lines = ['# SBOMツールの座標比較', '',
-             '**比較の成否は全ツールのスキャンと採点処理の完走で判定します。**',
-             '主比較は人工fixture内の名前・版です。要求されたパッケージ依存辺とルート依存先は別表で比較します。実プロジェクトの精度・総合順位には換算しません。',
-             '取得元は根拠の状態を保持できる対応形式のみ別表で採点し、未対応を0件成功と扱いません。依存スコープ・条件の同値性・ライフサイクル・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
-             '- Corpus: `'+metadata.get('corpus_commit', 'unknown')+'`',
-             '- Ravel source: `'+metadata.get('ravel_commit', 'unknown')+'`',
-             '- 各走査はオフライン・2 CPU・RAM/swap合計1 GiB。', '',
-             '| ツール | 完走 | 座標一致 | 分類不能 | 一致/欠落/余分 | Precision / Recall / F1 |',
-             '| --- | --- | --- | --- | --- | --- |']
+    lines = ['# SBOM comparison details', '',
+             '- Corpus `'+metadata.get('corpus_commit', 'unknown')+'`',
+             '- Ravel source `'+metadata.get('ravel_commit', 'unknown')+'`',
+             '- Offline scans with 2 CPUs and a 1 GiB combined RAM and swap limit.', '',
+             '## Per-tool coverage and package totals', '',
+             'Rates are available for a tool when it completed and could be scored on every selected case. '
+             'See `summary.md` for the comparison on the cases all tools could be scored on.', '',
+             '| Tool | Completed / Selected | Exact cases | Unclassified cases | Found / Expected | Matches / Reported | Missed | Extra | F1 |',
+             '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
     for tool, total in totals.items():
-        counts, rates = '未集計', '未集計（未完走／分類不能あり）'
+        found = reported = missed = extra = f1 = '—'
         if total['micro_state'] == 'available':
-            counts = f"{total['matched']} / {total['missing']} / {total['extra']}"
-            rates = ' / '.join(f"{100*total[k]:.1f}%" if total[k] is not None else '未定義'
-                               for k in ['precision', 'recall', 'f1'])
-        lines.append(f"| {tool} | {total['completed']}/{total['selected']} | {total['exact']} | "
-                     f"{total['scope_unresolved']} | {counts} | {rates} |")
-    lines += ['','| ツール | 関係指標 | 一致母集団 | 不一致 | 分類不能 | 未対応 |','| --- | --- | --- | --- | --- | --- |']
+            matched = total['matched']
+            missed, extra = total['missing'], total['extra']
+            found = fraction(matched, total['expected'])
+            reported = fraction(matched, matched+extra)
+            if total['f1'] is not None:
+                f1 = f"{total['f1']:.1%}"
+        lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | {total['exact']:,} | "
+                     f"{total['scope_unresolved']:,} | {found} | {reported} | {missed} | {extra} | {f1} |")
+    lines += ['', '## Dependency relations', '',
+              '| Tool | Metric | Exact populations | Mismatches | Unresolved | Unsupported |',
+              '| --- | --- | ---: | ---: | ---: | ---: |']
     for tool,metrics in relations.items():
         for metric,counts in metrics.items():
             lines.append(f"| {tool} | {metric} | {counts['exact']} | {counts['mismatch']} | {counts['scope_unresolved']} | {counts['unsupported']} |")
-    lines+=['','| ツール | 取得元指標 | 一致母集団 | 不一致 | 分類不能 | 未対応 |','| --- | --- | --- | --- | --- | --- |']
+    lines += ['', '## Package origins', '',
+              '| Tool | Metric | Exact populations | Mismatches | Unresolved | Unsupported |',
+              '| --- | --- | ---: | ---: | ---: | ---: |']
     for tool,metrics in origins.items():
         for metric,counts in metrics.items():
             lines.append(f"| {tool} | {metric} | {counts['exact']} | {counts['mismatch']} | {counts['scope_unresolved']} | {counts['unsupported']} |")
-    lines += ['', '関係指標は座標単位です。root_targets は名前付きスコープを評価しません。関係フィールドがない出力は未対応であり、空のグラフとして合格させません。',
-              '一部の座標が欠けた場合、関係や取得元の空集合同士の一致は分類不能とします。ファイルの包含だけでは直接依存を確定しません。',
-              'マイクロ平均はケース別の異なる座標を合算します。同じ座標が別ケースにあれば別の観測として数えます。',
-              '3ツールとも同じ中間レコードと集合比較を使用します。期待名による出力の選別は行いません。',
-              'ライフサイクルでは絞り込まず、fixture全体のパッケージ座標を比較します。project母集団のみ宣言されたプロジェクト識別子を比較します。',
-              'Ravelの従来のライフサイクル別採点は監査用の別結果です。主比較の結果を置き換えません。', '',
-              '| ケース | Ravel | Syft | Trivy |', '| --- | --- | --- | --- |']
+    lines += ['', '## Per-case results', '',
+              '| Case | Ravel | Syft | Trivy |', '| --- | --- | --- | --- |']
     for row in rows:
         cells = []
         for tool in ['ravel', 'syft', 'trivy']:
@@ -999,35 +994,41 @@ def write_reports(output, metadata, rows, error=None):
                 cells.append(r['execution_state'])
             else:
                 c = r['coordinates']
-                cells.append(f"scope_unresolved: 未採点、分類不能 {len(c['unclassified'])}件"
+                cells.append(f"Unscored ({len(c['unclassified'])} unclassified)"
                              if c['coordinate_state'] == 'scope_unresolved' else
-                             f"{c['coordinate_state']}: {c['matched']}/{c['expected']}、余 {len(c['extra'])}")
+                             f"{c['matched']} / {c['expected']} found, {len(c['extra'])} extra")
         lines.append('| '+row['id']+' | '+' | '.join(cells)+' |')
-    lines += ['', 'exact=座標一致、mismatch=欠落／余分あり、scope_unresolved=分類できない出力あり。',
-              'scope_unresolvedの差分リストは分類済みレコードだけの暫定値で、検出漏れ・誤検出の確定数ではありません。',
-              '分母はケース内の異なる名前・版です。未実行や実行エラーは座標0件と区別します。',
-              '全cataloger／開発依存、Wheel/NuGet/npm tarball/RubyGemsの制限付き展開、Trivy SBOM形式・成果物rootfsモード・実験的RPM設定を使用。',
-              'Conan 2は全候補の棚卸し、JuliaはManifest単体、成果物は含有パッケージの棚卸しです。',
-              'これらの契約との不一致を、ツール全体の言語未対応や実プロジェクトの誤検出率とは扱いません。']
+    lines += ['', '## Scoring notes', '',
+              '- The comparison counts distinct package names and versions within each case and population. '
+              'The same package in different cases counts separately.',
+              '- The adapters score the full fixture inventory across lifecycles. Project populations score explicit project identities.',
+              '- An unscored case can have provisional differences from its classified records. '
+              'The report distinguishes unclassified output, scan failures and unsupported metrics.',
+              '- Dependency scoring covers package edges and root targets at the name/version level. '
+              'File containment alone leaves a root target unresolved. Empty relation or origin results are unresolved when package names or versions are missing.',
+              '- Origin scoring uses formats that preserve the evidence for declared and installation-recorded sources.',
+              '- The Ravel lifecycle-specific audit is available in `results.json`.',
+              '- Scores describe authored fixtures. Conan 2 cases inventory all candidates, Julia cases use standalone manifests, and artifact cases inventory bundled packages.',
+              '- See the [comparison methodology](https://github.com/Pirikara/Ravel/blob/main/docs/benchmarks/comparison.md) for tool settings and scoring scope.']
     if error:
-        lines += ['', 'セットアップエラー: '+corpus.cell(error)]
-    lines += ['', '## 差分', '']
+        lines += ['', '**Setup failed** · '+corpus.cell(error)]
+    lines += ['', '## Differences', '']
     for row in rows:
         if row.get('error'):
-            lines.append(f"- {row['id']} / 入力準備: {corpus.cell(row['error'])}")
+            lines.append(f"- {row['id']} / input preparation · {corpus.cell(row['error'])}")
         for tool, record in row.get('tools', {}).items():
             if record.get('error'):
-                lines.append(f"- {row['id']} / {tool}: {corpus.cell(record['error'])}")
+                lines.append(f"- {row['id']} / {tool} · {corpus.cell(record['error'])}")
             c = record.get('coordinates')
             if c and c['coordinate_state'] != 'exact':
-                lines += [f"- {row['id']} / {tool}: 欠落 `{json.dumps(c['missing'], ensure_ascii=False)}`、"
-                          f"余分 `{json.dumps(c['extra'], ensure_ascii=False)}`、分類不能 `{json.dumps(c['unclassified'], ensure_ascii=False)}`"]
+                lines += [f"- {row['id']} / {tool} · Missing `{json.dumps(c['missing'], ensure_ascii=False)}`, "
+                          f"extra `{json.dumps(c['extra'], ensure_ascii=False)}`, unclassified `{json.dumps(c['unclassified'], ensure_ascii=False)}`"]
             if c and c.get('native_lifecycle_audit', {}).get('differs'):
-                lines.append(f"- {row['id']} / {tool}: ライフサイクル別採点と主比較に差があります。results.jsonの監査結果を確認してください。")
+                lines.append(f"- {row['id']} / {tool} · Lifecycle-specific scores differ from the shared projection. See `native_lifecycle_audit` in `results.json`.")
             for pop in record.get('populations',[]):
                 for metric,result in {**pop.get('relations',{}),**pop.get('origins',{})}.items():
                     if result['state']!='exact':
-                        lines.append(f"- {row['id']} / {tool} / {pop['id']} / {metric}: `{json.dumps(result,ensure_ascii=False)}`")
+                        lines.append(f"- {row['id']} / {tool} / {pop['id']} / {metric} · `{json.dumps(result,ensure_ascii=False)}`")
     (output/'report.md').write_text('\n'.join(lines)+'\n')
     write_summary(output, metadata, rows, totals, accuracy, timing, error)
 

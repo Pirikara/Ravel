@@ -143,7 +143,7 @@ jobs:
           if test -f "$output/summary.md"; then
             cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           else
-            printf '比較はスキャンに到達しませんでした。準備・ビルドのログを確認してください。\n' \
+            printf 'The comparison stopped before scanning. See the setup and build logs.\n' \
               >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7.0.2
