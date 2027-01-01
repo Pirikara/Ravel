@@ -863,11 +863,18 @@ def aggregate_relations(rows, tool,field='relations'):
 
 
 def coordinate_examples(values):
-    examples = ', '.join(f'{name}@{version if version is not None else "版不明"}'
-                         for name, version in values[:3])
+    examples = []
+    for value in values[:3]:
+        population = ''
+        if isinstance(value, dict):
+            name, version = value['value']
+            population = f" ({value['population']})"
+        else:
+            name, version = value
+        examples.append(f'{name}@{version if version is not None else "版不明"}{population}')
     if len(values) > 3:
-        examples += f' ほか{len(values)-3}件'
-    return corpus.cell(examples) or '—'
+        examples.append(f'ほか{len(values)-3}件')
+    return corpus.cell(', '.join(examples)) or '—'
 
 
 def case_issues(rows):

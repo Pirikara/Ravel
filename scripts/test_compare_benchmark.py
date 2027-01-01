@@ -209,6 +209,7 @@ class AdapterTests(unittest.TestCase):
         result, _ = compare.adapt_output('syft', doc, c)
         self.assertEqual(result['coordinate_state'], 'mismatch')
         self.assertEqual(result['missing'][0]['ecosystem'], 'pypi')
+        self.assertEqual(compare.coordinate_examples(result['missing']), 'example@1.0 (python)')
 
     def test_empty_native_population_is_audited_without_division_by_zero(self):
         c = case_for([], ['empty_inventory'])
