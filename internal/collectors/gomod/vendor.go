@@ -23,7 +23,7 @@ type vendorModule struct {
 	replacement        string
 	replacementVersion string
 	explicit           bool
-	packages           int
+	packages           []string
 	line               int
 }
 
@@ -45,13 +45,15 @@ func CollectVendor(file, project string) (model.Document, error) {
 	doc.Coverage.Issues = append(doc.Coverage.Issues, issues...)
 	doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "transitive_graph_unavailable"})
 	byPath := map[string]vendorModule{}
+	ambiguous := map[string]bool{}
 	allHeaders := map[string]vendorModule{}
 	for _, entry := range modules {
 		allHeaders[entry.path+"@"+entry.version] = entry
-		if entry.packages == 0 {
+		if len(entry.packages) == 0 {
 			continue
 		}
 		if previous, exists := byPath[entry.path]; exists {
+			ambiguous[entry.path] = true
 			doc.Coverage.Issues = append(doc.Coverage.Issues, model.Issue{Code: "ambiguous_dependency", Name: entry.path})
 			if previous.version != entry.version {
 				continue
@@ -82,6 +84,9 @@ func CollectVendor(file, project string) (model.Document, error) {
 			item.Replace = &listedModule{Path: entry.replacement, Version: entry.replacementVersion}
 		}
 		addResolvedOrigin(&doc, ref, item, ev)
+	}
+	if len(refs) > 1 {
+		addVendoredImports(&doc, vendorDir, byPath, refs, ambiguous)
 	}
 	if _, err := os.Stat(filepath.Join(projectDir, "go.work")); err == nil {
 		doc.Sources = append(doc.Sources, filepath.Join(projectDir, "go.work"))
@@ -194,7 +199,7 @@ func parseVendor(data []byte, vendorDir string) ([]vendorModule, []model.Issue, 
 				issues = append(issues, model.Issue{Code: "vendor_package_missing", Name: line, Line: lineNumber})
 				continue
 			}
-			result[current].packages++
+			result[current].packages = append(result[current].packages, line)
 		}
 	}
 	if err := scanner.Err(); err != nil {
