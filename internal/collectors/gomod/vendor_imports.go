@@ -23,12 +23,12 @@ const (
 
 // The vendor index supplies package ownership. Only an observed import can
 // link different modules, and the scanner does not choose a build environment.
-func addVendoredImports(doc *model.Document, vendorDir string, modules map[string]vendorModule, refs map[string]string, ambiguous map[string]bool) {
+func addVendoredImports(doc *model.Document, vendorDir string, modules []vendorModule, refs map[string]string, ambiguous map[string]bool) {
 	owners := map[string]string{}
-	for path, entry := range modules {
+	for _, entry := range modules {
 		for _, pkg := range entry.packages {
-			ref := refs[path]
-			if prev, exists := owners[pkg]; ambiguous[path] || exists && prev != ref {
+			ref := refs[entry.path]
+			if prev, exists := owners[pkg]; ambiguous[entry.path] || exists && prev != ref {
 				ref = ""
 			}
 			owners[pkg] = ref
@@ -114,7 +114,7 @@ func addVendoredImports(doc *model.Document, vendorDir string, modules map[strin
 				}
 				seen[pair] = true
 				evidence := inputEvidence.At("")
-				evidence.Line = lines.Position(spec.Pos()).Line
+				evidence.Line = lines.PositionFor(spec.Pos(), false).Line
 				evidence.Method = "source-import-analysis"
 				doc.Edges = append(doc.Edges, model.Edge{
 					From: from, To: to, Kind: "depends_on", Condition: "build=unverified", Evidence: evidence,
