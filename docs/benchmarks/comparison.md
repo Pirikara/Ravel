@@ -109,8 +109,9 @@ assumptions inspectable; they do not constitute independent review.
 
 ## Read the comparison
 
-The Actions summary compares precision, recall, fully matching cases, missing
+The Actions summary compares precision, expected-item detection rate (recall), fully matching cases, missing
 coordinates and extra coordinates on the cases all three tools could score.
+The detection rate shows detected expected name/version pairs over total expected pairs.
 It reports the size of that common set and each tool's completion and
 classification coverage. Findings on dependency relations and origins appear
 in the artifact. Workflow success requires all three scans and their adapters
