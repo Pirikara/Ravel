@@ -4,7 +4,8 @@ The manual [SBOM coordinate comparison workflow](https://github.com/Pirikara/Rav
 runs Ravel, Syft 1.57.2 and Trivy 0.77.0 against one corpus commit. The default
 `corpus_revision=latest` resolves the corpus repository's `main` at the start
 of the run. Use `pinned` for the release baseline or pass a full SHA to replay
-a specific run. The default `all-contracts` suite selects the authored cases
+a specific run. With `suite=auto`, the usual accuracy run uses `all-contracts`,
+which selects the authored cases
 with package expectations. Runtime-only fixtures are available in the native
 runtime suite. The common three-tool projection does not score
 repository runtime declarations. Multiple ecosystems and lifecycle populations are scored separately within a case.
@@ -18,7 +19,7 @@ an overall tool ranking.
 ```sh
 gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main
 gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
-  -f suite=reviewed20
+  -f measure_time=true
 gh workflow run benchmark-compare.yml --repo Pirikara/Ravel --ref main \
   -f case_id=jar-bundled-inventory-contract
 ```
@@ -28,8 +29,8 @@ The optional `case_id` selects a contract within the selected suite;
 Linux ARM64. Corpus, Syft/Trivy manifests and Trivy's Java DB are pinned by
 immutable digests. Ravel is built from the selected workflow revision. Tools
 and the approximately 1 GB compressed Java DB are acquired before scanning.
-The consumer verifies the unpacked DB's SHA-256. The workflow runs up to four
-cases concurrently and scans each case's three tools in order. Every scan is
+The consumer verifies the unpacked DB's SHA-256. The accuracy run processes up
+to four cases concurrently and scans each case's three tools in order. Every scan is
 offline with its own scratch directory and a 1 GiB combined memory/swap limit.
 The scan step has a 25-minute limit and the whole job a 40-minute limit.
 Increasing a per-scan timeout does not extend those limits.
@@ -108,14 +109,20 @@ assumptions inspectable; they do not constitute independent review.
 
 ## Read the comparison
 
-The Actions summary shows completions, coordinate matches, mismatches and
-unresolved classifications per tool, followed by a short list of differences
-with Ravel cases first. Workflow success requires all three tools to complete
-and Ravel to match the applicable coordinate, relation and origin expectations.
-Syft and Trivy differences are informational. The per-scan durations include
-container startup and teardown. Use the measured scan-and-score wall time and
-the Actions step times to diagnose slow runs. A controlled comparison of tool
-speed would require separately measured, repeated scans.
+The Actions summary compares precision, recall, fully matching cases, missing
+coordinates and extra coordinates on the cases all three tools could score.
+It reports the size of that common set and each tool's completion and
+classification coverage. Findings on dependency relations and origins appear
+in the artifact. Workflow success requires all three scans and their adapters
+to complete for each selected input. The [SBOM benchmark](../../.github/workflows/benchmark.yml)
+is the Ravel regression gate.
+
+Turn on `measure_time` to compare elapsed time. With `suite=auto`, this runs
+`reviewed20`, or the exact case if you supply `case_id`. The time comparison
+runs one container at a time on the same runner, rotates the tool order
+across cases, and uses the same two-CPU limit. It reports the median per case
+and the sum over cases with timings from all three tools. Durations cover
+container startup through exit. Each case has one observation per tool.
 Conan 2 scores all recorded candidates; Julia scores a standalone Manifest;
 artifact cases score physical inventory. Scope differences need interpretation,
 not a blanket claim that a tool lacks an ecosystem.
@@ -152,6 +159,9 @@ python3 scripts/compare_benchmark.py \
   --ravel-commit FULL_RAVEL_COMMIT_SHA --java-cache /path/to/java-cache \
   --suite all-contracts --jobs 4 --output comparison/new-comparison-directory
 ```
+
+For serial timing, replace `--jobs 4` with `--measure-time` and select
+`--suite reviewed20` or pass an exact case.
 
 Review changes to versions, schemas, normalizations, case selection and DB
 snapshots together through a pull request. These define the experiment;

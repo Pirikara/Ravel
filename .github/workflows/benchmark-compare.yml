@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Authored fixture selection
+        description: Auto uses all contracts, or reviewed20 for a time comparison
         type: choice
-        options: [all-contracts, reviewed20]
-        default: all-contracts
+        options: [auto, all-contracts, reviewed20]
+        default: auto
       case_id:
         description: Optional exact case ID within the selected suite
         type: string
@@ -16,6 +16,10 @@ on:
         description: Per-producer scan timeout in seconds (1-1800)
         type: number
         default: 300
+      measure_time:
+        description: Run scans serially and compare elapsed time across tools
+        type: boolean
+        default: false
       corpus_revision:
         description: Corpus revision (latest, pinned, or a full commit SHA)
         type: string
@@ -36,6 +40,7 @@ jobs:
       BENCHMARK_SUITE: ${{ inputs.suite }}
       BENCHMARK_CASE: ${{ inputs.case_id }}
       BENCHMARK_TIMEOUT: ${{ inputs.timeout_seconds }}
+      BENCHMARK_MEASURE_TIME: ${{ inputs.measure_time }}
       BENCHMARK_CORPUS_REVISION: ${{ inputs.corpus_revision }}
       GOMAXPROCS: '2'
       GOMEMLIMIT: 512MiB
@@ -51,18 +56,23 @@ jobs:
           import benchmark_revision
           import compare_benchmark as comparison
           case = os.environ['BENCHMARK_CASE']
+          suite = os.environ['BENCHMARK_SUITE']
+          measure_time = os.environ['BENCHMARK_MEASURE_TIME'] == 'true'
           import re
           assert not case or re.fullmatch('[a-z0-9][a-z0-9.-]{0,127}', case), 'invalid case ID'
-          assert os.environ['BENCHMARK_SUITE'] in {'all-contracts', 'reviewed20'}, 'invalid suite'
+          assert suite in {'auto', 'all-contracts', 'reviewed20'}, 'invalid suite'
+          if suite == 'auto':
+              suite = 'reviewed20' if measure_time and not case else 'all-contracts'
           assert 1 <= int(os.environ['BENCHMARK_TIMEOUT']) <= 1800, 'invalid timeout'
           refs = dict(CORPUS_COMMIT=benchmark_revision.resolve(os.environ['BENCHMARK_CORPUS_REVISION']),
                       SYFT_IMAGE=comparison.SYFT_IMAGE, TRIVY_IMAGE=comparison.TRIVY_IMAGE,
-                      JAVA_DB_REFERENCE=comparison.JAVA_DB_REFERENCE)
+                      JAVA_DB_REFERENCE=comparison.JAVA_DB_REFERENCE, BENCHMARK_SUITE=suite)
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               for key, value in refs.items():
                   f.write(key+'='+value+'\n')
           request = {key: os.environ[key] for key in (
-              'GITHUB_SHA', 'BENCHMARK_CORPUS_REVISION', 'BENCHMARK_SUITE', 'BENCHMARK_CASE', 'BENCHMARK_TIMEOUT')}
+              'GITHUB_SHA', 'BENCHMARK_CORPUS_REVISION', 'BENCHMARK_CASE',
+              'BENCHMARK_TIMEOUT', 'BENCHMARK_MEASURE_TIME')}
           request.update(refs)
           (pathlib.Path(os.environ['RUNNER_TEMP'])/'comparison-request.json').write_text(json.dumps(request, indent=2)+'\n')
           PY
@@ -106,12 +116,16 @@ jobs:
         timeout-minutes: 25
         run: |
           export TMPDIR="$RUNNER_TEMP"
+          options=(--jobs 4)
+          if [[ "$BENCHMARK_MEASURE_TIME" == true ]]; then
+            options=(--measure-time)
+          fi
           python3 scripts/compare_benchmark.py \
             --corpus "$GITHUB_WORKSPACE/.benchmark-corpus" --corpus-commit "$CORPUS_COMMIT" \
             --ravel-image ravel-comparison:local --ravel-commit "$GITHUB_SHA" \
             --java-cache "$RUNNER_TEMP/comparison-java-cache" \
             --output "$RUNNER_TEMP/comparison-results" \
-            --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT" --jobs 4
+            --suite "$BENCHMARK_SUITE" --case "$BENCHMARK_CASE" --timeout-seconds "$BENCHMARK_TIMEOUT" "${options[@]}"
       - name: Summarize comparison
         if: always()
         run: |

@@ -22,6 +22,7 @@ from benchmark_origins import compare_origins
 
 PLATFORM = 'linux/arm64'
 TOOLS = ('ravel', 'syft', 'trivy')
+TOOL_LABELS = dict(zip(TOOLS, ('Ravel', 'Syft', 'Trivy')))
 SYFT_IMAGE = 'anchore/syft@sha256:b4f44300227f1b89572cfbf3acef26497085d5928b9604a634db683ab1c5a070'
 TRIVY_IMAGE = 'aquasec/trivy@sha256:a4bff869dd4bc1594b33a0ace89c28b6ece891ace12dc150eadea325cbc16f4f'
 JAVA_DB_REFERENCE = 'ghcr.io/aquasecurity/trivy-java-db@sha256:2a59c15ad540cf7ae6e0e1852609e12ae91a69fd57dccd638a854d35c2cd140d'
@@ -862,97 +863,81 @@ def aggregate_relations(rows, tool,field='relations'):
     return totals
 
 
-def coordinate_examples(values):
-    examples = []
-    for value in values[:3]:
-        population = ''
-        if isinstance(value, dict):
-            name, version = value['value']
-            population = f" ({value['population']})"
+def common_accuracy(rows):
+    common = [r for r in rows if all(
+        r.get('tools', {}).get(t, {}).get('execution_state') == 'completed'
+        and r['tools'][t]['coordinates']['coordinate_state'] in {'exact', 'mismatch'}
+        for t in TOOLS)]
+    return {'case_ids': [r['id'] for r in common],
+            'totals': {t: aggregate(common, t) for t in TOOLS}}
+
+
+def common_timing(rows):
+    common = [r for r in rows if all(
+        r.get('tools', {}).get(t, {}).get('execution_state') == 'completed'
+        and 'seconds' in r['tools'][t]['scan'] for t in TOOLS)]
+    totals = {}
+    if common:
+        for tool in TOOLS:
+            seconds = [r['tools'][tool]['scan']['seconds'] for r in common]
+            totals[tool] = {'median_seconds': median(seconds), 'sum_seconds': sum(seconds)}
+    return {'case_ids': [r['id'] for r in common], 'totals': totals}
+
+
+def pct(rate):
+    return f'{rate:.1%}' if rate is not None else '—'
+
+
+def write_summary(output, metadata, rows, totals, accuracy, timing, error):
+    n = len(accuracy['case_ids'])
+    lines = ['# SBOM生成ツールの比較', '',
+             '## 検出精度', '',
+             f'**全{len(rows):,}ケースのうち、3ツールとも採点できた{n:,}ケースで比較しました。**',
+             '固定した入力ごとに、パッケージ名とバージョンを期待値と照合しています。', '',
+             '| ツール | 適合率 | 再現率 | 完全一致 | 一致した座標 | 欠落 | 余分 |',
+             '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
+    for tool, total in accuracy['totals'].items():
+        if total['micro_state'] == 'available':
+            lines.append(f"| {TOOL_LABELS[tool]} | {pct(total['precision'])} | {pct(total['recall'])} | "
+                         f"{total['exact']:,} / {n:,} | {total['matched']:,} | {total['missing']:,} | {total['extra']:,} |")
         else:
-            name, version = value
-        examples.append(f'{name}@{version if version is not None else "版不明"}{population}')
-    if len(values) > 3:
-        examples.append(f'ほか{len(values)-3}件')
-    return corpus.cell(', '.join(examples)) or '—'
-
-
-def case_issues(rows):
-    for row in rows:
-        if row['state'] == 'preparation_error':
-            yield row['id'], '—', '入力準備エラー', '—', '—'
-    labels = {'dependency_edges': '依存辺', 'root_targets': 'ルート依存先',
-              'declared_origins': '宣言された取得元', 'recorded_origins': 'インストール記録の取得元',
-              'go_replacements': 'Goの置換'}
-    for tool in TOOLS:
-        for row in rows:
-            record = row.get('tools', {}).get(tool, {'execution_state': 'not_run'})
-            state = record['execution_state']
-            if state == 'not_run':
-                continue
-            if state != 'completed':
-                yield row['id'], tool, state, '—', '—'
-                continue
-            coords = record['coordinates']
-            coordinate_state = coords['coordinate_state']
-            notes = []
-            if coordinate_state == 'scope_unresolved':
-                notes.append(f"分類不能 {len(coords['unclassified'])}件")
-            if coordinate_state == 'mismatch':
-                notes.append('座標差分')
-            metric_notes = {f"{labels.get(metric, metric)}（{'差分' if result['state'] == 'mismatch' else '分類不能'}）"
-                            for pop in record.get('populations', [])
-                            for metric, result in (pop.get('relations', {}) | pop.get('origins', {})).items()
-                            if result['state'] in {'mismatch', 'scope_unresolved'}}
-            notes.extend(sorted(metric_notes))
-            if notes:
-                missing, extra = '—', '—'
-                if coordinate_state == 'mismatch':
-                    missing, extra = coordinate_examples(coords['missing']), coordinate_examples(coords['extra'])
-                yield row['id'], tool, ', '.join(notes), missing, extra
-
-
-def write_summary(output, metadata, rows, totals, error):
-    outcomes = {0: '全ツールが完走し、Ravelの出力が期待値と一致しました。',
-                1: '全ツールが完走し、Ravelと期待値の差分が見つかりました。',
-                2: '比較が未完了です。実行状況とログを確認してください。'}
-    lines = ['# SBOM座標比較', '', f'**{outcomes[exit_code(rows, error)]}**', '',
-             f"対象 {len(rows):,} ケース（`{metadata.get('suite', '—')}`）。"
-             '各ツールの名前とバージョンを、同じ入力の期待値と比較しました。', '',
-             '| ツール | 完走 / 対象 | 座標一致 | 座標差分 | 分類不能 | 欠落 / 余分 |',
-             '| --- | ---: | ---: | ---: | ---: | ---: |']
+            lines.append(f'| {TOOL_LABELS[tool]} | — | — | — | — | — | — |')
+    lines += ['', '適合率は出力した座標のうち期待値と一致した割合、再現率は期待された座標を検出した割合です。'
+              '完全一致は、欠落・余分がともにゼロだったケースの数です。', '',
+              '| 採点範囲 | 完走 / 対象 | 分類不能で採点保留 |',
+              '| --- | ---: | ---: |']
     for tool, total in totals.items():
-        counts = f"{total['missing']} / {total['extra']}" if total['micro_state'] == 'available' else '—'
-        lines.append(f"| {tool} | {total['completed']} / {total['selected']} | {total['exact']} | "
-                     f"{total['mismatch']} | {total['scope_unresolved']} | {counts} |")
-    lines += ['', '欠落・余分は、対象ケースが完走し、すべての出力を分類できたツールについて集計します。']
-    if error:
-        lines += ['', f'セットアップエラー　{corpus.cell(error)}']
+        lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
+                     f"{total['scope_unresolved']:,} |")
+    if n < len(rows):
+        lines += ['', '未完走や分類不能の出力があるケースを、3ツール共通の精度集計から除外しています。'
+                  '対象ケースと理由は成果物の `report.md` と `results.json` にあります。']
+    if exit_code(rows, error):
+        lines += ['', '**比較処理は未完了です。** 採点できた範囲を表示しています。']
+        if error:
+            lines += ['', f'セットアップエラー　{corpus.cell(error)}']
 
-    issues = list(case_issues(rows))
-    if issues:
-        lines += ['', '## 確認が必要なケース', '',
-                  f'{len(issues):,} 組のうち先頭{min(12, len(issues))}組を掲載します（Ravelを優先）。'
-                  '全件と各指標の未対応件数は、成果物の `report.md` で確認できます。', '',
-                  '| ケース | ツール | 状態・指標 | 欠落の例 | 余分の例 |',
-                  '| --- | --- | --- | --- | --- |']
-        lines += ['| '+' | '.join(issue)+' |' for issue in issues[:12]]
-
-    lines += ['', '## 実行時間と再現条件', '']
+    lines += ['', '## 実行時間', '']
+    if timing is not None:
+        measured = len(timing['case_ids'])
+        lines += [f'3ツールすべての計測値が揃ったケースは {measured:,} / {len(rows):,} 件です。'
+                  '同一ランナーで1スキャンずつ計測しました。', '',
+                  '| ツール | 1ケースの中央値 | 計測対象の累計 |',
+                  '| --- | ---: | ---: |']
+        for tool, sample in timing['totals'].items():
+            lines.append(f"| {TOOL_LABELS[tool]} | {sample['median_seconds']:.3f}秒 | {sample['sum_seconds']:.3f}秒 |")
+        lines += ['', '各計測値はコンテナの起動から終了までの経過時間です。']
+    else:
+        lines.append('ツールごとの時間を比較する場合は、手動実行で `measure_time` を有効にします。')
     if 'scan_phase_seconds' in metadata:
-        lines.append(f"スキャンと採点の経過時間 {metadata['scan_phase_seconds']:.1f}秒"
-                     f"（最大{metadata['scan_jobs']}ケース並行）。")
-    lines += ['各スキャンの経過時間にはコンテナの起動・終了を含みます。並列実行で得た時間は処理の診断に使います。', '',
-              '| ツール | 時間を記録した試行数 | スキャン中央値 | スキャン時間の合計 |',
-              '| --- | ---: | ---: | ---: |']
-    for tool in TOOLS:
-        scans = [r.get('tools', {}).get(tool, {}).get('scan', {}).get('seconds') for r in rows]
-        durations = [seconds for seconds in scans if seconds is not None]
-        if durations:
-            lines.append(f'| {tool} | {len(durations)} | {median(durations):.2f}秒 | {sum(durations):.1f}秒 |')
-    lines += ['', f"- コーパス `{metadata.get('corpus_commit', '—')}`",
+        lines += ['', f"今回の比較処理全体（スキャンと採点）は {metadata['scan_phase_seconds']:.1f}秒、"
+                  f"最大{metadata['scan_jobs']}ケース並行です。"]
+
+    lines += ['', '## 詳細', '',
+              f"- コーパス `{metadata.get('corpus_commit', '—')}`",
               f"- Ravel `{metadata.get('ravel_commit', '—')}`",
-              '- バージョン、DBと入力のハッシュ、生出力は成果物に収録しています。']
+              '- 依存関係・取得元・ケース別の差分は成果物の `report.md` に収録しています。'
+              ' `results.json` には比較対象のケース、ツールのバージョン、採点結果と計測値が入っています。']
     (output/'summary.md').write_text('\n'.join(lines)+'\n')
 
 
@@ -962,11 +947,16 @@ def write_reports(output, metadata, rows, error=None):
     origins={t:aggregate_relations(rows,t,'origins') for t in TOOLS}
     data = {'schema_version': 1, 'scope': 'whole-fixture coordinates; authored contracts only; lifecycle unscored',
             'metadata': metadata, 'unscored': UNSCORED, 'cases': rows, 'totals': totals,'relation_totals':relations,'origin_totals':origins}
+    accuracy = common_accuracy(rows)
+    timing = common_timing(rows) if metadata.get('measure_time') else None
+    data['common_accuracy'] = accuracy
+    if timing is not None:
+        data['common_timing'] = timing
     if error:
         data['setup_error'] = error
     corpus.dump(output/'results.json', data)
     lines = ['# SBOMツールの座標比較', '',
-             '**成功条件は全ツールの完走とRavelの期待値との一致です。**',
+             '**比較の成否は全ツールのスキャンと採点処理の完走で判定します。**',
              '主比較は人工fixture内の名前・版です。要求されたパッケージ依存辺とルート依存先は別表で比較します。実プロジェクトの精度・総合順位には換算しません。',
              '取得元は根拠の状態を保持できる対応形式のみ別表で採点し、未対応を0件成功と扱いません。依存スコープ・条件の同値性・ライフサイクル・ハッシュ・PURL・配置・実行時の有効性は未採点です。', '',
              '- Corpus: `'+metadata.get('corpus_commit', 'unknown')+'`',
@@ -1035,7 +1025,7 @@ def write_reports(output, metadata, rows, error=None):
                     if result['state']!='exact':
                         lines.append(f"- {row['id']} / {tool} / {pop['id']} / {metric}: `{json.dumps(result,ensure_ascii=False)}`")
     (output/'report.md').write_text('\n'.join(lines)+'\n')
-    write_summary(output, metadata, rows, totals, error)
+    write_summary(output, metadata, rows, totals, accuracy, timing, error)
 
 
 def recover_reports(output):
@@ -1053,12 +1043,6 @@ def exit_code(rows, setup_error=None):
             row.get('tools', {}).get(t, {}).get('execution_state') != 'completed'
             for t in TOOLS) for row in rows):
         return 2
-    if any(row['tools']['ravel']['coordinates']['coordinate_state'] != 'exact' for row in rows):
-        return 1
-    if any(result['state']!='exact' for row in rows
-           for pop in row['tools']['ravel'].get('populations',[])
-           for result in [*pop.get('relations',{}).values(),*pop.get('origins',{}).values()]):
-        return 1
     return 0
 
 
@@ -1086,7 +1070,11 @@ def main():
     parser.add_argument('--timeout-seconds', type=int, default=300)
     parser.add_argument('--jobs', type=int, choices=range(1, 5), default=1,
                         help='number of cases to scan concurrently')
+    parser.add_argument('--measure-time', action='store_true',
+                        help='compare elapsed time under serial execution')
     args = parser.parse_args()
+    if args.measure_time and args.jobs != 1:
+        parser.error('--measure-time requires --jobs 1')
     output, root, cache = args.output.resolve(), args.corpus.resolve(), args.java_cache.resolve()
     if output.is_relative_to(root) or root.is_relative_to(output):
         parser.error('output and corpus must not contain each other')
@@ -1095,7 +1083,8 @@ def main():
                 'platform': PLATFORM, 'adapter_sha256': corpus.digest(Path(__file__)),
                 'origin_adapter_sha256':corpus.digest(Path(__file__).with_name('benchmark_origins.py')),
                 'corpus_consumer_sha256': corpus.digest(Path(corpus.__file__)),
-                'scan_timeout_seconds': args.timeout_seconds, 'scan_jobs': args.jobs}
+                'scan_timeout_seconds': args.timeout_seconds, 'scan_jobs': args.jobs,
+                'measure_time': args.measure_time}
     rows, setup_error = [], None
     try:
         corpus.need(1 <= args.timeout_seconds <= 1800, 'invalid timeout')
@@ -1127,17 +1116,23 @@ def main():
         # Preserve selection and versions for reporting if the scan step stops.
         corpus.dump(output/'run-plan.json', {'metadata': metadata, 'cases': rows})
 
-        def scan(row):
+        def scan(item):
+            index, row = item
             cid = row['id']
             try:
-                run_case(cases[cid], images, cache, output/cid, args.timeout_seconds, row=row)
+                case_images = images
+                if args.measure_time:
+                    # Balance which producer gets the first, second and third scan per case.
+                    offset = index % len(TOOLS)
+                    case_images = {tool: images[tool] for tool in TOOLS[offset:] + TOOLS[:offset]}
+                run_case(cases[cid], case_images, cache, output/cid, args.timeout_seconds, row=row)
             except (corpus.CorpusError, OSError, ValueError, subprocess.SubprocessError) as error:
                 row.update(state='preparation_error', error=str(error))
                 corpus.dump(output/cid/'case-results.json', row)
 
         start = time.monotonic()
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            list(pool.map(scan, rows))
+            list(pool.map(scan, enumerate(rows)))
         metadata['scan_phase_seconds'] = round(time.monotonic()-start, 3)
     except (corpus.CorpusError, OSError, ValueError, subprocess.SubprocessError) as error:
         setup_error = str(error)
