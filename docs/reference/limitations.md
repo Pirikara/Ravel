@@ -34,6 +34,8 @@ Find the format in the [supported input matrix](supported-inputs.md), then use t
 
 - **Static data has boundaries.** SwiftPM pins and Gradle lockfiles do not contain complete dependency graphs. Go `go.mod` lists declared modules without proving the selected build list, and Go vendor data and Pub lockfiles do not establish every transitive edge. Maven applies local management defaults to declared dependencies. It can include literal entries from a matching relative parent and BOMs from a single declared file repository within the scan root. Nested model imports, profile activation and effective dependency graphs require Maven resolution. Poetry and Composer manifest freshness remains unverified.
 
+- **Go vendored source provides import evidence.** Ravel reads regular non-test Go files in local package directories listed in `vendor/modules.txt`. A literal import of another listed package creates a conditional edge between their modules when ownership is clear. Build selection and the rest of the transitive graph remain unverified. Source inspection is bounded by package, directory entry, and byte limits.
+
 - **Some choices remain conditional.** Python markers and extras, npm peers, NuGet target frameworks, Cargo features and targets, and CocoaPods targets can require an environment or target selection. Readers must understand [Ravel annotations](output.md#conditional-relationships) to recover these links from CycloneDX and SPDX. Ravel JSON retains the original declarations.
 
 - **Some input versions are unsupported.** Binary `bun.lockb` is rejected; create a text `bun.lock` with Bun before scanning. Unknown lockfile versions and unparsed features are reported or rejected rather than silently guessed.
