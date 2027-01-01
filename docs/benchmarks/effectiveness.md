@@ -293,13 +293,17 @@ bash scripts/imagemodel/oracle.sh
 ## Local replay
 
 Python 3.12+ is sufficient for analysis. Source replay also needs Go and Docker
-with Linux ARM64 support. On a development checkout configured with mise:
+with Linux ARM64 support. When reusing a comparison artifact, check out its
+recorded corpus commit before running these commands. On a development checkout
+configured with mise:
 
 ```sh
+corpus_sha=$(git -C ../sbom-benchmark rev-parse HEAD)
 mise exec -- python3 scripts/benchmark_faults.py \
-  --corpus ../sbom-benchmark --output comparison/ravel-source-faults
+  --corpus ../sbom-benchmark --corpus-commit "$corpus_sha" \
+  --output comparison/ravel-source-faults
 python3 scripts/benchmark_effectiveness.py \
-  --corpus ../sbom-benchmark \
+  --corpus ../sbom-benchmark --corpus-commit "$corpus_sha" \
   --source-faults comparison/ravel-source-faults --output comparison/ravel-effectiveness
 ```
 
