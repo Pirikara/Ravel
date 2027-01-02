@@ -172,11 +172,10 @@ is distinct from third-party verification of the expectations.
 
 ### Archive a reference run
 
-The [2027-01-01 evidence release](https://github.com/Pirikara/Ravel/releases/tag/benchmark-evidence-53137487536-1)
-preserves the original Actions ZIP for run 53137487536, attempt 1, and its
-SHA-256. Its replay regenerated the comparison from all 2,292 raw tool
-outputs and the pinned corpus and adapter. The release includes complete
-instructions for replay without Docker or scanners.
+For the [2027-01-01 comparison](https://github.com/Pirikara/Ravel/actions/runs/53137487536),
+the original Actions ZIP and its SHA-256 were preserved locally. Replay
+regenerated the comparison from all 2,292 raw tool outputs and the pinned
+corpus and adapter. The Actions artifact is subject to the run's retention period.
 
 For a new reference run, prepare the archive with GitHub CLI and `jq`.
 
