@@ -560,29 +560,5 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(timing['totals']['trivy'], {'median_seconds': 2.0, 'sum_seconds': 4.0})
 
 
-class ObservationAndFormatTests(unittest.TestCase):
-    def test_open_world_observation_keeps_additions_unadjudicated(self):
-        from compare_observed_images import observed_recall, observation_scope
-        pop = case_for([{'id': 'p', 'name': 'example', 'version': '1.0'}],
-                       family='pypi', lifecycle='installed')['expected']['populations'][0]
-        pop.update(closed_world=False, evidence=['evidence/python-venv.json'])
-        result = observed_recall(pop, [('example', '1.0'), ('other', '2.0')])
-        self.assertEqual(observation_scope(pop), 'virtual environment interpreter visibility')
-        self.assertEqual(result['observation_recall'], 1)
-        self.assertEqual(result['additional_unadjudicated'], [('other', '2.0')])
-        self.assertNotIn('precision', result)
-
-    def test_format_comparison_detects_loss_with_identical_coordinates(self):
-        from collections import Counter
-        from compare_benchmark_formats import changes
-        coordinate = ('pkg', '1.0')
-        native = Counter({coordinate: 2})
-        cdx = Counter({coordinate: 1})
-        self.assertEqual(native.keys(), cdx.keys())
-        self.assertEqual(changes(native, cdx), [
-            {'coordinate': coordinate, 'native_records': 2, 'cyclonedx_records': 1}
-        ])
-
-
 if __name__ == '__main__':
     unittest.main()

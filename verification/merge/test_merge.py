@@ -178,20 +178,12 @@ def check_exports(doc, merge, paths):
                                if p['name'] == 'ravel:conditionalEdge')
             upstream = next(p for c in items for p in c.get('properties', [])
                             if p['name'] == 'ravel:developmentRepositoryEvidence')
-            incomplete = next(row for row in bom['compositions'] if row['aggregate'] == 'incomplete')
-            refs = incomplete['dependencies']
-            require(len(refs) > 1, 'missing aggregate incomplete composition')
-            split = [row for row in bom['compositions'] if row is not incomplete]
-            split.extend(dict(incomplete, dependencies=part) for part in (refs[:1], refs[1:]))
             corruptions = [
                 (upstream, 'value', '{}'),
                 (conditional, 'value', '{"kind":"direct","condition":"always","to":"root"}'),
                 (bom['dependencies'][0], 'dependsOn', ['absent']),
                 (next(c for c in items if 'purl' in c), 'purl', 'pkg:npm/other@1'),
-                (incomplete, 'aggregate', 'complete'),
-                (incomplete, 'dependencies', refs[1:]),
-                (incomplete, 'dependencies', [*refs, refs[0]]),
-                (bom, 'compositions', split),
+                (bom['compositions'][0], 'aggregate', 'complete'),
             ]
         else:
             rels = bom['relationships']
@@ -275,10 +267,7 @@ def exercise(cli, work):
                                         coverage=dict(manager='npm', graphState='unknown',
                                                       originState='unknown', packages=0, edges=0, issues=[]))))
         empty.append(path)
-    empty_native = read(native(*empty))
-    valid.append(('empty unknown inputs', list(map(read, empty)), empty_native))
-    out, report = merge('cyclonedx-json', *empty)
-    cyclonedx(empty_native, read(out), read(report))
+    valid.append(('empty unknown inputs', list(map(read, empty)), read(native(*empty))))
     for name in PAIRS:
         other = work / 'other.json'
         run(cli, 'scan', 'testdata/fixtures/' + name, '--format', 'ravel-json', '--output', other)

@@ -742,10 +742,10 @@ def profile(case):
             'syft_nested': bool(suffixes & {'.whl', '.egg', '.nupkg', '.tgz', '.gem', '.gz', '.bz2'}), 'rpm_archive': '.rpm' in suffixes}
 
 
-def scan_arguments(tool, image, mount, options, platform=PLATFORM):
+def scan_arguments(tool, image, mount, options):
     if tool == 'ravel':
         args = [image, 'scan', mount, '--format', 'ravel-json']
-        return args + (['--manager', 'oci', '--platform', platform, '--no-cache'] if options['rootfs'] else
+        return args + (['--manager', 'oci', '--platform', PLATFORM, '--no-cache'] if options['rootfs'] else
                        ['--all', '--recursive', '--include-test-and-vendor', '--include-archives', '--include-binaries'])
     if tool == 'syft':
         env = ['-e', 'SYFT_CHECK_FOR_APP_UPDATE=false', '-e', 'SYFT_JAVA_USE_NETWORK=false',
@@ -756,12 +756,12 @@ def scan_arguments(tool, image, mount, options, platform=PLATFORM):
                     '-e', 'SYFT_PACKAGE_NESTED_ARCHIVE_MAX_DISK_BYTES=67108864']
         args = env+[image, 'scan', ('docker-archive:' if options['rootfs'] else 'dir:')+mount,
                     '-o', 'syft-json', '--parallelism', '2', '--override-default-catalogers', 'all']
-        return args+(['--platform', platform] if options['rootfs'] else [])
+        return args+(['--platform', PLATFORM] if options['rootfs'] else [])
     corpus.need(tool == 'trivy', 'unknown producer')
     args = ['-e', 'TRIVY_EXPERIMENTAL_RPM_ARCHIVE=true'] if options['rpm_archive'] else []
     args += [image]
     if options['rootfs']:
-        args += ['image', '--input', mount, '--platform', platform]
+        args += ['image', '--input', mount, '--platform', PLATFORM]
     else:
         args += ['rootfs' if options['artifact'] and not options['rpm_archive'] else 'fs', mount]
     args += ['--format', 'cyclonedx', '--offline-scan', '--skip-db-update', '--skip-java-db-update',
@@ -780,22 +780,6 @@ def verify_java_cache(cache, expected=JAVA_DB_SHA256):
     corpus.need(corpus.read_json(metadata).get('Version') == 1, 'unsupported Java DB version')
     return {'reference': JAVA_DB_REFERENCE, 'database_sha256': expected,
             'bytes': db.stat().st_size, 'metadata_sha256': corpus.digest(metadata)}
-
-
-def scan_container(tool, image, materialized, scratch, cache, output, options, timeout, platform=PLATFORM):
-    scratch.mkdir()
-    if tool == 'trivy':
-        (scratch/'trivy/java-db').mkdir(parents=True)
-    cname = 'ravel-compare-'+uuid.uuid4().hex
-    mount = '/input/image.tar' if options['rootfs'] else '/input'
-    args = ['docker', 'run', '--rm', '--name', cname, '--network', 'none', '--read-only',
-            '--memory', '1g', '--memory-swap', '1g', '--cpus', '2', '--pids-limit', '256',
-            '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'GOMEMLIMIT=256MiB', '-e', 'GOMAXPROCS=2',
-            '-v', str(materialized)+':'+mount+':ro', '-v', str(scratch)+':/tmp:rw']
-    if tool == 'trivy':
-        args += ['-v', str(cache/'java-db')+':/tmp/trivy/java-db:ro']
-    args += scan_arguments(tool, image, mount, options, platform)
-    return corpus.command(args, output/(tool+'.json'), output/(tool+'.log'), timeout, container=cname)
 
 
 def run_case(case, images, cache, output, timeout, checkpoint=None, row=None):
@@ -824,7 +808,20 @@ def run_case(case, images, cache, output, timeout, checkpoint=None, row=None):
         for tool, image in images.items():
             row['tools'][tool] = {'execution_state': 'running'}
             checkpoint()
-            result = scan_container(tool, image, materialized, td/tool, cache, output, options, timeout)
+            scratch = td/tool
+            scratch.mkdir()
+            if tool == 'trivy':
+                (scratch/'trivy/java-db').mkdir(parents=True)
+            cname = 'ravel-compare-'+uuid.uuid4().hex
+            mount = '/input/image.tar' if options['rootfs'] else '/input'
+            args = ['docker', 'run', '--rm', '--name', cname, '--network', 'none', '--read-only',
+                    '--memory', '1g', '--memory-swap', '1g', '--cpus', '2', '--pids-limit', '256',
+                    '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'GOMEMLIMIT=256MiB', '-e', 'GOMAXPROCS=2',
+                    '-v', str(materialized)+':'+mount+':ro', '-v', str(scratch)+':/tmp:rw']
+            if tool == 'trivy':
+                args += ['-v', str(cache/'java-db')+':/tmp/trivy/java-db:ro']
+            args += scan_arguments(tool, image, mount, options)
+            result = corpus.command(args, output/(tool+'.json'), output/(tool+'.log'), timeout, container=cname)
             state = 'timeout' if result['exit'] == 124 else 'scan_error' if result['exit'] else 'completed'
             record = {'execution_state': state, 'scan': result}
             if not result['exit']:

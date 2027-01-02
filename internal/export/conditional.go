@@ -29,7 +29,8 @@ type composition struct {
 }
 
 // Attach conditional edges before physical containment moves components.
-// Image lock correlations have their own evidence annotations.
+// An incomplete dependency composition also warns readers that ignore custom
+// properties. Image lock correlations have their own evidence annotations.
 func annotateConditionalEdges(doc model.Document, root *component, out *bom) (map[string]bool, error) {
 	var byID map[string]*component
 	var values map[string][]string
@@ -57,6 +58,7 @@ func annotateConditionalEdges(doc model.Document, root *component, out *bom) (ma
 		return nil, nil
 	}
 	owners := make(map[string]bool, len(values))
+	refs := make([]string, 0, len(values))
 	for id, items := range values {
 		c := byID[id]
 		slices.Sort(items)
@@ -64,6 +66,9 @@ func annotateConditionalEdges(doc model.Document, root *component, out *bom) (ma
 			c.Properties = append(c.Properties, property{Name: conditionalEdgeName, Value: item})
 		}
 		owners[id] = true
+		refs = append(refs, id)
 	}
+	slices.Sort(refs)
+	out.Compositions = []composition{{Aggregate: "incomplete", Dependencies: refs}}
 	return owners, nil
 }

@@ -15,6 +15,7 @@ repo=Pirikara/Ravel
 name="sbom-coordinate-comparison-$run_id-$attempt"
 archive="$name.zip"
 
+mkdir -p -- "$(dirname -- "$output")"
 mkdir -- "$output"
 gh api "repos/$repo/actions/runs/$run_id/attempts/$attempt" > "$output/run.json"
 gh api "repos/$repo/actions/runs/$run_id/attempts/$attempt/jobs" > "$output/jobs.json"

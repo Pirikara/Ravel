@@ -185,13 +185,22 @@ scripts/archive_benchmark_comparison.sh RUN_ID ATTEMPT comparison/reference-run
 ```
 
 The script downloads the original ZIP and checks the digest reported by
-GitHub Actions. Extract it and run `replay_benchmark_comparison.py` with the
-recorded Ravel and corpus checkouts and the extracted `comparison-results`
-directory. Confirm the proposed assets are suitable for public distribution.
-Publish the bundle as a separate non-version evidence release under
-`benchmark-evidence-RUN_ID-ATTEMPT` targeting the recorded Ravel commit.
-Upload assets to a draft before publication so the repository's release
-immutability applies to the full bundle.
+GitHub Actions. Extract it and check out the two commits from
+`comparison-results/results.json` before replaying.
+
+```sh
+unzip comparison/reference-run/sbom-coordinate-comparison-RUN_ID-ATTEMPT.zip \
+  -d comparison/reference-run/extracted
+python3 comparison/reference-run/replay_benchmark_comparison.py \
+  --ravel-source /path/to/recorded-ravel-checkout \
+  --corpus /path/to/recorded-corpus-checkout \
+  --saved comparison/reference-run/extracted/comparison-results \
+  --output comparison/reference-run/replayed
+```
+
+Choose a storage location for the verified bundle as a separate decision.
+If publishing to GitHub Releases, target the recorded Ravel commit and attach
+the evidence to a draft release before publishing.
 
 To rerun the scanners, use native Linux ARM64 Docker images (including Docker on
 Apple Silicon), Python 3.11+, the pinned corpus checkout, and a Ravel container
@@ -310,50 +319,3 @@ Missing input proof, wrong paths or incomplete/extra child links remain
 unclassified. This follows the pinned
 [Trivy implementation](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/analyzer/language/rust/cargo/cargo.go);
 it does not repair package names or versions from expectations.
-
-## Compare output formats on a fixed capture
-
-For selected authored cases, reuse `TestBenchmarkExports` to export a saved
-Ravel JSON capture, validate both standard schemas, and check PURL ownership,
-dependency endpoints and conditions, and containment. Setting
-`RAVEL_BENCHMARK_EXPORTS_DIR` also saves the validated exports and the
-format-specific counts from Ravel's existing loss report.
-
-```sh
-RAVEL_BENCHMARK_RESULTS_DIR="$PWD/artifact/comparison-results" \
-RAVEL_BENCHMARK_EXPORTS_DIR="$PWD/format-exports" \
-  go test -count=1 ./integration -run '^TestBenchmarkExports$/pnpm-bridge-peer-v1-contract$'
-
-python3 scripts/compare_benchmark_formats.py \
-  --corpus /path/to/pinned-corpus --saved artifact/comparison-results \
-  --exports format-exports --output comparison/formats \
-  --case pnpm-bridge-peer-v1-contract
-```
-
-The format comparison uses the pinned Syft converter offline, the saved Trivy
-CycloneDX, and the Ravel export of the same native capture. It reports standard
-coordinate results, coordinate-level edges where requested, and changes in the
-number of records per coordinate. Native Ravel contract results and conversion
-losses are reported separately. For the historical capture, Trivy has a
-CycloneDX baseline and no native report. The standard comparison does not
-establish snapshot identity, alias resolution, conditional equivalence, source
-attribution, or containment. The native and export checks cover those claims
-only where the corresponding input and format carry the necessary evidence.
-
-## Observed OCI image pilot
-
-The manual [observed image workflow](../../.github/workflows/benchmark-observed-images.yml)
-evaluates Debian Bookworm and Python 3.13 arm64 from the corpus. Each tool
-scans the same Docker archive saved from the platform-specific digest. The
-runner verifies the archive's recorded image config and platform before scans.
-A separate artifact records the three raw outputs, commands, hashes and
-results. This output stays separate from authored fixture scores.
-
-OS package counts use the observed installed dpkg population. The Python
-population asks whether reported coordinates cover the distributions visible
-to the recorded interpreter. Separate system and venv observations, when
-present in a selected case, have separate rows. A coordinate match alone
-establishes neither filesystem placement nor visibility of a specific scanner
-record. Physical attribution needs independent location evidence. Additional
-records are retained as unadjudicated observations. Recall uses only the
-specified observation, so it gives no image-wide recall or false-positive rate.
