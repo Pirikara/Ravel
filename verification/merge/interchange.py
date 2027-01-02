@@ -91,18 +91,28 @@ def cyclonedx(doc, bom, report):
     require(bag(contained) == bag(expected_contained), 'containment')
     require(sorted(bag(conditions)) == sorted(bag(expected_conditions)) and
             len(conditions) == len(bag(expected_conditions)), 'conditional properties')
-    owners = {key for key, _ in conditions}
-    if doc['coverage']['graphState'] == 'complete_for_scope':
+    owners = {key for key, _ in expected_conditions}
+    graph_state = doc['coverage']['graphState']
+    if graph_state == 'complete_for_scope':
         for key in nodes.keys() - owners:
             deps.setdefault(key, set())
     expected = [(src, sorted(targets)) for src, targets in deps.items()]
     require(bag((row['ref'], sorted(row['dependsOn'])) for row in bom.get('dependencies', [])) ==
             bag(expected), 'dependency endpoints')
-    compositions = bom.get('compositions', [])
-    require(len(compositions) == int(bool(owners)), 'composition count')
-    if owners:
-        require(compositions[0]['aggregate'] == 'incomplete' and
-                sorted(compositions[0]['dependencies']) == sorted(owners), 'conditional owners')
+
+    expected_coverage = dict.fromkeys(
+        nodes, 'complete' if graph_state == 'complete_for_scope' else 'unknown')
+    expected_coverage.update(dict.fromkeys(nodes if graph_state == 'partial' else owners, 'incomplete'))
+    expected_scopes = defaultdict(list)
+    for ref, aggregate in expected_coverage.items():
+        expected_scopes[aggregate].append(ref)
+    actual_scopes = []
+    for row in bom.get('compositions', []):
+        require(row.keys() == {'aggregate', 'dependencies'} and row['dependencies'],
+                'invalid dependency composition scope')
+        actual_scopes.append((row['aggregate'], sorted(row['dependencies'])))
+    require(bag(actual_scopes) == bag((state, sorted(refs)) for state, refs in expected_scopes.items()),
+            'dependency composition coverage')
     check_losses(doc, report, 'cyclonedx-json')
 
 

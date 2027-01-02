@@ -58,8 +58,9 @@ separate CLI runs on the same inputs. They check package IDs, names, versions,
 PURLs, directed dependencies, containment, conditional annotations and
 reported conversion loss counts for these fixtures. Both formats carry
 upstream evidence. The checks also cover SPDX source text for URL origins,
-CycloneDX PURL basis, declared registries and incomplete compositions. Observations become SPDX
-containment and do not create a CycloneDX dependency. Repeated native roles
+CycloneDX PURL basis, declared registries and scoped dependency completeness.
+Observations become SPDX containment and do not create a CycloneDX dependency.
+Repeated native roles
 can collapse to one standard dependency.
 
 The JSON adapter, coverage and interchange checks are ordinary executable
