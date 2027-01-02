@@ -237,6 +237,7 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		}
 		out.Dependencies = append(out.Dependencies, dependency{Ref: ref, DependsOn: children})
 	}
+	out.Compositions = dependencyCompositions(refs, conditional, doc.Coverage.GraphState)
 	root, out.Components, err = nestContainedComponents(root, out.Components, doc.Edges)
 	if err != nil {
 		return nil, err
@@ -246,6 +247,38 @@ func CycloneDX(doc model.Document) ([]byte, error) {
 		return nil, err
 	}
 	return json.MarshalIndent(out, "", "  ")
+}
+
+// A composition applies only to dependency relationships for the listed refs.
+func dependencyCompositions(refs []string, conditional map[string]bool, graphState string) []composition {
+	slices.Sort(refs)
+	refs = slices.DeleteFunc(slices.Compact(refs), func(ref string) bool { return ref == "" })
+	if graphState == "partial" {
+		// Native coverage gives no precise owner for every gap in a partial graph.
+		// The aggregate of the listed dependency relationships is incomplete.
+		return []composition{{Aggregate: "incomplete", Dependencies: refs}}
+	}
+
+	var ordinary, conditioned []string
+	for _, ref := range refs {
+		if conditional[ref] {
+			conditioned = append(conditioned, ref)
+		} else {
+			ordinary = append(ordinary, ref)
+		}
+	}
+	var results []composition
+	if len(conditioned) > 0 {
+		results = append(results, composition{Aggregate: "incomplete", Dependencies: conditioned})
+	}
+	if len(ordinary) > 0 {
+		aggregate := "unknown"
+		if graphState == "complete_for_scope" {
+			aggregate = "complete"
+		}
+		results = append(results, composition{Aggregate: aggregate, Dependencies: ordinary})
+	}
+	return results
 }
 
 func archiveAnnotations(c model.Component) []property {

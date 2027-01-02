@@ -205,10 +205,30 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result['coordinate_state'], 'exact')
         self.assertEqual((result['expected'], result['matched']), (2,2))
         self.assertEqual(len(populations), 2)
+        for p in populations:
+            coords = p['coordinates']
+            (excluded,) = (coords['records'][i] for i in coords['out_of_scope'])
+            self.assertNotEqual(excluded['ecosystem'], p['ecosystem'])
         doc['artifacts'].pop()
         result, _ = compare.adapt_output('syft', doc, c)
         self.assertEqual(result['coordinate_state'], 'mismatch')
         self.assertEqual(result['missing'][0]['ecosystem'], 'pypi')
+
+    def test_out_of_scope_packages_remain_visible_without_changing_exact(self):
+        case = case_for([{'id': 'gem', 'name': 'example', 'version': '1.0'}],
+                        family='gem', lifecycle='artifact')
+        doc = {'schemaVersion': '0.1', 'edges': [], 'components': [
+            package('gem', 'example', family='gem', collector='ruby-gem'),
+            package('jar', 'example:embedded', family='maven', collector='java-archive'),
+        ]}
+        result, populations = compare.adapt_output('ravel', doc, case)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertEqual((result['matched'], result['expected'], result['extra']), (1, 1, []))
+        self.assertEqual([result['records'][i]['id'] for i in result['out_of_scope']], ['jar'])
+        totals = compare.aggregate([{'tools': {'ravel': {
+            'execution_state': 'completed', 'coordinates': result, 'populations': populations,
+        }}}], 'ravel')
+        self.assertEqual((totals['out_of_scope_records'], totals['unclassified_records']), (1, 0))
 
     def test_empty_native_population_is_audited_without_division_by_zero(self):
         c = case_for([], ['empty_inventory'])
@@ -538,6 +558,30 @@ class ExecutionTests(unittest.TestCase):
         timing = compare.common_timing(both)
         self.assertEqual(timing['case_ids'], ['ordinary', 'unclassified'])
         self.assertEqual(timing['totals']['trivy'], {'median_seconds': 2.0, 'sum_seconds': 4.0})
+
+
+class ObservationAndFormatTests(unittest.TestCase):
+    def test_open_world_observation_keeps_additions_unadjudicated(self):
+        from compare_observed_images import observed_recall, observation_scope
+        pop = case_for([{'id': 'p', 'name': 'example', 'version': '1.0'}],
+                       family='pypi', lifecycle='installed')['expected']['populations'][0]
+        pop.update(closed_world=False, evidence=['evidence/python-venv.json'])
+        result = observed_recall(pop, [('example', '1.0'), ('other', '2.0')])
+        self.assertEqual(observation_scope(pop), 'virtual environment interpreter visibility')
+        self.assertEqual(result['observation_recall'], 1)
+        self.assertEqual(result['additional_unadjudicated'], [('other', '2.0')])
+        self.assertNotIn('precision', result)
+
+    def test_format_comparison_detects_loss_with_identical_coordinates(self):
+        from collections import Counter
+        from compare_benchmark_formats import changes
+        coordinate = ('pkg', '1.0')
+        native = Counter({coordinate: 2})
+        cdx = Counter({coordinate: 1})
+        self.assertEqual(native.keys(), cdx.keys())
+        self.assertEqual(changes(native, cdx), [
+            {'coordinate': coordinate, 'native_records': 2, 'cyclonedx_records': 1}
+        ])
 
 
 if __name__ == '__main__':

@@ -20,6 +20,17 @@ the merge can also downgrade an otherwise complete result.
 
 `--strict` writes the requested output and then exits with code **3** if any scan coverage issue remains. A normal successful scan exits **0**; scan or input failures exit **1**, and invalid usage exits **2**. `outputLosses` describe conversion to the chosen format and do not by themselves trigger strict mode.
 
+## CycloneDX dependency completeness
+
+A dependency composition applies to the listed component references. For
+`complete_for_scope`, Ravel marks the represented unconditional relationships
+complete within the collector's scope. A verified leaf has an explicit
+`dependsOn: []`. A partial native graph produces an incomplete composition
+for the set of listed references. That aggregate does not identify which
+individual relationship is missing. Unknown or missing native graph coverage
+produces an unknown composition and omits unsupported empty lists.
+Conditional-edge sources remain incomplete in the standard dependency graph.
+
 ## Conditional relationships
 
 A lock can describe several targets at once. For example, a gem may depend

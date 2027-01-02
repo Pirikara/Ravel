@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -211,13 +210,29 @@ func checkCycloneDX(t *testing.T, mask int, doc model.Document, validate bool, w
 			}
 		}
 	}
-	if len(conditional) == 0 {
-		if len(bom.Compositions) != 0 {
-			t.Fatalf("mask=%#x: projection cyclonedx-json unexpected completeness annotation", mask)
+	coverage := make(map[string]string)
+	for _, group := range bom.Compositions {
+		if len(group.Dependencies) == 0 {
+			t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness: empty scope", mask)
 		}
-	} else if len(bom.Compositions) != 1 || bom.Compositions[0].Aggregate != "incomplete" ||
-		!slices.Equal(bom.Compositions[0].Dependencies, slices.Sorted(maps.Keys(conditional))) {
-		t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness: got %v want %v", mask, bom.Compositions, conditional)
+		for _, ref := range group.Dependencies {
+			if _, seen := coverage[ref]; seen || !refs[ref] {
+				t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness: duplicate or unknown ref %q", mask, ref)
+			}
+			coverage[ref] = group.Aggregate
+		}
+	}
+	for ref := range refs {
+		expected := "unknown"
+		switch {
+		case doc.Coverage.GraphState == "partial" || conditional[ref]:
+			expected = "incomplete"
+		case doc.Coverage.GraphState == "complete_for_scope":
+			expected = "complete"
+		}
+		if coverage[ref] != expected {
+			t.Fatalf("mask=%#x: projection cyclonedx-json incorrect completeness for %s: got %q want %q", mask, ref, coverage[ref], expected)
+		}
 	}
 	for _, d := range bom.Dependencies {
 		if conditional[d.Ref] && len(d.DependsOn) == 0 {

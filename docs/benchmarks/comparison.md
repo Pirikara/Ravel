@@ -107,6 +107,28 @@ tests feed equivalent logical records through all three producers and exercise
 scope, roots, aliases, unknown versions and incomplete output. These tests make
 assumptions inspectable; they do not constitute independent review.
 
+## What the score includes
+
+| Report term | Unit and meaning |
+| --- | --- |
+| Matched | Distinct name/version coordinates in both the expected and reported sets of a population. |
+| Missing | Expected coordinates absent from the reported set. |
+| Unexpected | Reported coordinates outside the expected set of a closed population. The JSON field is `extra`. |
+| Out of scope | Classified records whose ecosystem or role excludes them from that population. The `out_of_scope` array indexes the population's `records` array from zero, including records without a package coordinate. |
+| Unclassified | Records of the selected role whose ecosystem or name cannot be determined. The population remains unscored. |
+| Unsupported | A requested relationship or origin metric that the producer's output cannot establish. It has its own count. |
+
+The coverage table counts out-of-scope and unclassified record observations
+across completed populations. The same record may be scored in one population
+and appear outside another. For example, a JAR in a RubyGem can be out of scope
+for the Gem population even when all expected Gem coordinates match. Its
+correctness needs a population that actually evaluates Maven records.
+The new coverage counts leave the projection, existing `exact` meaning, and
+precision and recall denominators intact. In an open-world image inventory,
+observations beyond the reference list need their own investigation.
+The optional `benchmark_effectiveness.py` analysis breaks down these record
+counts by input format and ecosystem in `scope_records_by_population`.
+
 ## Read the comparison
 
 The Actions summary puts **Found / Expected** (recall) first, followed by
@@ -148,7 +170,31 @@ Artifact downloads may require GitHub sign-in. Anyone can fork the repository
 and rerun this read-only workflow without repository secrets. Reproducibility
 is distinct from third-party verification of the expectations.
 
-For local replay, use native Linux ARM64 Docker images (including Docker on
+### Archive a reference run
+
+The [2027-01-01 evidence release](https://github.com/Pirikara/Ravel/releases/tag/benchmark-evidence-53137487536-1)
+preserves the original Actions ZIP for run 53137487536, attempt 1, and its
+SHA-256. Its replay regenerated the comparison from all 2,292 raw tool
+outputs and the pinned corpus and adapter. The release includes complete
+instructions for replay without Docker or scanners.
+
+For a new reference run, prepare the archive with GitHub CLI and `jq`.
+
+```sh
+scripts/archive_benchmark_comparison.sh RUN_ID ATTEMPT comparison/reference-run
+(cd comparison/reference-run && shasum -a 256 -c SHA256SUMS)
+```
+
+The script downloads the original ZIP and checks the digest reported by
+GitHub Actions. Extract it and run `replay_benchmark_comparison.py` with the
+recorded Ravel and corpus checkouts and the extracted `comparison-results`
+directory. Confirm the proposed assets are suitable for public distribution.
+Publish the bundle as a separate non-version evidence release under
+`benchmark-evidence-RUN_ID-ATTEMPT` targeting the recorded Ravel commit.
+Upload assets to a draft before publication so the repository's release
+immutability applies to the full bundle.
+
+To rerun the scanners, use native Linux ARM64 Docker images (including Docker on
 Apple Silicon), Python 3.11+, the pinned corpus checkout, and a Ravel container
 whose `version` includes the full source SHA. Pull the pinned producer images
 and download the pinned Java DB using the workflow's acquisition step, then:
@@ -265,3 +311,50 @@ Missing input proof, wrong paths or incomplete/extra child links remain
 unclassified. This follows the pinned
 [Trivy implementation](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/analyzer/language/rust/cargo/cargo.go);
 it does not repair package names or versions from expectations.
+
+## Compare output formats on a fixed capture
+
+For selected authored cases, reuse `TestBenchmarkExports` to export a saved
+Ravel JSON capture, validate both standard schemas, and check PURL ownership,
+dependency endpoints and conditions, and containment. Setting
+`RAVEL_BENCHMARK_EXPORTS_DIR` also saves the validated exports and the
+format-specific counts from Ravel's existing loss report.
+
+```sh
+RAVEL_BENCHMARK_RESULTS_DIR="$PWD/artifact/comparison-results" \
+RAVEL_BENCHMARK_EXPORTS_DIR="$PWD/format-exports" \
+  go test -count=1 ./integration -run '^TestBenchmarkExports$/pnpm-bridge-peer-v1-contract$'
+
+python3 scripts/compare_benchmark_formats.py \
+  --corpus /path/to/pinned-corpus --saved artifact/comparison-results \
+  --exports format-exports --output comparison/formats \
+  --case pnpm-bridge-peer-v1-contract
+```
+
+The format comparison uses the pinned Syft converter offline, the saved Trivy
+CycloneDX, and the Ravel export of the same native capture. It reports standard
+coordinate results, coordinate-level edges where requested, and changes in the
+number of records per coordinate. Native Ravel contract results and conversion
+losses are reported separately. For the historical capture, Trivy has a
+CycloneDX baseline and no native report. The standard comparison does not
+establish snapshot identity, alias resolution, conditional equivalence, source
+attribution, or containment. The native and export checks cover those claims
+only where the corresponding input and format carry the necessary evidence.
+
+## Observed OCI image pilot
+
+The manual [observed image workflow](../../.github/workflows/benchmark-observed-images.yml)
+evaluates Debian Bookworm and Python 3.13 arm64 from the corpus. Each tool
+scans the same Docker archive saved from the platform-specific digest. The
+runner verifies the archive's recorded image config and platform before scans.
+A separate artifact records the three raw outputs, commands, hashes and
+results. This output stays separate from authored fixture scores.
+
+OS package counts use the observed installed dpkg population. The Python
+population asks whether reported coordinates cover the distributions visible
+to the recorded interpreter. Separate system and venv observations, when
+present in a selected case, have separate rows. A coordinate match alone
+establishes neither filesystem placement nor visibility of a specific scanner
+record. Physical attribution needs independent location evidence. Additional
+records are retained as unadjudicated observations. Recall uses only the
+specified observation, so it gives no image-wide recall or false-positive rate.

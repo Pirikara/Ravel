@@ -25,18 +25,24 @@ func TestBenchmarkExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type capture struct {
+		Digest string `json:"stdout_sha256"`
+	}
 	var results struct {
 		Cases []struct {
-			ID   string
-			Scan struct {
-				Digest string `json:"stdout_sha256"`
+			ID    string
+			Scan  capture
+			Tools map[string]struct {
+				State string `json:"execution_state"`
+				Scan  capture
 			}
 		}
 	}
 	if err := json.Unmarshal(raw, &results); err != nil || len(results.Cases) == 0 {
 		t.Fatalf("invalid or empty benchmark results: %v", err)
 	}
-	withConditions, declarations, identifiers := 0, 0, 0
+	outputDir := os.Getenv("RAVEL_BENCHMARK_EXPORTS_DIR")
+	exported, withConditions, declarations, identifiers := 0, 0, 0, 0
 	for _, row := range results.Cases {
 		t.Run(row.ID, func(t *testing.T) {
 			if row.ID == "." || !filepath.IsLocal(row.ID) || filepath.Base(row.ID) != row.ID {
@@ -46,8 +52,16 @@ func TestBenchmarkExports(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			recorded := row.Scan.Digest
+			if row.Tools != nil {
+				tool := row.Tools["ravel"]
+				if tool.State != "completed" {
+					t.Fatal("comparison capture is not complete")
+				}
+				recorded = tool.Scan.Digest
+			}
 			digest := sha256.Sum256(data)
-			if hex.EncodeToString(digest[:]) != row.Scan.Digest {
+			if hex.EncodeToString(digest[:]) != recorded {
 				t.Fatal("scan digest mismatch")
 			}
 			var doc model.Document
@@ -78,6 +92,7 @@ func TestBenchmarkExports(t *testing.T) {
 				withConditions++
 				declarations += count
 			}
+			losses := make(map[string][]export.Loss)
 			for _, format := range []struct {
 				name   string
 				encode func(model.Document) ([]byte, error)
@@ -103,16 +118,46 @@ func TestBenchmarkExports(t *testing.T) {
 				} else {
 					checkSPDXLinks(t, out, doc, -1)
 				}
+				if outputDir != "" {
+					saveBenchmarkExport(t, outputDir, row.ID, format.name+".json", out)
+					losses[format.name] = export.Losses(doc, format.name)
+				}
+			}
+			exported++
+			if outputDir != "" {
+				data, err := json.MarshalIndent(struct {
+					NativeSHA256 string                   `json:"native_sha256"`
+					Formats      map[string][]export.Loss `json:"formats"`
+				}{recorded, losses}, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				saveBenchmarkExport(t, outputDir, row.ID, "ravel-losses.json", append(data, '\n'))
 			}
 		})
 	}
-	if !t.Failed() {
-		msg := fmt.Sprintf("CycloneDX 1.7・SPDX 2.3 のスキーマ、依存関係、部品ごとの PURL を %d 件で照合しました。うち %d 件に条件付きの宣言が計 %d 本ありました。", len(results.Cases), withConditions, declarations)
+	if !t.Failed() && exported > 0 {
+		msg := fmt.Sprintf("CycloneDX 1.7・SPDX 2.3 のスキーマ、依存関係、部品ごとの PURL を %d 件で照合しました。うち %d 件に条件付きの宣言が計 %d 本ありました。", exported, withConditions, declarations)
 		msg += fmt.Sprintf(" Ravel JSON の PURL %d 件は読み取りと再出力で同じ表記になりました。", identifiers)
 		t.Log(msg)
-		if err := os.WriteFile(filepath.Join(dir, "exports.md"), []byte(msg+"\n"), 0o600); err != nil {
+		reportDir := dir
+		if outputDir != "" {
+			reportDir = outputDir
+		}
+		if err := os.WriteFile(filepath.Join(reportDir, "exports.md"), []byte(msg+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func saveBenchmarkExport(t *testing.T, outputDir, caseID, name string, data []byte) {
+	t.Helper()
+	dir := filepath.Join(outputDir, caseID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

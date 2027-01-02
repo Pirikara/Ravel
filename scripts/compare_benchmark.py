@@ -357,8 +357,16 @@ def compare_coordinates(records, pop, notes=(), project_roots=(), releases=None)
                 records.append(root)
             notes.append('Explicit '+basis+' classified from input path and coordinate: '+name)
     wanted_role = 'project' if pop['lifecycle'] == 'declared-project' else 'package'
-    selected = [r for r in records if r['role'] == wanted_role and r['ecosystem'] == pop['ecosystem'] and r['name']]
-    unknown = [r for r in records if r['role'] == wanted_role and (r['ecosystem'] is None or not r['name'])]
+    selected, unknown, outside = [], [], []
+    for index, record in enumerate(records):
+        if record['role'] != wanted_role:
+            outside.append(index)
+        elif record['ecosystem'] is None or not record['name']:
+            unknown.append(record)
+        elif record['ecosystem'] != pop['ecosystem']:
+            outside.append(index)
+        else:
+            selected.append(record)
     actual = {corpus.normalize(r['name'], r['version'], pop['ecosystem']) for r in selected}
     expected = {corpus.normalize(p['name'], p['version'], pop['ecosystem']) for p in pop['packages']}
     missing, extra = expected-actual, actual-expected
@@ -366,7 +374,7 @@ def compare_coordinates(records, pop, notes=(), project_roots=(), releases=None)
     return {'coordinate_state': state, 'matched': len(actual & expected),
             'expected': len(expected), 'emitted': len(actual),
             'missing': corpus.sorted_values(missing), 'extra': corpus.sorted_values(extra),
-            'unclassified': unknown, 'normalization_notes': list(notes),
+            'unclassified': unknown, 'out_of_scope': outside, 'normalization_notes': list(notes),
             'unscored': COORDINATE_UNSCORED, 'records': records,
             'difference_status': 'provisional' if unknown else 'final',
             'projection': 'project identity' if wanted_role == 'project' else 'whole-fixture package coordinates; lifecycle unscored'}
@@ -734,10 +742,10 @@ def profile(case):
             'syft_nested': bool(suffixes & {'.whl', '.egg', '.nupkg', '.tgz', '.gem', '.gz', '.bz2'}), 'rpm_archive': '.rpm' in suffixes}
 
 
-def scan_arguments(tool, image, mount, options):
+def scan_arguments(tool, image, mount, options, platform=PLATFORM):
     if tool == 'ravel':
         args = [image, 'scan', mount, '--format', 'ravel-json']
-        return args + (['--manager', 'oci', '--platform', PLATFORM, '--no-cache'] if options['rootfs'] else
+        return args + (['--manager', 'oci', '--platform', platform, '--no-cache'] if options['rootfs'] else
                        ['--all', '--recursive', '--include-test-and-vendor', '--include-archives', '--include-binaries'])
     if tool == 'syft':
         env = ['-e', 'SYFT_CHECK_FOR_APP_UPDATE=false', '-e', 'SYFT_JAVA_USE_NETWORK=false',
@@ -748,12 +756,12 @@ def scan_arguments(tool, image, mount, options):
                     '-e', 'SYFT_PACKAGE_NESTED_ARCHIVE_MAX_DISK_BYTES=67108864']
         args = env+[image, 'scan', ('docker-archive:' if options['rootfs'] else 'dir:')+mount,
                     '-o', 'syft-json', '--parallelism', '2', '--override-default-catalogers', 'all']
-        return args+(['--platform', PLATFORM] if options['rootfs'] else [])
+        return args+(['--platform', platform] if options['rootfs'] else [])
     corpus.need(tool == 'trivy', 'unknown producer')
     args = ['-e', 'TRIVY_EXPERIMENTAL_RPM_ARCHIVE=true'] if options['rpm_archive'] else []
     args += [image]
     if options['rootfs']:
-        args += ['image', '--input', mount, '--platform', PLATFORM]
+        args += ['image', '--input', mount, '--platform', platform]
     else:
         args += ['rootfs' if options['artifact'] and not options['rpm_archive'] else 'fs', mount]
     args += ['--format', 'cyclonedx', '--offline-scan', '--skip-db-update', '--skip-java-db-update',
@@ -772,6 +780,22 @@ def verify_java_cache(cache, expected=JAVA_DB_SHA256):
     corpus.need(corpus.read_json(metadata).get('Version') == 1, 'unsupported Java DB version')
     return {'reference': JAVA_DB_REFERENCE, 'database_sha256': expected,
             'bytes': db.stat().st_size, 'metadata_sha256': corpus.digest(metadata)}
+
+
+def scan_container(tool, image, materialized, scratch, cache, output, options, timeout, platform=PLATFORM):
+    scratch.mkdir()
+    if tool == 'trivy':
+        (scratch/'trivy/java-db').mkdir(parents=True)
+    cname = 'ravel-compare-'+uuid.uuid4().hex
+    mount = '/input/image.tar' if options['rootfs'] else '/input'
+    args = ['docker', 'run', '--rm', '--name', cname, '--network', 'none', '--read-only',
+            '--memory', '1g', '--memory-swap', '1g', '--cpus', '2', '--pids-limit', '256',
+            '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'GOMEMLIMIT=256MiB', '-e', 'GOMAXPROCS=2',
+            '-v', str(materialized)+':'+mount+':ro', '-v', str(scratch)+':/tmp:rw']
+    if tool == 'trivy':
+        args += ['-v', str(cache/'java-db')+':/tmp/trivy/java-db:ro']
+    args += scan_arguments(tool, image, mount, options, platform)
+    return corpus.command(args, output/(tool+'.json'), output/(tool+'.log'), timeout, container=cname)
 
 
 def run_case(case, images, cache, output, timeout, checkpoint=None, row=None):
@@ -800,20 +824,7 @@ def run_case(case, images, cache, output, timeout, checkpoint=None, row=None):
         for tool, image in images.items():
             row['tools'][tool] = {'execution_state': 'running'}
             checkpoint()
-            scratch = td/tool
-            scratch.mkdir()
-            if tool == 'trivy':
-                (scratch/'trivy/java-db').mkdir(parents=True)
-            cname = 'ravel-compare-'+uuid.uuid4().hex
-            mount = '/input/image.tar' if options['rootfs'] else '/input'
-            args = ['docker', 'run', '--rm', '--name', cname, '--network', 'none', '--read-only',
-                    '--memory', '1g', '--memory-swap', '1g', '--cpus', '2', '--pids-limit', '256',
-                    '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'GOMEMLIMIT=256MiB', '-e', 'GOMAXPROCS=2',
-                    '-v', str(materialized)+':'+mount+':ro', '-v', str(scratch)+':/tmp:rw']
-            if tool == 'trivy':
-                args += ['-v', str(cache/'java-db')+':/tmp/trivy/java-db:ro']
-            args += scan_arguments(tool, image, mount, options)
-            result = corpus.command(args, output/(tool+'.json'), output/(tool+'.log'), timeout, container=cname)
+            result = scan_container(tool, image, materialized, td/tool, cache, output, options, timeout)
             state = 'timeout' if result['exit'] == 124 else 'scan_error' if result['exit'] else 'completed'
             record = {'execution_state': state, 'scan': result}
             if not result['exit']:
@@ -836,7 +847,11 @@ def aggregate(rows, tool):
     records = [r.get('tools', {}).get(tool, {'execution_state': 'not_run'}) for r in rows]
     completed = [r['coordinates'] for r in records if r['execution_state'] == 'completed']
     unresolved = sum(c['coordinate_state'] == 'scope_unresolved' for c in completed)
+    scopes = [p['coordinates'] for r in records if r['execution_state'] == 'completed'
+              for p in r.get('populations') or [{'coordinates': r['coordinates']}]]
     totals = {'selected': len(rows), 'completed': len(completed),
+              'out_of_scope_records': sum(len(c.get('out_of_scope', [])) for c in scopes),
+              'unclassified_records': sum(len(c.get('unclassified', [])) for c in scopes),
               'exact': sum(c['coordinate_state'] == 'exact' for c in completed),
               'mismatch': sum(c['coordinate_state'] == 'mismatch' for c in completed),
               'scope_unresolved': unresolved,
@@ -888,6 +903,18 @@ def fraction(matched, total):
     return f'{matched:,} / {total:,} ({matched / total:.1%})' if total else '—'
 
 
+def scoring_coverage(totals):
+    lines = ['### Scoring coverage', '',
+             '| Tool | Completed / Selected | Cases with unclassified output | Unclassified records | Out-of-scope records |',
+             '| --- | ---: | ---: | ---: | ---: |']
+    for tool, total in totals.items():
+        lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
+                     f"{total['scope_unresolved']:,} | {total['unclassified_records']:,} | "
+                     f"{total['out_of_scope_records']:,} |")
+    return [*lines, '', 'Record counts are per population. The same record may be scored in one population '
+            'and out of scope in another. See the population records in `results.json`.']
+
+
 def write_summary(output, metadata, rows, totals, accuracy, timing, error):
     n = len(accuracy['case_ids'])
     lines = ['# SBOM tool comparison', '',
@@ -904,13 +931,7 @@ def write_summary(output, metadata, rows, totals, accuracy, timing, error):
                          f"{total['exact']:,} / {n:,} | {total['missing']:,} | {total['extra']:,} |")
         else:
             lines.append(f'| {TOOL_LABELS[tool]} | — | — | — | — | — |')
-    if n < len(rows):
-        lines += ['', '### Scoring coverage', '',
-                  '| Tool | Completed / Selected | Cases with unclassified output |',
-                  '| --- | ---: | ---: |']
-        for tool, total in totals.items():
-            lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
-                         f"{total['scope_unresolved']:,} |")
+    lines += ['', *scoring_coverage(totals)]
     if exit_code(rows, error):
         lines += ['', '**Comparison incomplete.** The table shows cases scored for every tool so far.']
         if error:
@@ -972,7 +993,7 @@ def write_reports(output, metadata, rows, error=None):
                 f1 = f"{total['f1']:.1%}"
         lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | {total['exact']:,} | "
                      f"{total['scope_unresolved']:,} | {found} | {reported} | {missed} | {extra} | {f1} |")
-    lines += ['', '## Dependency relations', '',
+    lines += ['', *scoring_coverage(totals), '', '## Dependency relations', '',
               '| Tool | Metric | Exact populations | Mismatches | Unresolved | Unsupported |',
               '| --- | --- | ---: | ---: | ---: | ---: |']
     for tool,metrics in relations.items():

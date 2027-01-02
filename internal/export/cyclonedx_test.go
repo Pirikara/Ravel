@@ -3,6 +3,7 @@ package export
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/Pirikara/Ravel/internal/model"
@@ -56,5 +57,47 @@ func TestImageOccurrenceUsesTheInstalledFilesOwnDigest(t *testing.T) {
 	c.Hashes[0].Content = "other"
 	if imageFileOccurrence(c) != nil {
 		t.Fatal("mismatched file digest")
+	}
+}
+
+func TestCycloneDXDependencyCoverage(t *testing.T) {
+	for _, tt := range []struct {
+		name, state, aggregate string
+		knownLeaf              bool
+	}{
+		{"complete", "complete_for_scope", "complete", true},
+		{"partial", "partial", "incomplete", false},
+		{"unknown", "unknown", "unknown", false},
+		{"legacy missing state", "", "unknown", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := model.Document{
+				Project: "sample", Coverage: model.Coverage{GraphState: tt.state},
+				Components: []model.Component{{ID: "leaf", Name: "leaf"}},
+				Edges:      []model.Edge{{From: "root", To: "leaf", Kind: "direct"}},
+			}
+			data, err := CycloneDX(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bom
+			if err := json.Unmarshal(data, &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Compositions) != 1 || out.Compositions[0].Aggregate != tt.aggregate ||
+				!slices.Equal(out.Compositions[0].Dependencies, []string{"leaf", "root"}) {
+				t.Fatalf("unexpected dependency coverage: %+v", out.Compositions)
+			}
+			if !slices.ContainsFunc(out.Dependencies, func(d dependency) bool {
+				return d.Ref == "root" && slices.Equal(d.DependsOn, []string{"leaf"})
+			}) {
+				t.Fatalf("known dependency lost: %+v", out.Dependencies)
+			}
+			if seen := slices.ContainsFunc(out.Dependencies, func(d dependency) bool {
+				return d.Ref == "leaf" && d.DependsOn != nil && len(d.DependsOn) == 0
+			}); seen != tt.knownLeaf {
+				t.Fatalf("explicit empty leaf: got %t, want %t", seen, tt.knownLeaf)
+			}
+		})
 	}
 }

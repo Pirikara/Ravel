@@ -427,6 +427,7 @@ def evaluate(root, reader, fault_path=None, corpus_commit=corpus.CORPUS_COMMIT):
     signatures, expectations, identical_inputs = defaultdict(list), defaultdict(list), defaultdict(list)
     stats = {'format': defaultdict(lambda: defaultdict(Counter)), 'ecosystem': defaultdict(lambda: defaultdict(Counter)),
              'metric': defaultdict(lambda: defaultdict(Counter))}
+    scope = {dimension: defaultdict(lambda: defaultdict(Counter)) for dimension in ('format', 'ecosystem')}
     for row in rows:
         cid = row['id']; case = cases[cid]
         corpus.need(row['state'] == 'completed' and row['descriptor_sha256'] == case['descriptor_sha256'], 'incomplete or changed case')
@@ -450,7 +451,15 @@ def evaluate(root, reader, fault_path=None, corpus_commit=corpus.CORPUS_COMMIT):
             corpus.need(len(populations) == len(measured['populations']), 'population count differs')
             for p, recorded in zip(populations, measured['populations']):
                 corpus.need(p['id'] == recorded['id'] and all(p.get(k) == recorded.get(k) for k in ['relations', 'origins']), 'metric replay differs')
-                observations = [('coordinates', p['coordinates']['coordinate_state'])]
+                scope_result = p['coordinates']
+                corpus.need(scope_result['out_of_scope'] == recorded['coordinates']['out_of_scope']
+                            and scope_result['unclassified'] == recorded['coordinates']['unclassified'],
+                            'scope replay differs')
+                for dimension, label in [('format', stratum), ('ecosystem', p['ecosystem'])]:
+                    counts = scope[dimension][label][tool]
+                    for field in ('out_of_scope', 'unclassified'):
+                        counts[field] += len(scope_result[field])
+                observations = [('coordinates', scope_result['coordinate_state'])]
                 observations += [(m, v['state']) for key in ['relations', 'origins'] for m, v in p.get(key, {}).items()]
                 for metric, state in observations:
                     stats['format'][stratum][tool+'/'+metric][state] += 1
@@ -513,7 +522,7 @@ def evaluate(root, reader, fault_path=None, corpus_commit=corpus.CORPUS_COMMIT):
             'catalog_sha256': metadata['catalog_sha256'], 'interaction_models_sha256': corpus.digest(root/'interaction-models.json'),
             'authored_cases': len(cases), 'observed_images_excluded': excluded['observed_image'],
             'runtime_only_cases_excluded': excluded['runtime_only'], 'case_summaries': summaries,
-            'stratified': stats, 'coordinate_macro_by_population': macro,
+            'stratified': stats, 'scope_records_by_population': scope, 'coordinate_macro_by_population': macro,
             'symptom_groups': [v for v in signatures.values()],
             'identical_expected_files': [v for v in expectations.values() if len(v) > 1],
             'identical_input_files': [v for v in identical_inputs.values() if len(v) > 1],

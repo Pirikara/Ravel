@@ -30,7 +30,9 @@ func TestConditionalExportsPreserveVariantRolesAndContainment(t *testing.T) {
 	if err := json.Unmarshal(cdx, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Compositions) != 1 || out.Compositions[0].Aggregate != "incomplete" || !slices.Equal(out.Compositions[0].Dependencies, []string{"a"}) {
+	if len(out.Compositions) != 2 ||
+		out.Compositions[0].Aggregate != "incomplete" || !slices.Equal(out.Compositions[0].Dependencies, []string{"a"}) ||
+		out.Compositions[1].Aggregate != "complete" || !slices.Equal(out.Compositions[1].Dependencies, []string{"archive", "b", "root"}) {
 		t.Fatal("unexpected completeness", out.Compositions)
 	}
 	for _, d := range out.Dependencies {
