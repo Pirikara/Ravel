@@ -106,8 +106,8 @@ def versions():
             groups.append(f'{name} ({op} {b})')
             if ok:
                 expected.append(dependency(name))
-    print(f'- バージョン条件 {len(groups)} 件。' +
-          ('dpkg コマンドでも照合しました。' if dpkg else 'dpkg コマンドとの追加照合は未実施です。'))
+    print(f'- Version constraints: {len(groups)}. ' +
+          ('Cross-checked with the dpkg command.' if dpkg else 'The dpkg command cross-check was skipped.'))
     return 'versions', [package('app', 'Depends: '+', '.join(groups)), *packages], expected
 
 
@@ -181,7 +181,7 @@ def exercise(cli, verifier, root):
                   'Multi-Arch: unknown']:
         experiment.scan(cli, source, subject, package('app', extra).encode())
         report(verifier, source, subject, 'unsupported')
-    print(f'- dpkg 依存グラフの照合に成功。目録を維持した改変 {rejected} 件をすべて検出しました。')
+    print(f'- dpkg dependency graph checks passed. All {rejected} changes that preserved the inventory were detected.')
 
 
 if __name__ == '__main__':

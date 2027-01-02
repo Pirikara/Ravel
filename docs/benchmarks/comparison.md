@@ -248,7 +248,7 @@ the omission and the empty assertion is marked `scope_unresolved`.
 Input-record graphs, edge conditions, runtime activation, and physical
 placement remain unscored in this comparison. A coordinate match can therefore
 coexist with missing or extra relation assertions. Each difference is retained
-in JSON and the Japanese report; existing raw producer output remains available.
+in JSON and the report. The raw producer output remains available.
 
 ## Status-aware origin comparison
 

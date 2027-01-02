@@ -127,7 +127,7 @@ func compareReport(ctx context.Context, s sample, verifier, profile, root, doc s
 			len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != "dpkg_missing" {
 			return fmt.Errorf("expected a missing dpkg database on %s", s.pin)
 		}
-		fmt.Printf("- %s %s は dpkg DB なし。空目録として合格させていません。\n", s.repo, s.platform)
+		fmt.Printf("- %s %s has no dpkg database. Skipped without awarding a pass for an empty inventory.\n", s.repo, s.platform)
 		return nil
 	}
 	if report.Status != "verified" {
@@ -140,7 +140,7 @@ func compareReport(ctx context.Context, s sample, verifier, profile, root, doc s
 			report.Counts.Edges != expected.installed {
 			return fmt.Errorf("dpkg status or installed inventory differs on %s", s.pin)
 		}
-		fmt.Printf("- %s %s の最終 dpkg DB と SBOM が一致（%d 件、証拠と所属関係を含む）\n", s.repo, s.platform, expected.installed)
+		fmt.Printf("- %s %s: SBOM matches the final dpkg database (%d records, including evidence and ownership).\n", s.repo, s.platform, expected.installed)
 		return nil
 	}
 	if profile == "oci-layout-identity-v1" {
@@ -163,10 +163,10 @@ func compareReport(ctx context.Context, s sample, verifier, profile, root, doc s
 		if err := compareFilesystem(local, report.FinalFilesystem); err != nil {
 			return err
 		}
-		fmt.Printf("- %s %s の最終ファイル構成が一致（%d パス）\n", s.repo, s.platform, report.Counts.Paths)
+		fmt.Printf("- %s %s: final filesystem inventory matched (%d paths).\n", s.repo, s.platform, report.Counts.Paths)
 		return nil
 	}
-	fmt.Printf("- %s %s の入力同一性と tar 目録が一致（%d 層、%d 件）\n", s.repo, s.platform, len(report.TarInventory), members)
+	fmt.Printf("- %s %s: input identity and tar inventory matched (%d layers, %d entries).\n", s.repo, s.platform, len(report.TarInventory), members)
 	return nil
 }
 

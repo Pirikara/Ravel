@@ -107,8 +107,8 @@ func TestBenchmarkExports(t *testing.T) {
 		})
 	}
 	if !t.Failed() {
-		msg := fmt.Sprintf("CycloneDX 1.7・SPDX 2.3 のスキーマ、依存関係、部品ごとの PURL を %d 件で照合しました。うち %d 件に条件付きの宣言が計 %d 本ありました。", len(results.Cases), withConditions, declarations)
-		msg += fmt.Sprintf(" Ravel JSON の PURL %d 件は読み取りと再出力で同じ表記になりました。", identifiers)
+		msg := fmt.Sprintf("Checked the CycloneDX 1.7 and SPDX 2.3 schemas, dependency relationships, and component PURLs in %d cases. %d of those cases contained %d conditional declarations in total.", len(results.Cases), withConditions, declarations)
+		msg += fmt.Sprintf(" All %d Ravel JSON PURLs were preserved when read and written back.", identifiers)
 		t.Log(msg)
 		if err := os.WriteFile(filepath.Join(dir, "exports.md"), []byte(msg+"\n"), 0o600); err != nil {
 			t.Fatal(err)

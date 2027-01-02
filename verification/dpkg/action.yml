@@ -77,21 +77,21 @@ runs:
       run: |
         {
           if [[ "$MODE" == full ]]; then
-            echo '## dpkg 実データと性能'
+            echo '## Real dpkg data and performance'
             if [[ "${{ steps.acceptance.outcome }}" == success ]]; then
               cat "$RUNNER_TEMP/dpkg-acceptance.txt"
             else
-              echo '実データと性能の検査は未完了です。'
+              echo 'Real-data and performance checks did not complete.'
             fi
           else
-            echo '実データと性能の測定は手動 CI とリリースで実行します。'
+            echo 'Real-data and performance checks run in manual CI and release workflows.'
           fi
-          echo '## dpkg 収集処理に意図的に入れた誤りの検出'
+          echo '## Fault detection in dpkg inventory collection'
           if [[ "${{ steps.effectiveness.outcome }}" == success ]]; then
             sed 's/^/- /' "$RUNNER_TEMP/dpkg-effects.txt"
             echo
-            echo 'PR と main は代表例、手動 CI とリリースは全変更を検査します。手動 CI とリリースでは固定した10件の DB にも各変更を適用します。'
+            echo 'Pull requests and main run a representative subset. Manual CI and release workflows check all faults and apply each one to 10 fixed databases.'
           else
-            echo '全検査の成功を確認できませんでした。実行ログを確認してください。'
+            echo 'Could not confirm that all checks passed. See the execution logs.'
           fi
         } >> "$GITHUB_STEP_SUMMARY"

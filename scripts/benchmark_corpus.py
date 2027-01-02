@@ -1074,14 +1074,15 @@ def write_reports(output, metadata, rows, setup_error=None):
     if setup_error:
         result['setup_error'] = setup_error
     dump(output/'results.json', result)
-    lines = ['# Ravel SBOMベンチマーク', '',
+    lines = ['# Ravel SBOM benchmark', '',
              '- Corpus: `Pirikara/sbom-benchmark@'+cell(metadata.get('corpus_commit', 'unknown'))+'`',
              '- Ravel source: `'+cell(metadata.get('ravel_commit', 'unknown'))+'`',
-             '- 実行するのはRavelのみ。対象のプログラム・oracleコマンド・corpus内のコードは実行しません。',
-             '- 走査上限: 2 CPU・RAM/swap合計1GiB。これはピークメモリの実測値ではありません。',
-             '- 判定は各populationの名前・版、指定されたedge／取得元／source record／空集合・否定系と、明記されたリポジトリのランタイム宣言を採点します。',
-             '- 実イメージの既知母集団と自作fixtureを区別し、総合精度には換算しません。', '',
-             '状態: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
+             '- Ravel is the only scanner used. The benchmark does not execute target programs, oracle commands, or corpus code.',
+             '- Scan limits: 2 CPUs and 1 GiB of combined RAM and swap. Peak memory use is not measured here.',
+             '- The benchmark scores package names and versions per population, specified dependency edges, origins, '
+             'source records, empty inventories, negative assertions, and explicit repository runtime declarations.',
+             '- Known populations from real images are reported separately from authored fixtures. No overall accuracy score is calculated.', '',
+             'Case outcomes: '+', '.join(cell(k)+'='+str(v) for k,v in sorted(counts.items())), '']
     checks = [(r['id'], p['ecosystem'], p['metrics']['purls']) for r in rows
               for p in r.get('populations', []) if 'purls' in p.get('metrics', {})]
     if checks:
@@ -1095,15 +1096,15 @@ def write_reports(output, metadata, rows, setup_error=None):
                 unscored[family] += m['unscored']
             reasons.update(d['reason'] for d in m['differences'])
         matched = sum(m['matched'] for _, _, m in checks)
-        lines += ['## PURL（人工入力・Ravel JSON）', '',
-                  f'{len(scored)} ケースで {matched}/{required + forbidden} 件一致。'
-                  f'付与必須 {required} 件、付与しないことを確認する対象 {forbidden} 件。',
-                  '入力レコードの正解がある場合はレコード単位、それ以外は名前と版の組ごとに照合します。']
+        lines += ['## PURL checks (authored fixtures, Ravel JSON)', '',
+                  f'Matched {matched}/{required + forbidden} PURL assertions across {len(scored)} cases '
+                  f'({required} required PURLs and {forbidden} expected absences).',
+                  'Checks use individual source records when the fixture defines them, and name/version pairs otherwise.']
         if reasons:
-            lines.append('不一致の内訳 ' + ', '.join(f'{k}={v}' for k, v in sorted(reasons.items())))
+            lines.append('Mismatch reasons: ' + ', '.join(f'{k}={v}' for k, v in sorted(reasons.items())))
         if unscored:
-            lines.append(f'期待値未定義のため不合格 {sum(unscored.values())} 件（' +
-                         '、'.join(f'{k} {v}' for k, v in sorted(unscored.items())) + '）。')
+            lines.append(f'Failed for lack of an expectation: {sum(unscored.values())} (' +
+                         ', '.join(f'{k}: {v}' for k, v in sorted(unscored.items())) + ').')
         lines.append('')
     for metric, label in [('runtime_requirements', 'Ravel JSON'), ('cyclonedx_runtime_requirements', 'CycloneDX')]:
         scores = [p['metrics'][metric] for r in rows for p in r.get('populations', []) if metric in p.get('metrics', {})]
@@ -1111,38 +1112,41 @@ def write_reports(output, metadata, rows, setup_error=None):
             matched = sum(m['matched'] for m in scores)
             expected = sum(m['expected'] for m in scores)
             exact = sum(not (m['missing'] or m['extra'] or m['unclassified_records']) for m in scores)
-            lines.append(f'{label} のランタイム宣言は {exact}/{len(scores)} ケースで完全一致、正解レコードは {matched}/{expected} 件一致。')
+            lines.append(f'{label} runtime declarations: {exact}/{len(scores)} cases matched exactly '
+                         f'and {matched}/{expected} expected records matched.')
     for metric, label in [('installed_runtimes', 'Ravel JSON'), ('cyclonedx_installed_runtimes', 'CycloneDX')]:
         installed = [p['metrics'][metric] for row in rows for p in row.get('populations', [])
                      if metric in p.get('metrics', {})]
         if installed:
             matched = sum(m['matched'] for m in installed)
             expected = sum(m['expected'] for m in installed)
-            lines.append(f'{label} の実イメージ内のランタイム・ツールチェーンは {matched}/{expected} 件一致。')
+            lines.append(f'{label} runtimes and toolchains in real images: {matched}/{expected} matched.')
     tool_metrics = {'java-compiler', 'dotnet-sdks', 'dotnet-frameworks'}
     for prefix, label in [('', 'Ravel JSON'), ('cyclonedx_', 'CycloneDX')]:
         selected = [p for row in rows for p in row.get('populations', [])
                     if set(p.get('metrics', {})) & {prefix + key for key in tool_metrics}]
         if selected:
             exact = sum(p['status'] == 'passed' for p in selected)
-            lines.append(f'{label} のコンパイラー・SDK・共有フレームワーク一覧は {exact}/{len(selected)} 組で完全一致（空の一覧を含む）。')
+            lines.append(f'{label} compiler, SDK, and shared framework inventories: {exact}/{len(selected)} '
+                         'matched exactly, including empty inventories.')
     for row in rows:
         for p in row.get('populations', []):
             if 'workload_images' in p.get('metrics', {}):
                 m = p['metrics']['workload_images']
-                lines.append(f"Kubernetes の宣言と解決済みイメージの対応は {m['matched']}/{m['expected']} 件一致。余分な対応は {len(m['extra'])} 件。")
+                lines.append(f"Kubernetes declarations matched {m['matched']}/{m['expected']} resolved image mappings. "
+                             f"Extra mappings: {len(m['extra'])}.")
     if metadata.get('interrupted'):
-        lines += ['走査が中断されました。ケースごとに最後に保存された状態を表示しています。', '']
+        lines += ['The scan was interrupted. The table shows the last saved state for each case.', '']
     if setup_error:
-        lines += ['セットアップ失敗: '+cell(setup_error), '']
-    lines += ['| ケース | 種別 | 状態 | 名前・版の一致 / 既知数 | 走査秒 |',
+        lines += ['Setup failed: '+cell(setup_error), '']
+    lines += ['| Case | Category | Status | Name/version matches / Known | Scan time (s) |',
               '| --- | --- | --- | ---: | ---: |']
     for row in rows:
         recall = [p.get('metrics', {}).get('coordinate_recall') for p in row.get('populations', [])]
         recall = [r for r in recall if r]
-        matching = str(sum(r['matched'] for r in recall))+' / '+str(sum(r['expected'] for r in recall)) if recall else '未採点'
+        matching = str(sum(r['matched'] for r in recall))+' / '+str(sum(r['expected'] for r in recall)) if recall else 'Not scored'
         if not recall and any('empty_inventory' in p.get('metrics', {}) for p in row.get('populations', [])):
-            matching = '空集合を検証'
+            matching = 'Empty inventory check'
         lines.append('| '+' | '.join(map(cell, [row['id'], row['category'], row['status'], matching,
                      row.get('scan', {}).get('seconds', '-')]))+' |')
     for row in rows:
@@ -1159,17 +1163,17 @@ def write_reports(output, metadata, rows, setup_error=None):
                 continue
             lines.append('- '+cell(pop['id'])+': '+cell(pop['status']))
             if pop.get('unsupported'):
-                lines.append('  - 未対応: '+cell(pop['unsupported']))
+                lines.append('  - Unsupported: '+cell(pop['unsupported']))
             if pop.get('unclassified_components'):
-                lines.append('  - 閉じた母集団の未分類レコード: '+cell(pop['unclassified_components']))
+                lines.append('  - Unclassified records in a closed population: '+cell(pop['unclassified_components']))
             for metric, detail in pop.get('metrics', {}).items():
                 for key in ['differences', 'missing', 'extra', 'found', 'missing_origins', 'extra_origins', 'unlocated_components', 'unclassified_scopes', 'unclassified_replacements', 'unclassified_records']:
                     if detail.get(key):
                         lines.append('  - '+cell(metric)+' '+key+': '+cell(detail[key]))
         if row.get('scan', {}).get('exit'):
-            lines.append('- 走査の終了コード: '+str(row['scan']['exit'])+'。詳細はケースのscan.logを参照。')
-    lines += ['', '未実行・未対応・準備失敗・走査失敗・差分を合格へ読み替えません。',
-              '入力アーカイブは一時領域から削除し、SBOM・ログ・実行条件・このレポートをArtifactに残します。']
+            lines.append(f"- Scan exit code: {row['scan']['exit']}. See the case's `scan.log` for details.")
+    lines += ['', 'Cases that did not run, unsupported cases, setup or scan failures, and mismatches do not count as passes.',
+              'Input archives are removed from temporary storage. The artifact retains SBOMs, logs, run settings, and this report.']
     temp = output/'report.md.tmp'
     temp.write_text('\n'.join(lines)+'\n')
     temp.replace(output/'report.md')

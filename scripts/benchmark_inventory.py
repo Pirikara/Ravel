@@ -64,14 +64,14 @@ def main():
     rows = check_results(corpus.load_corpus(args.corpus.resolve()), args.output, args.corpus_commit)
     failed = [r for r in rows if r['differences']]
     corpus.dump(args.output/'inventory.json', {'cases': rows})
-    print('### 入力全体のパッケージ名と版の照合\n')
+    print('### Whole-input package name and version checks\n')
     if not rows:
-        print('今回の選択にパッケージの正解を持つ人工ケースはありません。')
+        print('The selection contains no authored cases with package expectations.')
         return 0
-    print(f'人工ケース **{len(rows)-len(failed)}/{len(rows)}件** が一致しました。'
-          '宣言と復元結果をまとめて照合し、版不明の余分な部品も検査します。')
+    print(f'**{len(rows)-len(failed)}/{len(rows)} authored cases** matched. '
+          'This compares declared and resolved records together and checks for extra components with unknown versions.')
     for r in failed:
-        print(f"- `{r['id']}` の差分は inventory.json に記録しました。")
+        print(f"- Differences for `{r['id']}` are recorded in `inventory.json`.")
     return int(bool(failed))
 
 

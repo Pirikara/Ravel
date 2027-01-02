@@ -645,7 +645,7 @@ class InputTests(unittest.TestCase):
         self.assertEqual(result['states'], {'scan_error': 1, 'not_run': 1})
         text = (self.root/'report.md').read_text()
         self.assertIn('137', text)
-        self.assertIn('未採点', text)
+        self.assertIn('Not scored', text)
 
     def test_failed_case_does_not_stop_batch_or_return_success(self):
         self.fixture()
@@ -746,7 +746,7 @@ class InputTests(unittest.TestCase):
         result = benchmark.read_json(self.root/'results.json')
         self.assertEqual(result['states'], {'running': 1, 'passed': 1, 'not_run': 1})
         self.assertTrue(result['metadata']['interrupted'])
-        self.assertIn('走査が中断', (self.root/'report.md').read_text())
+        self.assertIn('The scan was interrupted', (self.root/'report.md').read_text())
         benchmark.dump(self.root/'0'/'case-results.json', rows[2])
         with self.assertRaisesRegex(benchmark.CorpusError, 'identity'):
             benchmark.recover_parallel(self.root)

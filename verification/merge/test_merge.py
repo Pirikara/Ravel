@@ -163,8 +163,8 @@ def check_graphs(valid, inputs, candidate):
     require(len(decisions) == len(batch), 'missing Lean decision')
     for (label, expected, _), actual in zip(batch, decisions):
         require(actual is expected, f'{label} expected {expected}, got {actual}')
-    print(f'- Ravel JSON で正常な結合 {len(valid)} 件を受理し、グラフと対応付けの誤り '
-          f'{len(batch) - len(valid)} 件、付随情報の誤り {rejected} 件を検出しました。')
+    print(f'- Ravel JSON accepted {len(valid)} valid merges and detected '
+          f'{len(batch) - len(valid)} graph and mapping errors and {rejected} metadata errors.')
 
 
 def check_exports(doc, merge, paths):
@@ -205,7 +205,7 @@ def check_exports(doc, merge, paths):
                 row[field] = old
             else:
                 raise AssertionError(f'{fmt} accepted altered {field}')
-        print(f'- {fmt} の出力を照合し、意図的に変更した {len(corruptions)} 件をすべて検出しました。')
+        print(f'- Checked {fmt} exports and detected all {len(corruptions)} injected errors.')
 
 
 def exercise(cli, work):
@@ -280,7 +280,7 @@ def exercise(cli, work):
             except Mismatch as error:
                 raise Mismatch(f'{name} {fmt} {error}') from error
     check_graphs(valid, docs, candidate)
-    print(f'- npm v3 と別入力を組み合わせた {len(PAIRS)} 件で、両形式への変換結果と損失件数を確認しました。')
+    print(f'- For {len(PAIRS)} pairs of npm v3 and another input, checked both export formats and their loss counts.')
     check_exports(candidate, merge, paths)
     for fmt, check in EXPORTS:
         # A complete graph must also describe its leaves.

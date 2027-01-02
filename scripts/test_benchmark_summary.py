@@ -31,11 +31,11 @@ class SummaryTests(unittest.TestCase):
             (self.root/(name+'.hex')).write_text('01 02\n'+'0'*64+'\n')
         graphs = report.load_graphs(self.root, expanded=False)
         text = '\n'.join(report.regular_report(graphs, self.root))
-        self.assertIn(f"{12*len(report.MODES)}件すべて合格", text)
-        self.assertIn('到達判定 128', text)
-        self.assertNotIn('再生成に成功', text)
-        self.assertIn('計 256 出力', text)
-        self.assertNotIn('種類すべて検出', text)
+        self.assertIn(f"All {12*len(report.MODES):,} inputs passed", text)
+        self.assertIn('128 reachability checks', text)
+        self.assertNotIn('regeneration succeeded', text)
+        self.assertIn('for 256 outputs', text)
+        self.assertNotIn('Generated fault checks', text)
         (self.root/'TestGoSelection.json').unlink()
         with self.assertRaises(ValueError):
             report.load_graphs(self.root, expanded=False)
@@ -65,14 +65,14 @@ class SummaryTests(unittest.TestCase):
                                      'inventory_mismatches': [], 'inventory_differences': {}})
         summary = analysis.mutation_summary(source)
         text = '\n'.join(report.mutation_overview(summary, graphs) + analysis.mutation_report(summary))
-        self.assertIn('1 / 3 種類を検出', text)
-        self.assertIn('2 / 3 種類を検出', text)
+        self.assertIn('1 / 3 faults detected', text)
+        self.assertIn('2 / 3 faults detected', text)
         self.assertIn('bun-silent-orphans', text)
-        self.assertIn('同じ変更を生成テストでは検出', text)
-        self.assertIn('0 / 1 | 0 / 1 | 0 / 1 | **未検出**', text)
-        self.assertNotIn('同じ変更を生成テストでは検出', '\n'.join(report.mutation_overview(summary)))
+        self.assertIn('The generated tests detected this fault', text)
+        self.assertIn('0 / 1 | 0 / 1 | 0 / 1 | **Missed**', text)
+        self.assertNotIn('The generated tests detected this fault', '\n'.join(report.mutation_overview(summary)))
         summary['faults'][-1]['id'] = 'classic-dev-scope'
-        self.assertNotIn('同じ変更を生成テストでは検出', '\n'.join(report.mutation_overview(summary, graphs)))
+        self.assertNotIn('The generated tests detected this fault', '\n'.join(report.mutation_overview(summary, graphs)))
 
     def test_inventory_witness_does_not_count_as_a_native_or_diagnostic_detection(self):
         fault = {'id': 'nuget-unlinked-project', 'mode': 'test', 'state': 'survived',
@@ -83,8 +83,8 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((summary['detected'], summary['with_diagnostics'], summary['combined_detected']), (0, 0, 1))
         self.assertEqual(summary['minimum_combined_witnesses'], ['x'])
         text = '\n'.join(report.mutation_overview(summary) + analysis.mutation_report(summary))
-        self.assertIn('0 / 1 | 1 / 1 | 対象外 | 入力全体で検出', text)
-        self.assertNotIn('未検出', text)
+        self.assertIn('0 / 1 | 1 / 1 | Not checked | Detected by whole-input checks', text)
+        self.assertNotIn('**Missed**', text)
         fault['killed_by'] = ['x']
         self.assertEqual(analysis.mutation_summary({'state': 'completed', 'faults': [fault]})['combined_detected'], 1)
 
@@ -92,9 +92,9 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(analysis.mutation_exit_code({'state': 'not_run'}), 0)
         self.assertEqual(analysis.mutation_exit_code({'state': 'invalid_experiment'}), 2)
         text = '\n'.join(report.mutation_overview({'state': 'not_run'}))
-        self.assertIn('未検証', text)
+        self.assertIn('did not test detection of injected faults', text)
         self.assertNotIn('0 / 0', text)
-        self.assertNotIn('合格', text)
+        self.assertNotIn('passed', text)
 
     def test_required_detection_cannot_be_replaced_by_an_experimental_one(self):
         self.assertTrue(analysis.REQUIRED_DETECTIONS <= benchmark_faults.FAULTS.keys())
@@ -108,7 +108,7 @@ class SummaryTests(unittest.TestCase):
         summary = analysis.mutation_summary(source)
         self.assertEqual(analysis.mutation_exit_code(summary), 0)
         self.assertEqual(summary['faults'][0]['detected_by'], ['diagnostic'])
-        self.assertIn('重複を除いた変更IDは45種類', '\n'.join(report.mutation_overview(summary, graphs)))
+        self.assertIn('45 distinct fault IDs in total', '\n'.join(report.mutation_overview(summary, graphs)))
         rows.append(dict(rows[0], id='experiment', diagnostic_mismatches=[]))
         self.assertEqual(analysis.mutation_exit_code(analysis.mutation_summary(source)), 0)
         rows[0]['diagnostic_mismatches'] = []
@@ -117,6 +117,6 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(summary['combined_detected'], changed['combined_detected'])
         self.assertEqual(changed['missing_required_detections'], [rows[0]['id']])
         self.assertEqual(analysis.mutation_exit_code(changed), 1)
-        self.assertIn('回帰検査に失敗', '\n'.join(report.mutation_overview(changed, graphs)))
+        self.assertIn('Regression check failed', '\n'.join(report.mutation_overview(changed, graphs)))
         rows.pop(0)
         self.assertEqual(analysis.mutation_exit_code(analysis.mutation_summary(source)), 1)

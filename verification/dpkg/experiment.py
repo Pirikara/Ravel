@@ -212,16 +212,17 @@ def summarize(rows):
     fixed_missed = [r['label'] for r in tests if not any(reason == 'mismatch' for _, reason in r['fixed'])]
     old_missed = sorted(set(missed) & set(fixed_missed))
     count = len(tests)
-    print(f'Go の対象テストで {count-len(missed)}/{count} 種類、固定正例の照合で {count-len(fixed_missed)}/{count} 種類を検出。')
-    print(f'どちらでも誤出力を検出できなかった変更は {len(old_missed)} 種類。' + ', '.join(old_missed))
+    print(f'The targeted Go tests detected {count-len(missed)}/{count} faults. '
+          f'Checks against fixed positive fixtures detected {count-len(fixed_missed)}/{count}.')
+    print(f'Faults missed by both checks: {len(old_missed)}.' + (f" {', '.join(old_missed)}" if old_missed else ''))
     scans = sum(reason == 'scan_error' for r in tests for _, reason in r['fixed'])
     go_scans = sum(len(r['goScanErrors']) for r in tests)
-    print(f'スキャン失敗（Go 統合テスト {go_scans} 件、固定正例 {scans} 件）は検出数から除いています。')
-    for key, title in [('reference', 'Go 参照実装'), ('verifier', '独立検証器')]:
+    print(f'Scan failures do not count as detections ({go_scans} in Go integration tests, {scans} in fixed positive fixtures).')
+    for key, title in [('reference', 'Go reference implementation'), ('verifier', 'Independent verifier')]:
         hits = sum(any(d['case'] == r['trigger'] and d['tableRejected'] and d[key]
                        for d in r['documents']) for r in tests)
-        print(f'{title}が指定の誤出力を拒否したのは {hits}/{count} 種類。')
-    print(f"変更なしの CLI の照合は {len(rows[0]['documents'])} 件。各変更の検出には専用の入力も使います。")
+        print(f'{title}: rejected the designated incorrect output for {hits}/{count} faults.')
+    print(f"Checked {len(rows[0]['documents'])} outputs from the unchanged CLI. Each fault also has a targeted input.")
 
 
 def main():
@@ -278,7 +279,7 @@ def main():
             print(label, row['errors'] or 'ok', file=sys.stderr, flush=True)
     summarize(rows)
     if 'altered' in report:
-        print('直接変更した文書 36 件と、順序と ID だけを変えた正常例 1 件を照合しました。')
+        print('Checked 36 directly modified documents and one valid document with only its order and IDs changed.')
     baseline.require(not any(row['errors'] for row in rows), 'effectiveness checks failed')
 
 
