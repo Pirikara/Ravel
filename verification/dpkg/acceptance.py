@@ -152,18 +152,19 @@ def main():
                 item.update(status=doc['status'], subjectSha256=doc['subject']['sha256'],
                             graphProfile=graph['profile'], graphRevision=graph['specRevision'],
                             graphStatus=graph['status'], dependencyEdges=edges)
-                print(f"- {entry['id']}　{len(rows)} 記録、依存関係 {edges} 本が一致", flush=True)
-            print(f"\n実データ {len(entries)}/{len(entries)} 件、計 {sum(e['installed'] for e in entries)} 記録が一致。")
-            print(f"依存グラフ（ドラフト）計 {sum(x['dependencyEdges'] for x in report['snapshots'])} 本が一致。")
-            print('\n以下は目録のみの負荷試験です。')
-            print('\n|記録数|対象|p95 秒|最大観測 RSS (MiB)|\n|---:|---|---:|---:|')
+                print(f"- {entry['id']}: {len(rows)} records and {edges} dependency edges matched.", flush=True)
+            print(f"\nReal data: {len(entries)}/{len(entries)} snapshots matched, totaling {sum(e['installed'] for e in entries)} records.")
+            print(f"Dependency graph (draft): {sum(x['dependencyEdges'] for x in report['snapshots'])} edges matched.")
+            print('\nPerformance measurements below cover inventory only.')
+            print('\n| Records | Operation | p95 (s) | Maximum observed RSS (MiB) |\n|---:|---|---:|---:|')
             for count, width in LOADS:
                 result = load_test(cli, verifier, work, count, width)
                 report['measurements'].append(result)
                 for key in ('scan', 'verifier'):
                     m = result[key]
                     print(f"|{count}|{key}|{m['p95Seconds']:.3f}|{m['maxRSSBytes']/2**20:.1f}|")
-            print(f'\n各{REPEATS}回。親子の RSS を約5 ms間隔で合算。目標は検証器で2秒、256 MiB以内。')
+            print(f'\n{REPEATS} runs per measurement. Combined parent and child RSS was sampled about every 5 ms. '
+                  'Verifier targets are at most 2 seconds and 256 MiB.')
             for result in report['measurements']:
                 if not result['withinTarget']:
                     print(f"::warning::{result['rows']} records exceeded a provisional performance target")

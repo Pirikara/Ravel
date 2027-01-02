@@ -15,11 +15,11 @@ class GoSummaryTests(unittest.TestCase):
             dict(Package='a', Action='fail', Elapsed=5),
         ]
         text = '\n'.join(summary(events))
-        self.assertIn('成功 1、失敗 1、スキップ 0', text)
-        self.assertIn('子テストを含む 1件', text)
+        self.assertIn('Top-level tests: 1 passed, 1 failed, 0 skipped', text)
+        self.assertIn('Skipped tests and subtests (1)', text)
         self.assertIn('requires &lt;tool&gt;', text)
         self.assertNotIn('unrelated', text)
-        self.assertLess(text.index('2.00秒'), text.index('1.50秒'))
+        self.assertLess(text.index('2.00 s'), text.index('1.50 s'))
 
     def test_image_export_pairs_and_mutations_are_separate(self):
         base = dict(Package='github.com/Pirikara/Ravel/integration', Test='TestOCIExportOccurrencePreservation')
@@ -33,5 +33,5 @@ class GoSummaryTests(unittest.TestCase):
             dict(base, Action='output', Package='other', Output='sample.go:42: OCI export pair verified'),
         ]
         text = '\n'.join(summary(events))
-        self.assertIn('入力は 1 件', text)
-        self.assertIn('成功 1 件、失敗 1 件、スキップ 1 件', text)
+        self.assertIn('loss-count checks in both CycloneDX and SPDX: 1', text)
+        self.assertIn('1 passed, 1 failed, 1 skipped', text)

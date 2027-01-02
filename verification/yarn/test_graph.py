@@ -321,6 +321,6 @@ if __name__ == '__main__':
     if not result.wasSuccessful():
         raise SystemExit(1)
     counts = GraphTest.totals
-    print(f"Yarn Berry 依存グラフ（ドラフト） 正常 {counts['verified']}、改変拒否 {counts['mismatch']}、"
-          f"不正入力 {counts['invalid_input']}、対象外 {counts['unsupported']}。"
-          "パッチ版と元の版の取り違え、余分な peer 依存、到達できる依存先の欠落を確認。")
+    print(f"Yarn Berry dependency graphs (draft): {counts['verified']} verified, {counts['mismatch']} altered reports rejected, "
+          f"{counts['invalid_input']} invalid inputs, {counts['unsupported']} unsupported. "
+          "Checked patched vs. original versions, extra peer dependencies, and missing reachable targets.")

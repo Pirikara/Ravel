@@ -213,9 +213,9 @@ class PURLTests(unittest.TestCase):
             corpus.write_reports(out, {}, [{'id': 'example', 'category': 'authored-contract',
                                             'status': 'mismatch', 'populations': [failed, negative, skipped]}])
             report = (out/'report.md').read_text()
-            self.assertIn('1/2 件一致', report)
+            self.assertIn('Matched 1/2 PURL assertions', report)
             self.assertIn('wrong_purl', report)
-            self.assertIn('期待値未定義のため不合格 1 件', report)
+            self.assertIn('Failed for lack of an expectation: 1', report)
             self.assertIn('undefined_expectation', report)
 
     def test_same_coordinate_must_be_correct_on_each_occurrence(self):

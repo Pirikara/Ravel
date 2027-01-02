@@ -105,7 +105,7 @@ measurements of peak memory or representative performance benchmarks.
 
 ## Read the result
 
-The run's summary contains a Japanese report. Download the
+The run's summary contains the benchmark report. Download the
 `sbom-benchmark-<run-id>-<attempt>` artifact for:
 
 - `results.json`: execution identities, case and population states, metric

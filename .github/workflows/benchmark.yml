@@ -130,7 +130,7 @@ jobs:
           go test -count=1 -p 2 ./integration -run "$checks"
           cat "$RAVEL_BENCHMARK_RESULTS_DIR/exports.md" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$BENCHMARK_SUITE" == all && -z "$BENCHMARK_CASE" ]]; then
-            echo '共有ケースとは別に、Go のローカル置換を含むバイナリを生成し、OCI とディレクトリの両方で依存先・置換先・出力形式を確認しました。' >> "$GITHUB_STEP_SUMMARY"
+            echo 'A separate check built a Go binary with a local module replacement and verified dependencies, replacement targets, and exports for both OCI and directory inputs.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Check the whole inventory against the comparison projection
         run: |
@@ -154,7 +154,7 @@ jobs:
           if test -f "$RUNNER_TEMP/ravel-benchmark-results/report.md"; then
             cat "$RUNNER_TEMP/ravel-benchmark-results/report.md" >> "$GITHUB_STEP_SUMMARY"
           else
-            printf 'ベンチマークの走査に到達しませんでした。セットアップ・ビルドのログを確認してください。\n' \
+            printf 'The benchmark stopped before scanning. See the setup and build logs.\n' \
               >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7.0.2

@@ -276,6 +276,6 @@ if __name__ == '__main__':
     if not run.result.wasSuccessful():
         raise SystemExit(1)
     counts = Discovery.counts
-    print(f"固定 Git ツリーの入力選択は {counts['verified']} 件一致、改変 {counts['mismatch']} 件を拒否、"
-          f"対象外 {counts['unsupported']} 件、入力不正 {counts['invalid_input']} 件、判定保留 {counts['inconclusive']} 件。"
-          "27 種類のマネージャーを確認。パッケージの配置と証拠は対応する npm lock のみ照合。")
+    print(f"Input selection from fixed Git trees: {counts['verified']} verified, {counts['mismatch']} altered reports rejected, "
+          f"{counts['unsupported']} unsupported, {counts['invalid_input']} invalid inputs, {counts['inconclusive']} inconclusive. "
+          "Covers 27 managers. Package placement and evidence are checked only for supported npm lockfiles.")

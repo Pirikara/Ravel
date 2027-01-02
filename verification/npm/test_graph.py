@@ -172,5 +172,5 @@ if __name__ == '__main__':
     if not result.wasSuccessful():
         raise SystemExit(1)
     counts = GraphTest.totals
-    print(f"npm 依存グラフ（ドラフト） 正常 {counts['verified']}、改変拒否 {counts['mismatch']}、"
-          f"不正入力 {counts['invalid_input']}、対象外 {counts['unsupported']}。")
+    print(f"npm dependency graphs (draft): {counts['verified']} verified, {counts['mismatch']} altered reports rejected, "
+          f"{counts['invalid_input']} invalid inputs, {counts['unsupported']} unsupported.")

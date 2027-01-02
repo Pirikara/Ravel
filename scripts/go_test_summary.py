@@ -34,28 +34,29 @@ def summary(events):
             counts[action] += 1
             elapsed.append((event['Elapsed'], identifier))
     if image_pairs or image_mutations:
-        yield '## OCI イメージからの出力変換'
+        yield '## Exports from OCI images'
         yield ''
-        yield f'- CycloneDX と SPDX の両方で、Ravel JSON との照合と損失件数の検査を通過した入力は {image_pairs} 件です。'
-        yield '- 同じイメージの異なる入力形式を別に数えています。元のスキャンの検出精度はこの件数からは分かりません。'
-        yield (f"- 出力に意図的に加えた誤りの検査は成功 {image_mutations['pass']} 件、"
-               f"失敗 {image_mutations['fail']} 件、スキップ {image_mutations['skip']} 件です。")
+        yield (f'- Inputs that passed comparison with Ravel JSON and loss-count checks '
+               f'in both CycloneDX and SPDX: {image_pairs}.')
+        yield '- Different input formats for the same image count separately. The counts do not measure scan accuracy.'
+        yield (f"- Checks with injected export faults: {image_mutations['pass']} passed, "
+               f"{image_mutations['fail']} failed, {image_mutations['skip']} skipped.")
         yield ''
-    yield '## Goテストの実行状況'
+    yield '## Go test results'
     yield ''
-    yield f"親テスト単位で成功 {counts['pass']}、失敗 {counts['fail']}、スキップ {counts['skip']}。"
-    yield '所要時間の上位5件です。子テストの時間を含みます。'
+    yield f"Top-level tests: {counts['pass']} passed, {counts['fail']} failed, {counts['skip']} skipped."
+    yield 'Five slowest tests, including time spent in subtests:'
     yield ''
     for seconds, name in sorted(elapsed, reverse=True)[:5]:
-        yield f'- {seconds:.2f}秒 `{name}`'
+        yield f'- {seconds:.2f} s `{name}`'
     if skipped:
         yield ''
-        yield f'<details><summary>スキップしたテスト（子テストを含む {len(skipped)}件）</summary>'
+        yield f'<details><summary>Skipped tests and subtests ({len(skipped)})</summary>'
         yield ''
         for name, message in sorted(skipped)[:50]:
             yield f'- <code>{escape(name)}</code> <code>{escape(message)}</code>'
         if len(skipped) > 50:
-            yield '先頭50件のみ表示しています。'
+            yield 'Showing the first 50 entries.'
         yield ''
         yield '</details>'
 

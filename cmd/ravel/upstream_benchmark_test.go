@@ -186,7 +186,13 @@ func TestUpstreamRepositoryBenchmark(t *testing.T) {
 		delete(byID, issue.Scope)
 	}
 	if path := os.Getenv("RAVEL_UPSTREAM_BENCHMARK_SUMMARY"); path != "" && !t.Failed() {
-		s := fmt.Sprintf("### 上流リポジトリの補完（独立したオフライン検証）\n\n- 取得先URL・サブディレクトリ・根拠が一致 **%d/%d**\n- 別バージョンまたは別UUIDの情報を採用しなかった **%d/%d**\n- 既定レジストリを推定して取得し、実際の取得元と区別 **%d/%d**\n- GitHub Packages・社内レジストリでの外部照会 **0件**\n\n公開サービスの応答を模した固定データを使っています。共有コーパスの件数には含めません。\n", len(got.Development), len(cases), len(miss.Coverage.Issues), len(cases), len(inferred.Development), len(cases))
+		s := fmt.Sprintf("### Upstream repository enrichment (separate offline checks)\n\n"+
+			"- Repository URL, subdirectory, and evidence matched: **%d/%d**\n"+
+			"- Metadata for a different version or UUID was rejected: **%d/%d**\n"+
+			"- Inferred default registries were queried and distinguished from actual sources: **%d/%d**\n"+
+			"- External lookups for GitHub Packages and private registries: **0**\n\n"+
+			"These checks use fixed responses that simulate public services and are counted separately from the shared corpus.\n",
+			len(got.Development), len(cases), len(miss.Coverage.Issues), len(cases), len(inferred.Development), len(cases))
 		writeUpstreamInput(t, path, []byte(s))
 	}
 }

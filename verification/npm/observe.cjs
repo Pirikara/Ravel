@@ -93,11 +93,11 @@ async function main() {
       await observe(JSON.stringify({ lockfileVersion, packages: graph.packages }), null, graph)
     }
   }
-  console.log('Arborist の依存先・種別・未解決理由が合成ロック ' + graphs.length * 2 + ' 件で一致。')
+  console.log(`Arborist dependency targets, types, and unresolved reasons matched for ${graphs.length * 2} synthetic lockfiles.`)
   for (const [selector, type] of Object.entries(expected.selectors)) {
     assert.equal(npa.resolve('app', selector).type, type, selector)
   }
-  console.log('npm ' + expected.npm + ' でロック ' + locksChecked +
-    ' 件の再出力・配置と、依存指定 ' + Object.keys(expected.selectors).length + ' 件の分類が一致。')
+  console.log(`npm ${expected.npm}: matched ${locksChecked} lockfile round trips and package placements, ` +
+    `and ${Object.keys(expected.selectors).length} dependency selector classifications.`)
 }
 main().catch(err => { console.error(err); process.exitCode = 1 })

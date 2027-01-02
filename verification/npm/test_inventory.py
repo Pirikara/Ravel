@@ -350,9 +350,9 @@ if __name__ == '__main__':
         raise SystemExit(1)
     if VERIFY:
         counts = InventoryTest.totals
-        print(f"npm 配置の照合は Python と Lean で {sum(counts.values())} 件一致"
-              f"（正常 {counts['verified']}、不一致 {counts['mismatch']}、"
-              f"不正入力 {counts['invalid_input']}、対象外 {counts['unsupported']}）。")
+        print(f"Python and Lean agreed on {sum(counts.values())} npm placement checks "
+              f"({counts['verified']} verified, {counts['mismatch']} mismatches, "
+              f"{counts['invalid_input']} invalid inputs, {counts['unsupported']} unsupported).")
         if args.mutations:
             InventoryTest().exercise_edits()
-            print('npm 収集処理の故障注入は6種類すべてで誤出力を検出しました。')
+            print('Incorrect output was detected for all 6 injected npm collection faults.')

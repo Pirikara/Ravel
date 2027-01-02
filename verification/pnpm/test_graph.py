@@ -224,5 +224,6 @@ if __name__ == '__main__':
     if not result.wasSuccessful():
         raise SystemExit(1)
     counts = GraphTest.totals
-    print(f"pnpm v9 依存グラフ（ドラフト） 正常 {counts['verified']}、改変拒否 {counts['mismatch']}、"
-          f"不正入力 {counts['invalid_input']}、対象外 {counts['unsupported']}。同名・同版で peer の異なる依存先の入れ替えを検出。")
+    print(f"pnpm v9 dependency graphs (draft): {counts['verified']} verified, {counts['mismatch']} altered reports rejected, "
+          f"{counts['invalid_input']} invalid inputs, {counts['unsupported']} unsupported. "
+          "Detected swapped targets with the same name and version but different peer contexts.")

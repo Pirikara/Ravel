@@ -534,34 +534,35 @@ def evaluate(root, reader, fault_path=None, corpus_commit=corpus.CORPUS_COMMIT):
                 'full_historical_scan_seconds': sum(costs.values()),
                 'selection': 'greedy gain, historical scan-time tie break, reverse-delete; not optimal'},
             'catalog_order_gain_curve': curves,
-            'limits': ['観測結果の署名は、独立した欠陥や原因の数ではない。',
-                       '選定したソースシードに限定した実験であり、解析器全体のミューテーションスコアではない。',
-                       'サブセットは選定条件を保持するが、全因子組合せは保持しない。',
-                       '固定ツール版の結果に依存する事後選定で、過学習し得る。全件ゲートは維持する。',
-                       '走査時間の履歴合計にはセットアップやレポート生成時間を含めない。',
-                       '未知の実プロジェクトや将来の欠陥への統計的な一般化は行わない。']}
+            'limits': ['Observed outcome patterns do not count independent defects or causes.',
+                       'The experiment covers selected source mutation seeds. It does not measure an analyzer-wide mutation score.',
+                       'The subset meets the selection criteria but does not retain every factor combination.',
+                       'The subset was selected after observing results from pinned tool versions and may overfit. The full-suite gate remains in use.',
+                       'Historical scan times exclude setup and report generation.',
+                       'These results do not support statistical generalizations to unseen projects or future defects.']}
 
 
 def mutation_report(mutation):
     if mutation['state'] != 'completed':
         return []
-    lines = ['<details>', '<summary>共有ベンチマークで試した変更と見逃しの内訳</summary>', '',
-             '各列は不一致を検出した入力数と、その検査を実施した入力数です。'
-             '1つでも不一致があれば、その変更を検出できたと判定します。'
-             f"診断の照合は npm と Bun の {len(mutation['diagnostic_baseline'])} 入力が対象です。", '',
-             '| 意図的な変更 | 対象別の不一致 | 入力全体の不一致 | 診断の不一致 | 判定 |', '| --- | ---: | ---: | ---: | --- |']
+    lines = ['<details>', '<summary>Injected faults and misses in the shared benchmark</summary>', '',
+             'Each check reports the number of inputs with mismatches out of the number checked. '
+             'One mismatch is enough to detect an injected fault. '
+             f"Diagnostic checks cover {len(mutation['diagnostic_baseline'])} npm and Bun inputs.", '',
+             '| Injected fault | Population mismatches | Whole-input mismatches | Diagnostic mismatches | Result |',
+             '| --- | ---: | ---: | ---: | --- |']
     for fault in mutation['faults']:
         checks = fault['diagnostic_checks']
-        ratio = f"{len(fault['diagnostic_mismatches'])} / {checks}" if checks else '対象外'
-        signals = [label for key, label in [('killed_by', '対象別'), ('inventory_mismatches', '入力全体'),
-                                             ('diagnostic_mismatches', '診断')] if fault[key]]
-        verdict = '・'.join(signals)+'で検出' if signals else '**未検出**'
+        ratio = f"{len(fault['diagnostic_mismatches'])} / {checks}" if checks else 'Not checked'
+        signals = [label for key, label in [('killed_by', 'population checks'), ('inventory_mismatches', 'whole-input checks'),
+                                             ('diagnostic_mismatches', 'diagnostics')] if fault[key]]
+        verdict = 'Detected by '+', '.join(signals) if signals else '**Missed**'
         label = report.EDIT_LABELS.get(fault['id'], fault['id'])
         lines.append(f"| {label} | {len(fault['killed_by'])} / {fault['tested_cases']} | "
                      f"{len(fault['inventory_mismatches'])} / {fault['tested_cases']} | {ratio} | {verdict} |")
     witnesses = mutation['minimum_combined_witnesses']
-    lines += ['', f"今回検出できた変更をすべて再現するには、最少で次の{len(witnesses)}件の入力が必要です。"
-              "この絞り込みは、他の不具合を検出できるかまでは考慮していません。",
+    lines += ['', f"The following {len(witnesses)} inputs are the smallest set that reproduces all detections in this run. "
+              "The selection does not account for detection of other defects.",
               '', *['- '+cid for cid in witnesses]]
     return lines + ['', '</details>']
 
@@ -569,44 +570,50 @@ def mutation_report(mutation):
 def write_report(path, result):
     subset = result['fast_subset_proposal']; mutation = result['source_mutation']
     lines = [*report.mutation_overview(mutation, result.get('generated_graphs')), *mutation_report(mutation), '',
-             '## ツール間比較とベンチマークの評価', '',
-             f"パッケージ比較の対象は人工fixture {result['authored_cases']}件。"
-             f"実イメージ{result['observed_images_excluded']}件、ランタイム宣言専用の人工fixture "
-             f"{result['runtime_only_cases_excluded']}件は集計対象外。", '',
-             f"- 固定ツール版での観測結果パターン: {len(result['symptom_groups'])}種類。独立欠陥数ではない。",
-             f"- 同一正解ファイルのグループ: {len(result['identical_expected_files'])}。入力が異なれば冗長とは断定しない。",
-             f"- 同一入力ファイル集合のグループ: {len(result['identical_input_files'])}。",
-             *([f"- 評価対象別の名前・版の照合だけで検出できた変更は {mutation['coordinate_only_detected']} 種類です。"]
+             '## Tool comparison and benchmark effectiveness', '',
+             f"The package comparison covers {result['authored_cases']} authored fixtures. "
+             f"It excludes {result['observed_images_excluded']} real images and "
+             f"{result['runtime_only_cases_excluded']} authored fixtures that test only runtime declarations.", '',
+             f"- Distinct outcome patterns from the pinned tool versions: {len(result['symptom_groups'])}. This is not a defect count.",
+             f"- Groups with identical expectation files: {len(result['identical_expected_files'])}. Different inputs can still test distinct behavior.",
+             f"- Groups with identical input file sets: {len(result['identical_input_files'])}.",
+             *([f"- Faults detected by per-population name/version checks alone: {mutation['coordinate_only_detected']}."]
                if mutation['state'] == 'completed' else []), '',
-             '| 座標完全一致率の平均方法 | Ravel | Syft | Trivy |', '| --- | ---: | ---: | ---: |']
+             '| How exact coordinate match rates are averaged | Ravel | Syft | Trivy |', '| --- | ---: | ---: | ---: |']
     rates = result['coordinate_macro_by_population']['population_weighted']
-    lines.append('| 各評価対象を均等に集計 | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
-    for dimension, title in [('format', '入力形式層ごとの単純平均'), ('ecosystem', 'エコシステムごとの単純平均')]:
+    lines.append('| Equal weight per population | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
+    for dimension, title in [('format', 'Equal weight per input format'), ('ecosystem', 'Equal weight per ecosystem')]:
         rates = result['coordinate_macro_by_population'][dimension]
         lines.append('| '+title+' | '+' | '.join(f'{rates[t]:.1%}' for t in TOOLS)+' |')
-    lines += ['', 'パッケージ名と版の一覧が正解に完全一致した割合です。分類不能も分母に含めます。',
-              '取得元アダプターの未対応をツールの不正解と読み替えず、全指標の状態別件数はJSONに保持する。', '',
-              '## 高速サブセット案', '',
-              f"{len(subset['case_ids'])}/{result['authored_cases']}件。因子モデル外の{len(subset['mandatory_unmodelled_cases'])}件は全保持。",
-              f"{subset['factor_pairs_preserved']}因子ペア、評価項目・肯定/否定条件、形式別の観測差分パターン、検出済みソースシードを保持。",
-              f"走査時間の履歴合計: {subset['historical_scan_seconds']:.1f}秒 / 全件{subset['full_historical_scan_seconds']:.1f}秒。再実行実測ではない。",
-              '全因子組合せや未知の欠陥の検出能力を同等と証明したものではなく、既存の全件ゲートは変更しない。', '',
-              '| 因子モデル | 選定/全件 | 2-way | 3-way |', '| --- | ---: | ---: | ---: |']
+    lines += ['', 'An exact match requires the same package names and versions as the expected inventory. '
+              'Unclassified cases are included in the denominator.',
+              'Unsupported origin checks are recorded separately from mismatches. The JSON retains counts by status for every metric.', '',
+              '## Proposed fast subset', '',
+              f"Selected {len(subset['case_ids'])}/{result['authored_cases']} cases, including all "
+              f"{len(subset['mandatory_unmodelled_cases'])} cases outside the factor models.",
+              f"Retains {subset['factor_pairs_preserved']} factor pairs, metrics and positive/negative assertions, "
+              "observed difference patterns by format, and detected source mutation seeds.",
+              f"Historical scan times total {subset['historical_scan_seconds']:.1f} s for the subset and "
+              f"{subset['full_historical_scan_seconds']:.1f} s for the full suite. The subset was not timed in a fresh run.",
+              'This selection does not establish equivalent coverage of all factor combinations or unseen defects. '
+              'The full-suite gate remains in use.', '',
+              '| Factor model | Selected / Total | 2-way | 3-way |', '| --- | ---: | ---: | ---: |']
     for model, values in subset['model_retention'].items():
         strengths = values['strengths']
         third = strengths.get('3')
         lines.append(f"| {model} | {values['cases']}/{values['full_cases']} | "
                      f"{strengths['2']['covered']}/{strengths['2']['full']} | "
-                     +(f"{third['covered']}/{third['full']}" if third else '適用外')+' |')
+                     +(f"{third['covered']}/{third['full']}" if third else 'N/A')+' |')
     lines += ['',
-              '## ケース追加順での増分（同一ツール版による事後分析）', '',
-              '| 先頭ケース数 | 形式別の観測パターン | 検出した変更 | 因子ペア |', '| ---: | ---: | ---: | ---: |']
+              '## Coverage by catalog prefix (retrospective, pinned tool versions)', '',
+              '| First N cases | Observed patterns by format | Detected faults | Factor pairs |', '| ---: | ---: | ---: | ---: |']
     for point in result['catalog_order_gain_curve']:
         if point['cases'] % 100 == 0 or point['cases'] == result['authored_cases']:
-            count = point['source_seeds_detected'] if mutation['state'] == 'completed' else '未実施'
+            count = point['source_seeds_detected'] if mutation['state'] == 'completed' else 'Not tested'
             lines.append(f"| {point['cases']} | {point['observed_outcomes']} | {count} | {point['factor_pairs']} |")
-    lines += ['', '同じバージョンのツールで、カタログの先頭から順に入力を追加した場合の集計です。']
-    lines += ['', '形式別・エコシステム別・評価項目別の全件数、選定ケース、重複候補、増分曲線はresults.jsonに保存。', '', '## 限界', '']
+    lines += ['', 'Counts are cumulative as cases are added in catalog order, using the same tool versions.']
+    lines += ['', '`results.json` contains counts by format, ecosystem, and metric, along with the selected cases, '
+              'potential duplicates, and the coverage curve.', '', '## Limitations', '']
     lines += ['- '+limit for limit in result['limits']]
     path.write_text('\n'.join(lines)+'\n')
 

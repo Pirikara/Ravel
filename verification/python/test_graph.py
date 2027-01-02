@@ -206,6 +206,6 @@ if __name__ == '__main__':
     if not result.wasSuccessful():
         raise SystemExit(1)
     counts = GraphTest.totals
-    print(f"uv・Poetry 依存グラフ（ドラフト） 正常 {counts['verified']}、改変拒否 {counts['mismatch']}、"
-          f"不正入力 {counts['invalid_input']}、対象外 {counts['unsupported']}。"
-          "同名同版の取得元違い、条件分岐、空の目録と入力の対応を確認。")
+    print(f"uv and Poetry dependency graphs (draft): {counts['verified']} verified, {counts['mismatch']} altered reports rejected, "
+          f"{counts['invalid_input']} invalid inputs, {counts['unsupported']} unsupported. "
+          "Checked same-name, same-version packages from different origins, conditional branches, and input binding for empty inventories.")

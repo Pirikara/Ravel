@@ -548,17 +548,17 @@ if __name__ == '__main__':
     if not run.result.wasSuccessful():
         raise SystemExit(1)
     counts = Identity.counts
-    print(f"OCI の入力同一性は {counts['verified']} 件一致、異常・対象外など "
-          f"{sum(counts.values())-counts['verified']} 件を拒否。ファイル・パッケージの内容は判定対象外です。")
+    print(f"OCI input identity: {counts['verified']} verified and {sum(counts.values())-counts['verified']} rejected, "
+          "including invalid and unsupported cases. File and package contents are outside this check.")
     counts = Identity.tar_counts
-    print(f"OCI の tar 目録は {counts['verified']} 件一致、異常・対象外など "
-          f"{sum(counts.values())-counts['verified']} 件を拒否。最終ファイル構成は判定対象外です。")
+    print(f"OCI tar inventories: {counts['verified']} verified and {sum(counts.values())-counts['verified']} rejected, "
+          "including invalid and unsupported cases. Final filesystem layout is outside this check.")
     counts = Identity.fs_counts
-    print(f"OCI の最終ファイル構成は {counts['verified']} 件一致、異常・対象外など "
-          f"{sum(counts.values())-counts['verified']} 件を拒否。パッケージの収集結果は判定対象外です。")
+    print(f"OCI final filesystem layout: {counts['verified']} verified and {sum(counts.values())-counts['verified']} rejected, "
+          "including invalid and unsupported cases. Package extraction results are outside this check.")
     counts = Identity.lock_counts
-    print(f"OCI の lockfile 照合は {counts['verified']} 件一致、改変 {counts['mismatch']} 件を拒否、"
-          f"対象外 {counts['unsupported']} 件、入力不正 {counts['invalid_input']} 件、判定保留 {counts['inconclusive']} 件。")
+    print(f"OCI lockfiles: {counts['verified']} verified, {counts['mismatch']} altered reports rejected, "
+          f"{counts['unsupported']} unsupported, {counts['invalid_input']} invalid inputs, {counts['inconclusive']} inconclusive.")
     counts = Identity.dpkg_counts
-    print(f"OCI の dpkg 目録・証拠・所属関係は {counts['verified']} 件一致、"
-          f"不一致 {counts['mismatch']} 件、入力不正 {counts['invalid_input']} 件、対象外 {counts['unsupported']} 件。")
+    print(f"OCI dpkg inventory, evidence, and ownership: {counts['verified']} verified, "
+          f"{counts['mismatch']} mismatches, {counts['invalid_input']} invalid inputs, {counts['unsupported']} unsupported.")

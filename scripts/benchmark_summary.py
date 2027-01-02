@@ -1,4 +1,4 @@
-"""Japanese summaries for the regular and expanded graph checks."""
+"""Summaries for the regular and expanded graph checks."""
 import argparse
 import json
 from pathlib import Path
@@ -19,22 +19,22 @@ MODES = {
 }
 
 EDIT_LABELS = {
-    'uv-script-root-loss': 'uvのスクリプトでパッケージを残したまま直接依存を落とす',
-    'swift-git-suffix': 'SwiftPMで .git/ で終わる取得元のPURLを落とす',
-    'nuget-unlinked-project': 'NuGetで子の宣言を親の復元結果と別々に出力する',
-    'poetry-ignore-fork-ranges': 'Poetryで複数候補をバージョン範囲で絞り込まない',
-    'poetry-trust-sole-range': 'Poetryで候補が1件なら範囲外でも依存先にする',
-    'apk-ignore-fuzzy': 'Alpineで ~ 制約による依存を落とす',
-    'pnpm-dev-scope': 'pnpmで開発用の区分を消す',
-    'classic-dev-scope': 'Yarn Classicで開発用の区分を消す',
-    'berry-parent-binding': 'Yarn Berryでパッチ対象の親を見落とす',
-    'pnpm-record-location': 'pnpmで依存関係の記録位置を取り違える',
+    'uv-script-root-loss': 'Drop a direct dependency edge from a uv script while keeping the package',
+    'swift-git-suffix': 'Drop the PURL for a SwiftPM origin ending in .git/',
+    'nuget-unlinked-project': 'Emit a child NuGet project declaration separately from the parent restore result',
+    'poetry-ignore-fork-ranges': 'Skip version-range filtering when Poetry has multiple candidates',
+    'poetry-trust-sole-range': 'Select the sole Poetry candidate even when it is outside the version range',
+    'apk-ignore-fuzzy': 'Drop Alpine dependencies with a ~ constraint',
+    'pnpm-dev-scope': 'Drop pnpm development scope',
+    'classic-dev-scope': 'Drop Yarn Classic development scope',
+    'berry-parent-binding': 'Miss the parent of a patched Yarn Berry package',
+    'pnpm-record-location': 'Use the wrong source location for a pnpm dependency record',
 }
 for manager in ('npm', 'bun'):
     label = 'Bun' if manager == 'bun' else manager
-    EDIT_LABELS[manager+'-lost-edges'] = label+'でパッケージ間の依存を落とす'
-    EDIT_LABELS[manager+'-direct-only'] = label+'で直接の依存先までしかたどらない'
-    EDIT_LABELS[manager+'-silent-orphans'] = label+'でルートから到達できない部品の警告を消す'
+    EDIT_LABELS[manager+'-lost-edges'] = f'Drop {label} dependencies between packages'
+    EDIT_LABELS[manager+'-direct-only'] = f'Follow only direct {label} dependencies'
+    EDIT_LABELS[manager+'-silent-orphans'] = f'Suppress {label} warnings for packages unreachable from the root'
 
 
 def load_graphs(directory, *, expanded):
@@ -66,27 +66,28 @@ def graph_rows(graphs):
     modes = len(graphs['modes'])
     assignments = graphs['export']['assignments']
     lines = [
-        f'| 部品と依存関係の抽出 | **{total:,}件すべて合格** | {modes}種類の解析方法で部品と依存先を照合 |',
-        f'| CycloneDX・SPDXへの変換 | **{assignments:,}通りすべて合格** | 同じ依存先に複数の宣言がある場合も、正順・逆順で両形式を照合 |',
+        f'| Component and dependency extraction | **All {total:,} inputs passed** | Components and dependency targets checked across {modes} analysis modes |',
+        f'| CycloneDX and SPDX conversion | **All {assignments:,} assignments passed** | Both formats checked in forward and reverse order, including multiple declarations for the same target |',
     ]
     if 'detected_edits' in graphs:
-        lines.append(f"| 生成テストの検出力 | **{len(graphs['detected_edits'])}種類すべて検出** | "
-                     "意図的に誤りを入れ、想定した検査で失敗することを確認 |")
+        lines.append(f"| Generated fault checks | **All {len(graphs['detected_edits'])} faults detected** | "
+                     "Each injected fault caused the expected check to fail |")
     return lines
 
 
 def graph_details(graphs):
-    lines = ['', '<details>', '<summary>解析方法別の内訳と件数の読み方</summary>', '',
-             '同じ依存構造でも、入力形式が異なれば別の入力として数えます。'
-             '部品数はルートを除いた数です。', '',
-             '| 解析方法 | 部品数 | 合格した入力数 |', '| --- | ---: | ---: |']
+    lines = ['', '<details>', '<summary>Counts by analysis mode</summary>', '',
+             'Different input formats count separately even when they represent the same dependency graph. '
+             'Component counts exclude the root.', '',
+             '| Analysis mode | Components | Passing inputs |', '| --- | ---: | ---: |']
     for label, row in graphs['modes'].items():
         lines.append(f"| {label} | {row['packages']} | {row['graphs']:,} |")
     n = graphs['export']['assignments']
     orders = graphs['export']['orders']
-    return lines + ['', f'出力専用の検査は {n:,} 通り × {orders} 順序 × 2 形式で計 {n*orders*2:,} 出力です。'
-                    '条件付きの関係は依存元・依存先・種類・条件を注記として保持し、'
-                    '無条件の宣言が複数あっても同じ依存先は一度だけ出します。', '', '</details>']
+    return lines + ['', f'The export-only check covers {n:,} assignments in {orders} orders and 2 formats, '
+                    f'for {n*orders*2:,} outputs. Conditional relationships preserve the source, target, kind, and '
+                    'condition as annotations. Multiple unconditional declarations for the same target are emitted once.',
+                    '', '</details>']
 
 
 def regular_report(graphs, tables):
@@ -98,56 +99,57 @@ def regular_report(graphs, tables):
     export = entries('export2')
     if export != graphs['export']['assignments']:
         raise ValueError('unexpected export table size')
-    return ['## SBOMの検証結果（通常CI）', '',
-            '**依存関係の抽出と出力変換の検査に合格しました。**', '',
-            '| 検査 | 結果 | 確認したこと |', '| --- | --- | --- |',
-            f'| 保存済みの正解表 | Go テストで使用 | 到達判定 {reach:,} 通り、出力判定 {export:,} 通り。Lean による再生成と照合は verifier ジョブで確認 |',
+    return ['## SBOM verification (regular CI)', '',
+            '**Dependency extraction and export checks passed.**', '',
+            '| Check | Result | What it verifies |', '| --- | --- | --- |',
+            f'| Checked-in reference tables | Used in Go tests | {reach:,} reachability checks and {export:,} export checks. '
+            'The verifier job checks regeneration with Lean |',
             *graph_rows(graphs), '',
-            '通常CIの依存グラフ検査では3部品の入力を使います。'
-            '4部品の入力と意図的な誤りの検出力は、[ローカルで検査できます]('
-            'https://github.com/Pirikara/Ravel/blob/main/docs/benchmarks/effectiveness.md#graph-checks-and-selection)。',
+            'Regular CI uses inputs with three components for dependency graph checks. '
+            'Four-component inputs and injected fault checks are available [locally]('
+            'https://github.com/Pirikara/Ravel/blob/main/docs/benchmarks/effectiveness.md#graph-checks-and-selection).',
             *graph_details(graphs)]
 
 
 def mutation_overview(mutation, graphs=None):
     if mutation['state'] != 'completed':
-        return ['**今回はツール間比較のみです。** 意図的な変更を検出できるかは未検証です。', '']
+        return ['**This run only compared the tools.** It did not test detection of injected faults.', '']
     total = mutation['operators']
     detected = mutation['detected']
     diagnostics = mutation['with_diagnostics']
     combined = mutation['combined_detected']
     missed = [f['id'] for f in mutation['faults'] if not f['detected_by']]
-    lines = ['## SBOMの検証結果（拡張）' if graphs else '## 共有ベンチマークの検証結果', '',
-             '**変更前のRavelは今回の対象入力すべてで期待どおりに動作しました。**', '']
+    lines = ['## SBOM verification (expanded)' if graphs else '## Shared benchmark verification', '',
+             '**Ravel matched expectations for every selected input before fault injection.**', '']
     if missing := mutation['missing_required_detections']:
-        lines += ['**回帰検査に失敗しました。共有ベンチマークで次の必須項目の検出を確認できませんでした。**',
+        lines += ['**Regression check failed. The shared benchmark missed the following required detections.**',
                   '', ', '.join(f'`{name}`' for name in missing), '']
     if missed:
-        lines.append(f'**共有ベンチマークで見逃した変更は{len(missed)}種類です。**')
+        lines.append(f'**Faults missed by the shared benchmark: {len(missed)}.**')
         for name in missed:
-            extra = '同じ変更を生成テストでは検出しました。' if graphs and name in graphs['detected_edits'] else ''
-            lines.append(f'- {EDIT_LABELS.get(name, name)}（`{name}`）。{extra}')
+            extra = ' The generated tests detected this fault.' if graphs and name in graphs['detected_edits'] else ''
+            lines.append(f'- {EDIT_LABELS.get(name, name)} (`{name}`).{extra}')
     elif not missing:
-        lines.append(f'**評価対象別の正解、診断、入力全体の部品一覧を照合し、試した {total} 種類の変更をすべて検出できました。**')
-    lines += ['', 'テストの検出力を調べるため、Ravelのコードに意図的に誤りを入れました。'
-              '「検出」は、その変更でテストが想定どおり失敗したことを示します。', '',
-              '| 検査 | 結果 | 確認したこと |', '| --- | --- | --- |']
+        lines.append(f'**Per-population expectations, diagnostics, and the whole-input inventory detected all {total} faults.**')
+    lines += ['', 'Faults were injected into Ravel to check the tests. A fault counts as detected when a test fails as expected.', '',
+              '| Check | Result | What it verifies |', '| --- | --- | --- |']
     if graphs:
         lines += graph_rows(graphs)
-    lines += [f"| 誤りを入れる前のRavel | **{mutation['baseline_cases']:,}件すべて合格** | 共有ベンチマークのうち今回の変更に関係する入力のみ |",
-              f'| 評価対象別の正解と照合 | **{detected} / {total} 種類を検出** | 誤りを1種類ずつ入れ、正解との差を検出 |',
-              f'| 同じ変更に診断の照合を追加 | **{diagnostics} / {total} 種類を検出** | '
-              f'依存関係と到達不能の警告を照合し、さらに {diagnostics-detected} 種類を検出 |',
-              f'| 入力全体の名前・版の照合を追加 | **{combined} / {total} 種類を検出** | '
-              f'宣言と復元結果をまとめて照合し、さらに {combined-diagnostics} 種類を検出 |', '']
+    lines += [f"| Ravel baseline | **All {mutation['baseline_cases']:,} cases passed** | Shared benchmark inputs relevant to these faults |",
+              f'| Per-population checks | **{detected} / {total} faults detected** | Compare against the expected results after injecting one fault at a time |',
+              f'| Add diagnostic checks | **{diagnostics} / {total} faults detected** | '
+              f'Check dependency and reachability warnings, detecting {diagnostics-detected} additional faults |',
+              f'| Add whole-input name/version checks | **{combined} / {total} faults detected** | '
+              f'Compare declared and resolved records together, detecting {combined-diagnostics} additional faults |', '']
     if graphs:
         shared = {f['id'] for f in mutation['faults']}
         generated = set(graphs['detected_edits'])
-        lines += [f'生成テストと共有ベンチマークで共通の変更は{len(generated & shared)}種類、'
-                  f'重複を除いた変更IDは{len(generated | shared)}種類です。', '']
-        lines += ['生成テストは依存関係の組み合わせから入力を作ります。共有ベンチマークは固定の入力を使います。試した変更の範囲も異なります。'
-                  '診断と入力全体の照合は同じ変更への累積結果です。', *graph_details(graphs), '']
-    lines += ['**未評価**　実プロジェクトや公開イメージ全体での検出精度は、今回の検査範囲外です。', '']
+        lines += [f'The generated tests and shared benchmark cover {len(generated & shared)} common faults '
+                  f'and {len(generated | shared)} distinct fault IDs in total.', '']
+        lines += ['The generated tests build inputs from dependency combinations. The shared benchmark uses fixed inputs. '
+                  'Their fault coverage differs. Diagnostics and whole-input checks are cumulative results on the same faults.',
+                  *graph_details(graphs), '']
+    lines += ['**Not evaluated:** Overall detection accuracy on real projects and public images.', '']
     return lines
 
 
