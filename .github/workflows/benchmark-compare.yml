@@ -86,6 +86,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Record the runner environment
+        run: |
+          {
+            printf 'Runner image %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            uname -srm
+            go version
+            python3 --version
+            docker version
+          } > "$RUNNER_TEMP/comparison-environment.log"
       - name: Build the selected Ravel revision
         run: |
           set -o pipefail
@@ -153,6 +162,7 @@ jobs:
           path: |
             ${{ runner.temp }}/comparison-results
             ${{ runner.temp }}/comparison-request.json
+            ${{ runner.temp }}/comparison-environment.log
             ${{ runner.temp }}/comparison-build.log
             ${{ runner.temp }}/comparison-java-db-download.log
           retention-days: 14

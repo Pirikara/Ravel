@@ -357,8 +357,16 @@ def compare_coordinates(records, pop, notes=(), project_roots=(), releases=None)
                 records.append(root)
             notes.append('Explicit '+basis+' classified from input path and coordinate: '+name)
     wanted_role = 'project' if pop['lifecycle'] == 'declared-project' else 'package'
-    selected = [r for r in records if r['role'] == wanted_role and r['ecosystem'] == pop['ecosystem'] and r['name']]
-    unknown = [r for r in records if r['role'] == wanted_role and (r['ecosystem'] is None or not r['name'])]
+    selected, unknown, outside = [], [], []
+    for index, record in enumerate(records):
+        if record['role'] != wanted_role:
+            outside.append(index)
+        elif record['ecosystem'] is None or not record['name']:
+            unknown.append(record)
+        elif record['ecosystem'] != pop['ecosystem']:
+            outside.append(index)
+        else:
+            selected.append(record)
     actual = {corpus.normalize(r['name'], r['version'], pop['ecosystem']) for r in selected}
     expected = {corpus.normalize(p['name'], p['version'], pop['ecosystem']) for p in pop['packages']}
     missing, extra = expected-actual, actual-expected
@@ -366,7 +374,7 @@ def compare_coordinates(records, pop, notes=(), project_roots=(), releases=None)
     return {'coordinate_state': state, 'matched': len(actual & expected),
             'expected': len(expected), 'emitted': len(actual),
             'missing': corpus.sorted_values(missing), 'extra': corpus.sorted_values(extra),
-            'unclassified': unknown, 'normalization_notes': list(notes),
+            'unclassified': unknown, 'out_of_scope': outside, 'normalization_notes': list(notes),
             'unscored': COORDINATE_UNSCORED, 'records': records,
             'difference_status': 'provisional' if unknown else 'final',
             'projection': 'project identity' if wanted_role == 'project' else 'whole-fixture package coordinates; lifecycle unscored'}
@@ -836,7 +844,11 @@ def aggregate(rows, tool):
     records = [r.get('tools', {}).get(tool, {'execution_state': 'not_run'}) for r in rows]
     completed = [r['coordinates'] for r in records if r['execution_state'] == 'completed']
     unresolved = sum(c['coordinate_state'] == 'scope_unresolved' for c in completed)
+    scopes = [p['coordinates'] for r in records if r['execution_state'] == 'completed'
+              for p in r.get('populations') or [{'coordinates': r['coordinates']}]]
     totals = {'selected': len(rows), 'completed': len(completed),
+              'out_of_scope_records': sum(len(c.get('out_of_scope', [])) for c in scopes),
+              'unclassified_records': sum(len(c.get('unclassified', [])) for c in scopes),
               'exact': sum(c['coordinate_state'] == 'exact' for c in completed),
               'mismatch': sum(c['coordinate_state'] == 'mismatch' for c in completed),
               'scope_unresolved': unresolved,
@@ -888,6 +900,18 @@ def fraction(matched, total):
     return f'{matched:,} / {total:,} ({matched / total:.1%})' if total else '—'
 
 
+def scoring_coverage(totals):
+    lines = ['### Scoring coverage', '',
+             '| Tool | Completed / Selected | Cases with unclassified output | Unclassified records | Out-of-scope records |',
+             '| --- | ---: | ---: | ---: | ---: |']
+    for tool, total in totals.items():
+        lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
+                     f"{total['scope_unresolved']:,} | {total['unclassified_records']:,} | "
+                     f"{total['out_of_scope_records']:,} |")
+    return [*lines, '', 'Record counts are per population. The same record may be scored in one population '
+            'and out of scope in another. See the population records in `results.json`.']
+
+
 def write_summary(output, metadata, rows, totals, accuracy, timing, error):
     n = len(accuracy['case_ids'])
     lines = ['# SBOM tool comparison', '',
@@ -904,13 +928,7 @@ def write_summary(output, metadata, rows, totals, accuracy, timing, error):
                          f"{total['exact']:,} / {n:,} | {total['missing']:,} | {total['extra']:,} |")
         else:
             lines.append(f'| {TOOL_LABELS[tool]} | — | — | — | — | — |')
-    if n < len(rows):
-        lines += ['', '### Scoring coverage', '',
-                  '| Tool | Completed / Selected | Cases with unclassified output |',
-                  '| --- | ---: | ---: |']
-        for tool, total in totals.items():
-            lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | "
-                         f"{total['scope_unresolved']:,} |")
+    lines += ['', *scoring_coverage(totals)]
     if exit_code(rows, error):
         lines += ['', '**Comparison incomplete.** The table shows cases scored for every tool so far.']
         if error:
@@ -972,7 +990,7 @@ def write_reports(output, metadata, rows, error=None):
                 f1 = f"{total['f1']:.1%}"
         lines.append(f"| {TOOL_LABELS[tool]} | {total['completed']:,} / {total['selected']:,} | {total['exact']:,} | "
                      f"{total['scope_unresolved']:,} | {found} | {reported} | {missed} | {extra} | {f1} |")
-    lines += ['', '## Dependency relations', '',
+    lines += ['', *scoring_coverage(totals), '', '## Dependency relations', '',
               '| Tool | Metric | Exact populations | Mismatches | Unresolved | Unsupported |',
               '| --- | --- | ---: | ---: | ---: | ---: |']
     for tool,metrics in relations.items():

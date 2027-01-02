@@ -107,6 +107,28 @@ tests feed equivalent logical records through all three producers and exercise
 scope, roots, aliases, unknown versions and incomplete output. These tests make
 assumptions inspectable; they do not constitute independent review.
 
+## What the score includes
+
+| Report term | Unit and meaning |
+| --- | --- |
+| Matched | Distinct name/version coordinates in both the expected and reported sets of a population. |
+| Missing | Expected coordinates absent from the reported set. |
+| Unexpected | Reported coordinates outside the expected set of a closed population. The JSON field is `extra`. |
+| Out of scope | Classified records whose ecosystem or role excludes them from that population. The `out_of_scope` array indexes the population's `records` array from zero, including records without a package coordinate. |
+| Unclassified | Records of the selected role whose ecosystem or name cannot be determined. The population remains unscored. |
+| Unsupported | A requested relationship or origin metric that the producer's output cannot establish. It has its own count. |
+
+The coverage table counts out-of-scope and unclassified record observations
+across completed populations. The same record may be scored in one population
+and appear outside another. For example, a JAR in a RubyGem can be out of scope
+for the Gem population even when all expected Gem coordinates match. Its
+correctness needs a population that actually evaluates Maven records.
+The new coverage counts leave the projection, existing `exact` meaning, and
+precision and recall denominators intact. In an open-world image inventory,
+observations beyond the reference list need their own investigation.
+The optional `benchmark_effectiveness.py` analysis breaks down these record
+counts by input format and ecosystem in `scope_records_by_population`.
+
 ## Read the comparison
 
 The Actions summary puts **Found / Expected** (recall) first, followed by
@@ -148,7 +170,39 @@ Artifact downloads may require GitHub sign-in. Anyone can fork the repository
 and rerun this read-only workflow without repository secrets. Reproducibility
 is distinct from third-party verification of the expectations.
 
-For local replay, use native Linux ARM64 Docker images (including Docker on
+### Archive a reference run
+
+For the [2027-01-01 comparison](https://github.com/Pirikara/Ravel/actions/runs/53137487536),
+the original Actions ZIP and its SHA-256 were preserved locally. Replay
+regenerated the comparison from all 2,292 raw tool outputs and the pinned
+corpus and adapter. The Actions artifact is subject to the run's retention period.
+
+For a new reference run, prepare the archive with GitHub CLI and `jq`.
+
+```sh
+scripts/archive_benchmark_comparison.sh RUN_ID ATTEMPT comparison/reference-run
+(cd comparison/reference-run && shasum -a 256 -c SHA256SUMS)
+```
+
+The script downloads the original ZIP and checks the digest reported by
+GitHub Actions. Extract it and check out the two commits from
+`comparison-results/results.json` before replaying.
+
+```sh
+unzip comparison/reference-run/sbom-coordinate-comparison-RUN_ID-ATTEMPT.zip \
+  -d comparison/reference-run/extracted
+python3 comparison/reference-run/replay_benchmark_comparison.py \
+  --ravel-source /path/to/recorded-ravel-checkout \
+  --corpus /path/to/recorded-corpus-checkout \
+  --saved comparison/reference-run/extracted/comparison-results \
+  --output comparison/reference-run/replayed
+```
+
+Choose a storage location for the verified bundle as a separate decision.
+If publishing to GitHub Releases, target the recorded Ravel commit and attach
+the evidence to a draft release before publishing.
+
+To rerun the scanners, use native Linux ARM64 Docker images (including Docker on
 Apple Silicon), Python 3.11+, the pinned corpus checkout, and a Ravel container
 whose `version` includes the full source SHA. Pull the pinned producer images
 and download the pinned Java DB using the workflow's acquisition step, then:

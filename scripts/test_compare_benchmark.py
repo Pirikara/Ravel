@@ -205,10 +205,30 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result['coordinate_state'], 'exact')
         self.assertEqual((result['expected'], result['matched']), (2,2))
         self.assertEqual(len(populations), 2)
+        for p in populations:
+            coords = p['coordinates']
+            (excluded,) = (coords['records'][i] for i in coords['out_of_scope'])
+            self.assertNotEqual(excluded['ecosystem'], p['ecosystem'])
         doc['artifacts'].pop()
         result, _ = compare.adapt_output('syft', doc, c)
         self.assertEqual(result['coordinate_state'], 'mismatch')
         self.assertEqual(result['missing'][0]['ecosystem'], 'pypi')
+
+    def test_out_of_scope_packages_remain_visible_without_changing_exact(self):
+        case = case_for([{'id': 'gem', 'name': 'example', 'version': '1.0'}],
+                        family='gem', lifecycle='artifact')
+        doc = {'schemaVersion': '0.1', 'edges': [], 'components': [
+            package('gem', 'example', family='gem', collector='ruby-gem'),
+            package('jar', 'example:embedded', family='maven', collector='java-archive'),
+        ]}
+        result, populations = compare.adapt_output('ravel', doc, case)
+        self.assertEqual(result['coordinate_state'], 'exact')
+        self.assertEqual((result['matched'], result['expected'], result['extra']), (1, 1, []))
+        self.assertEqual([result['records'][i]['id'] for i in result['out_of_scope']], ['jar'])
+        totals = compare.aggregate([{'tools': {'ravel': {
+            'execution_state': 'completed', 'coordinates': result, 'populations': populations,
+        }}}], 'ravel')
+        self.assertEqual((totals['out_of_scope_records'], totals['unclassified_records']), (1, 0))
 
     def test_empty_native_population_is_audited_without_division_by_zero(self):
         c = case_for([], ['empty_inventory'])
